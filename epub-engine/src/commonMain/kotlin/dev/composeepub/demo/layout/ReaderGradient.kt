@@ -169,16 +169,17 @@ internal fun DrawScope.drawAuthorPageBackground(
     image: ReaderBackgroundImage? = null,
     opacity: Float = 1f,
     bounds: Rect = Rect(Offset.Zero, size),
+    fixedViewport: Rect? = null,
 ) {
     if (opacity <= 0f) return
     val full = bounds
     if (opacity >= 1f) {
-        drawAuthorPageBackground(full, color, gradient, image)
+        drawAuthorPageBackground(full, color, gradient, image, fixedViewport)
         return
     }
     drawIntoCanvas { canvas -> canvas.saveLayer(full, Paint().apply { alpha = opacity }) }
     try {
-        drawAuthorPageBackground(full, color, gradient, image)
+        drawAuthorPageBackground(full, color, gradient, image, fixedViewport)
     } finally {
         drawIntoCanvas { it.restore() }
     }
@@ -189,9 +190,10 @@ private fun DrawScope.drawAuthorPageBackground(
     color: Color?,
     gradient: ReaderBackgroundGradient?,
     image: ReaderBackgroundImage?,
+    fixedViewport: Rect?,
 ) {
     color?.let { drawRect(it, full.topLeft, full.size) }
-    drawBackgroundLayers(full, image, gradient)
+    drawBackgroundLayers(full, image, gradient, fixedViewport = fixedViewport)
 }
 
 /** 首项在最上层。图片全部缺失时仍可绘制独立的渐变层。 */

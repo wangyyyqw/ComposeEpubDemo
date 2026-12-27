@@ -88,6 +88,8 @@ class ReaderPage internal constructor(
     internal val hasMarginOverflow = backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
         rubies.any { it.marginEdges.any } || galleries.any { it.hasOuterShadow } || paintGroups.any { it.fixedToPaper }
     private val hasFixedBlockBackground = backgrounds.any { it.hasFixedAttachment }
+    internal val hasFixedBackground = hasFixedBlockBackground ||
+        authorPageBackgroundImage.hasFixedAttachment() || authorPageGradient.hasFixedAttachment()
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
     /** 封面和没有正文的横向出血单图为图片让出页脚。 */
     val fullPageArtwork = images.any { it.fullPagePaint != null } ||
@@ -507,7 +509,7 @@ fun DrawScope.drawReaderPage(
     fullPageBounds: Rect? = null,
 ) {
     val paper = fullPageBounds?.takeIf { (page.hasBleed || page.hasMarginOverflow) && paint != null }
-    val fixedViewport = page.fixedBackgroundViewport(fullPageBounds)
+    val fixedViewport = paint?.fixedBackgroundViewport ?: page.fixedBackgroundViewport(fullPageBounds)
     val drawPaint = when {
         paper != null || fixedViewport != null -> paint?.onPaper(paper, fixedViewport)
         paint?.fixedBackgroundViewport != null -> paint.onPaper(paint.bleedBounds, null)
@@ -834,7 +836,10 @@ private fun DrawScope.drawReaderStep(
             val item = step.item.onPaper(paper)
             if (paint?.decorations?.background?.invoke(this, item) != true) {
                 // 非根变换会让 fixed 跟随盒。连续滚动切片没有宿主视口原点，也沿用盒定位。
-                val viewport = if (item.hasFixedAttachment && !page.isScrollSlice && !page.paintPlan.hasTransform(item.paintGroupId)) {
+                val viewport = if (item.hasFixedAttachment &&
+                    (!page.isScrollSlice || paint?.fixedBackgroundViewport != null) &&
+                    !page.paintPlan.hasTransform(item.paintGroupId)
+                ) {
                     paint?.fixedBackgroundViewport ?: page.contentBounds
                 } else null
                 drawReaderBackground(item, paint != null, viewport)

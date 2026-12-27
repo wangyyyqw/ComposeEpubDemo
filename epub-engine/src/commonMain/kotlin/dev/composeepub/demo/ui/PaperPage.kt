@@ -24,18 +24,19 @@ internal fun DrawScope.drawPaperContent(
     val bounds = paint.paperBounds ?: Rect(Offset.Zero, size)
     // 作者页底与出血页使用整张纸；窗口适配图仍可限制在安全区内。
     val authorBounds = Rect(0f, 0f, bounds.width / density, bounds.height / density)
-    translate(bounds.left, bounds.top) {
-        scale(density, pivot = Offset.Zero) {
-            drawAuthorPageBackground(
-                page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
-                bounds = authorBounds,
-            )
-        }
-    }
     val fullPageBounds = Rect(
         (bounds.left - inset.x) / density, (bounds.top - inset.y) / density,
         (bounds.right - inset.x) / density, (bounds.bottom - inset.y) / density,
     )
+    val fixedPaperViewport = paint.fixedBackgroundViewport?.translate(-fullPageBounds.left, -fullPageBounds.top)
+    translate(bounds.left, bounds.top) {
+        scale(density, pivot = Offset.Zero) {
+            drawAuthorPageBackground(
+                page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
+                bounds = authorBounds, fixedViewport = fixedPaperViewport,
+            )
+        }
+    }
     translate(inset.x, inset.y) {
         // 分页使用密度 1 的逻辑像素；出血按方向放开，普通内容和高亮保留视口裁剪。
         scale(density, pivot = Offset.Zero) {

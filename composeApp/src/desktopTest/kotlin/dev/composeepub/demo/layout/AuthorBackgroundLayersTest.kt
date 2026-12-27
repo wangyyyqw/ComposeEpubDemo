@@ -1,6 +1,7 @@
 package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -183,6 +184,39 @@ class AuthorBackgroundLayersTest {
         pixels(page) { color -> assertEquals(Color.Red, color(123, 149)) }
     }
 
+    @Test
+    fun `固定整纸背景随滚动视口定位而滚动背景仍随内容移动`() {
+        fun scrolled(attachment: String): ReaderPage {
+            val page = page("html{background:linear-gradient(to bottom,red,blue) $attachment}", "<p>正文</p>")
+            return ScrollChapterLayout.fromPages(0, listOf(page)).segments.single().content
+        }
+        val fixed = scrolled("fixed")
+        val scroll = scrolled("scroll")
+        fun sample(page: ReaderPage, viewport: Rect?, y: Int): Color {
+            var result = Color.Unspecified
+            pixels(page, fixedViewport = viewport) { color -> result = color(70, y) }
+            return result
+        }
+        val fixedAtTop = sample(fixed, Rect(0f, 0f, 100f, 120f), 70)
+        val fixedAfterScroll = sample(fixed, Rect(0f, 40f, 100f, 160f), 110)
+        assertEquals(fixedAtTop, fixedAfterScroll, "同一屏幕位置应保留 fixed 渐变颜色")
+        val scrollAtTop = sample(scroll, null, 70)
+        val scrollAfterScroll = sample(scroll, null, 110)
+        assertTrue(scrollAtTop != scrollAfterScroll, "普通 scroll 背景应随内容位移")
+
+        fun block(attachment: String): ReaderPage {
+            val page = page("div{width:100px;height:120px;" +
+                "background:linear-gradient(to bottom,red,blue) $attachment}", "<div>正文</div>")
+            return ScrollChapterLayout.fromPages(0, listOf(page)).segments.single().content
+        }
+        val fixedBlock = block("fixed")
+        val scrollBlock = block("scroll")
+        assertEquals(sample(fixedBlock, Rect(0f, 0f, 100f, 120f), 70),
+            sample(fixedBlock, Rect(0f, 40f, 100f, 160f), 110), "普通块 fixed 背景锚定视口")
+        assertTrue(sample(scrollBlock, null, 70) != sample(scrollBlock, null, 110),
+            "普通块 scroll 背景仍锚定背景盒")
+    }
+
     private val attachmentBody = "<section><div></div></section>"
 
     private fun attachmentCss(attachment: String) = "div{margin:16px 0 0 20px;width:60px;height:60px;padding:10px;" +
@@ -296,9 +330,13 @@ class AuthorBackgroundLayersTest {
         surface.makeImageSnapshot().toComposeImageBitmap()
     }
 
-    private fun pixels(page: ReaderPage, shift: Float = 0f, verify: ((Int, Int) -> Color) -> Unit) {
+    private fun pixels(
+        page: ReaderPage, shift: Float = 0f, fixedViewport: Rect? = null,
+        verify: ((Int, Int) -> Color) -> Unit,
+    ) {
         Surface.makeRasterN32Premul(140, 160).use { surface ->
-            val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+            val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+            val paint = fixedViewport?.let(prepared::withFixedBackgroundViewport) ?: prepared
             CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(140f, 160f)) {
                 drawPaperPage(page, shift, Offset(20f, 20f), paint)
             }

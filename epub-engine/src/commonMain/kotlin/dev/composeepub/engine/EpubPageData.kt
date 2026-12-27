@@ -148,6 +148,20 @@ class EpubPagePaint internal constructor(
     fun draw(scope: DrawScope, inset: Offset = Offset.Zero, highlights: List<Rect> = emptyList()) =
         scope.drawPaperPage(page, 0f, inset, paint, highlights)
 
+    /**
+     * 绘制连续滚动切片，并按当前可见视口定位书内 `background-attachment: fixed`。
+     * [viewport] 与切片正文使用同一 CSS 坐标系，滚动时应随切片位置更新。
+     */
+    fun drawInViewport(
+        scope: DrawScope,
+        viewport: Rect,
+        inset: Offset = Offset.Zero,
+        highlights: List<Rect> = emptyList(),
+    ) {
+        val viewportPaint = paint.withFixedBackgroundViewport(viewport) ?: paint
+        scope.drawPaperPage(page, 0f, inset, viewportPaint, highlights)
+    }
+
     /** 使用宿主指定的高亮色和透明度。改变高亮无需重新排版或准备配色。 */
     fun draw(scope: DrawScope, inset: Offset, highlights: List<Rect>, highlightColor: Color) =
         scope.drawPaperContent(page, inset, paint, highlights, highlightColor)

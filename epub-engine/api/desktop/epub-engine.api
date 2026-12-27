@@ -2128,6 +2128,7 @@ public final class dev/composeepub/demo/layout/ReaderPagePaint {
 	public static final field $stable I
 	public final fun getPalette ()Ldev/composeepub/demo/layout/ReaderPaintPalette;
 	public final fun layoutFor (Landroidx/compose/ui/text/TextLayoutResult;)Landroidx/compose/ui/text/TextLayoutResult;
+	public final fun withFixedBackgroundViewport (Landroidx/compose/ui/geometry/Rect;)Ldev/composeepub/demo/layout/ReaderPagePaint;
 }
 
 public final class dev/composeepub/demo/layout/ReaderPagePaintKt {
@@ -3468,6 +3469,8 @@ public final class dev/composeepub/engine/EpubPagePaint {
 	public final fun draw-d-4ec7I (Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;)V
 	public static synthetic fun draw-d-4ec7I$default (Ldev/composeepub/engine/EpubPagePaint;Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;ILjava/lang/Object;)V
 	public final fun draw-icVWoeI (Landroidx/compose/ui/graphics/drawscope/DrawScope;JLjava/util/List;J)V
+	public final fun drawInViewport-Rg1IO4c (Landroidx/compose/ui/graphics/drawscope/DrawScope;Landroidx/compose/ui/geometry/Rect;JLjava/util/List;)V
+	public static synthetic fun drawInViewport-Rg1IO4c$default (Ldev/composeepub/engine/EpubPagePaint;Landroidx/compose/ui/graphics/drawscope/DrawScope;Landroidx/compose/ui/geometry/Rect;JLjava/util/List;ILjava/lang/Object;)V
 	public final fun drawTextSlice (Landroidx/compose/ui/graphics/drawscope/DrawScope;I)V
 	public final fun getPalette ()Ldev/composeepub/engine/EpubPalette;
 	public final fun layoutFor (Landroidx/compose/ui/text/TextLayoutResult;)Landroidx/compose/ui/text/TextLayoutResult;

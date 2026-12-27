@@ -11,14 +11,14 @@
 | 样例 | 输入 | 对照结论 | 下一步 |
 | --- | --- | --- | --- |
 | 61 · 逻辑属性 | `unicode-bidi: embed` | 当前解析为空。Flutter 的 `ua_stylesheet.dart` 也注明该属性有仅保存的路径 | 用中英阿混排、数字、标点和链接对照 `direction:rtl`、`bdi` 与 `bdo`。有显示次序或命中错误时，沿段落方向、字簇和来源映射一起修 |
-| 82 · 边框图与背景 | `background-attachment: fixed` | 当前解析为空。Flutter 的 `background_declarations.dart` 有背景简写处理，这不足以证明固定背景实际随视口绘制 | 分别验证整纸、普通块、滚动切片与翻页预览。先定义背景定位区和裁剪区，补 `scroll` 反例，再决定固定背景实现范围 |
+| 82 · 边框图与背景 | `background-attachment: fixed` | 首次基线解析为空。Flutter 的 `background_declarations.dart` 有背景简写处理，这不足以证明固定背景实际随视口绘制 | 已实现整纸、普通块、连续滚动切片的视口定位；翻页预览与真书组合仍需后续复验 |
 | 101 · 着重号简写 | `text-emphasis: circle bogus` | 样例主动注入非法值，忽略该条符合该反例目的 | 检查前一条 `sesame #0066cc` 在级联和实绘中保留，避免为追求全部非空而接收非法值 |
 
 即使返回非空声明，行为仍可能缺失。例如 97 只检查静态分页中 `position:sticky` 的初始位置，不能推断连续滚动已实现吸顶。118 的 `calc(100% - 2em)` 还需要验证父宽、有效字号和边距。
 
 ## 当前状态与重复采集 · 2026-12-27
 
-当前分支 `a4c04707` 已包含后续实现和专项回归：#61 的 `unicode-bidi:embed` 可解析，横排行内双向嵌入进入测量串且保持原文映射；#101 的非法 `text-emphasis` 简写会被忽略，前一条合法芝麻标记与颜色继续生效；#82 的固定背景已覆盖静态分页定位，但原样例的纯色底图不能证明固定相位，连续滚动仍是缺口。对应行为测试见 [`CssCompatibilityRenderingTest`](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/CssCompatibilityRenderingTest.kt)、[`CssParsingProbeTest`](../epub-engine/src/desktopTest/kotlin/dev/composeepub/demo/css/CssParsingProbeTest.kt) 和 [`AuthorBackgroundLayersTest`](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/AuthorBackgroundLayersTest.kt)。三套定向回归共 24 项通过。
+基线 `a4c04707` 已包含 #61 与 #101 的专项实现和回归：`unicode-bidi:embed` 可解析，横排行内双向嵌入进入测量串且保持原文映射；非法 `text-emphasis` 简写会被忽略，前一条合法芝麻标记与颜色继续生效。当前工作区的 #82 `background-attachment: fixed` 实现支持整纸、普通块及连续滚动切片的视口定位，动态绘制路径只作用于含固定背景的滚动页；翻页预览及更多真书组合仍待复验。验证包括 `AuthorBackgroundLayersTest` 14 项、`ReaderScrollPaperTest` 11 项、独立消费者 `PageDataTest` 及完整 consumer `desktopTest` 通过，`checkPublicApi` 通过；MEIZU 20 / Android 16 手动导入含根固定渐变的 EPUB，连续滚动到段落 13 后，视口渐变相位保持顶部红、底部蓝。相同滚动下普通 `scroll` 背景反例已在桌面回归验证。
 
 使用本清单冻结的 Spectacular 样例目录，从 61、82、101、115、118 导入 5 个最小 EPUB；使用固定版本的四份 Source Han 测试字体经正式 Compose 桌面入口连续采集两轮。差异报告检查 8 组样例与预设，布局和页面 PNG 均一致；独立证据报告判定 7 组达到所选样例的指定行为，82 部分验证。115 在 399、400、401 CSS px 三个视口都进入采集。结果证明导入和重放稳定，不代表 Chrome 等价，也没有验证点击、真机像素或完整 115 例。
 

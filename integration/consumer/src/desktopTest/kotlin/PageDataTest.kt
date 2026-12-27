@@ -1,10 +1,12 @@
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
@@ -65,6 +67,28 @@ class PageDataTest {
                     assertTrue(slice.data.lines.first().rect.contains(local))
                     assertEquals(hit.cfi, slice.hitTest(local)?.cfi)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun 连续滚动切片用当前视口绘制固定背景() = withFixture(
+        firstBody = "<div style=\"height:800px;background:linear-gradient(to bottom,red,blue) fixed\">正文</div>",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                book.layout(320, 360)
+                book.scrolling.enabled = true
+                val slice = book.scrolling.slices.first { it.chapterIndex == 0 }
+                val paint = slice.data.preparePaint(EpubPalette(Color.White, Color.Black))
+                fun frame(offset: Float) = raster {
+                    translate(0f, -offset) {
+                        paint.drawInViewport(this, Rect(0f, offset, slice.data.width.toFloat(), offset + 360f))
+                    }
+                }.toPixelMap()
+                val atTop = frame(0f)
+                val afterScroll = frame(80f)
+                assertEquals(atTop[12, 120], afterScroll[12, 120])
             }
         }
     }

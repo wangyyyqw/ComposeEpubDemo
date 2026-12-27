@@ -32,12 +32,25 @@ class ReaderPagePaint internal constructor(
     internal val decorations: ReaderDecorationOverrides? = null,
     internal val shadows: Map<TextLayoutResult, ReaderTextShadowPaint> = emptyMap(),
     internal val fixedBackgroundViewport: Rect? = null,
+    internal val hasFixedBackground: Boolean = false,
 ) {
     internal fun onPaper(bleed: Rect?, viewport: Rect?) =
-        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleed, decorations, shadows, viewport)
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleed, decorations, shadows, viewport, hasFixedBackground)
 
     internal fun withDecorations(overrides: ReaderDecorationOverrides) =
-        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides, shadows, fixedBackgroundViewport)
+        ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, overrides, shadows,
+            fixedBackgroundViewport, hasFixedBackground)
+
+    /** 为滚动切片绑定当前可见 CSS 视口；没有 fixed 背景时返回 null。 */
+    fun withFixedBackgroundViewport(viewport: Rect): ReaderPagePaint? {
+        if (!hasFixedBackground) return null
+        require(viewport.left.isFinite() && viewport.top.isFinite() && viewport.right.isFinite() &&
+            viewport.bottom.isFinite() && viewport.width > 0f && viewport.height > 0f) {
+            "固定背景视口必须是正面积的有限矩形"
+        }
+        return ReaderPagePaint(palette, layouts, underlines, paperBounds, bleedBounds, decorations,
+            shadows, viewport, hasFixedBackground)
+    }
 
     fun layoutFor(original: TextLayoutResult): TextLayoutResult = layouts[original] ?: original
 }
@@ -142,7 +155,8 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
         page.backgrounds.any { it.marginEdges.top } || page.borders.any { it.marginEdges.top } -> safeBounds.copy(top = 0f)
         else -> safeBounds
     }
-    return ReaderPagePaint(palette, layouts, underlines, bounds, shadows = shadows.orEmpty())
+    return ReaderPagePaint(palette, layouts, underlines, bounds, shadows = shadows.orEmpty(),
+        hasFixedBackground = page.hasFixedBackground)
 }
 
 /** 仅替换文字样式，沿用排版时的宽度、断行规则和字体解析器。 */

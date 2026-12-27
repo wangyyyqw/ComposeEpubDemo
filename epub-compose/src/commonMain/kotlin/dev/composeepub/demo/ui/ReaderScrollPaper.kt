@@ -305,6 +305,8 @@ private fun ScrollPaperList(
     modifier: Modifier,
 ) {
     val pages = window.pages
+    val density = LocalDensity.current.density
+    val layoutInfo by remember(list) { derivedStateOf { list.layoutInfo } }
     val paints = remember(reader, reader.navigationVersion, palette) { PaperPaintCache(palette) }
     // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
     LaunchedEffect(list, paints, pages) {
@@ -323,7 +325,17 @@ private fun ScrollPaperList(
             Box {
                 val page = pages[index]
                 val source = page.segment.content
-                ScrollPaperSegment(reader, page, layers, paints, originX, galleries?.displayed(source) ?: source)
+                val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                val fixedViewport = visible?.let {
+                    Rect(
+                        0f,
+                        (layoutInfo.viewportStartOffset - it.offset) / density,
+                        source.viewportWidth.toFloat(),
+                        (layoutInfo.viewportEndOffset - it.offset) / density,
+                    )
+                }
+                ScrollPaperSegment(reader, page, layers, paints, originX,
+                    galleries?.displayed(source) ?: source, fixedViewport)
                 galleries?.Controls(source, Offset(originX, 0f))
             }
         }
@@ -338,6 +350,7 @@ private fun ScrollPaperSegment(
     paints: PaperPaintCache,
     originX: Float,
     content: ReaderPage,
+    fixedViewport: Rect?,
 ) {
     val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
@@ -355,7 +368,12 @@ private fun ScrollPaperSegment(
                     ?.let { scrollGeometryShift(content, it) } ?: 0f
                 rects.map { it.translate(Offset(0f, shift)) }
             }.orEmpty()
-        layers.draw(this, content, Offset(originX, 0f), paint, highlights)
+        val viewportPaint = fixedViewport?.let(paint::withFixedBackgroundViewport)
+        if (viewportPaint != null) {
+            layers.forget(content)
+            drawPaperPage(content, 0f, Offset(originX, 0f), viewportPaint, highlights)
+        }
+        else layers.draw(this, content, Offset(originX, 0f), paint, highlights)
     }
 }
 

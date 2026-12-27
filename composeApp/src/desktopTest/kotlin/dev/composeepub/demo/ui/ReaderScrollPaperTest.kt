@@ -31,6 +31,7 @@ import dev.composeepub.demo.position.progressBookEntries
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Surface
+import org.jetbrains.skia.Bitmap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,6 +45,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class ReaderScrollPaperTest {
     @Test
@@ -88,6 +90,35 @@ class ReaderScrollPaperTest {
             paper.settle()
             assertTrue(original.contentEquals(pixels()))
         }
+    }
+
+    @Test
+    fun `整纸 fixed 背景锚定连续滚动视口而 scroll 背景随内容位移`() = runBlocking {
+        suspend fun samples(attachment: String): Pair<Int, Int> {
+            val body = (1..24).joinToString("") { "<p>第${it}段连续阅读正文。</p>" }
+            val entries = progressBookEntries(listOf(body),
+                "html{background:linear-gradient(to bottom,red,blue) $attachment}p{height:90px;margin:0}")
+            var result = 0 to 0
+            withScrollSession(entries, ChapterCacheBudget()) { reader, _, _, _ ->
+                withPaperScene(reader, cssSize = IntSize(240, 280)) { paper ->
+                    paper.settle()
+                    fun pixel() = Bitmap().use { bitmap ->
+                        check(bitmap.allocPixels(paper.surface.imageInfo))
+                        paper.surface.makeImageSnapshot().use { check(it.readPixels(bitmap)) }
+                        bitmap.getColor(5, 120)
+                    }
+                    val atTop = pixel()
+                    paper.list.requestScrollToItem(0, 80)
+                    paper.settle()
+                    result = atTop to pixel()
+                }
+            }
+            return result
+        }
+        val fixed = samples("fixed")
+        assertEquals(fixed.first, fixed.second, "固定背景在同一屏幕点保持相位")
+        val scroll = samples("scroll")
+        assertNotEquals(scroll.first, scroll.second, "普通背景随内容移动")
     }
 
     @Test

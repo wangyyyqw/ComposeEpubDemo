@@ -202,6 +202,8 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 翻页动画或离屏缩略图只需切换绘制画布时，可复用已有排版和配色。绘制密度只影响像素对齐，命中、选区和分页仍使用原页坐标。
 
+连续滚动自绘时，若样式可能含 `background-attachment: fixed`，使用 `paint.drawInViewport(scope, viewport, inset, highlights)`。`viewport` 是切片正文 CSS 坐标系中的当前可见矩形，滚动后须更新；普通 `paint.draw` 继续用于静态纸面或不含 fixed 背景的绘制。固定背景仍裁剪在作者设置的盒或整纸绘制区内，变换祖先下按普通滚动背景处理。
+
 横排文字带会保留各层文字装饰。例如，段落的红色波浪线经过带蓝色删除线的子元素时，两条线都会绘制。子元素的 `text-decoration:none` 只取消自身的装饰。直接绘制底层 `TextLayoutResult` 会绕过这些处理，见[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt)。
 
 横排 `text-shadow`、`duokan-text-shadow` 和 `-duokan-text-shadow` 可声明多层阴影，第一层在最前。子元素继承偏移和模糊半径的计算值。省略颜色或写 `currentColor` 时，阴影跟随子元素的文字色。例如父元素声明 `font-size: 10px; text-shadow: 1em 0, -5px 0 red`，子元素声明 `font-size: 20px; color: blue`，子元素右侧仍偏移 10px，颜色变蓝。左侧仍是红色。
