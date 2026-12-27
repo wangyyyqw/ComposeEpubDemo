@@ -452,6 +452,35 @@ class ReaderSessionTest {
     }
 
     @Test
+    fun `快速反转方向后稳定页边界按新方向重排邻章`() = runBlocking {
+        val scheduler = PaginationScheduler()
+        val current = Any()
+        val forward = Any()
+        val reverse = Any()
+        var direction = 1
+        val order = mutableListOf<String>()
+        scheduler.acquire(current) { 2 }
+        val forwardJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            scheduler.acquire(forward) { if (direction > 0) 2 else 1 }
+            order += "前向邻章"
+            scheduler.release(forward)
+        }
+        val reverseJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            scheduler.acquire(reverse) { if (direction < 0) 2 else 1 }
+            order += "反向邻章"
+            scheduler.release(reverse)
+        }
+
+        direction = -1
+        scheduler.checkpoint(current) { 2 }
+        assertEquals(listOf("反向邻章"), order)
+        scheduler.release(current)
+        forwardJob.join()
+        reverseJob.join()
+        assertEquals(listOf("反向邻章", "前向邻章"), order)
+    }
+
+    @Test
     fun `显式后退取消尚未交付的正向预排且只提交上一章末页`() {
         val started = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
