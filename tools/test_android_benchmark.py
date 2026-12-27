@@ -236,6 +236,26 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(80, result["after"]["timed"]["mixed/open"]["p95Ms"])
         self.assertEqual(300, result["after"]["frames"]["turn"]["overBudget"])
 
+    def test_absolute_targets_keep_relative_result_and_use_peak_memory(self):
+        before, after = report(100_000_000), report(80_000_000)
+        before["peakPssKiB"] = after["peakPssKiB"] = 221 * 1024
+        result = compare(before, after)
+        self.assertEqual("达标", result["status"])
+        targets = result["absoluteTargets"]
+        self.assertEqual(7, len(targets))
+        self.assertTrue(targets["mixedReflowP50Ms"]["passed"])
+        self.assertFalse(targets["turnOverBudgetRatio"]["passed"])
+        self.assertEqual(dict(value=221, limit=220, passed=False), targets["peakPssMiB"])
+
+    def test_missing_evidence_cannot_pass_absolute_targets(self):
+        after = report(80)
+        after.pop("scrollDiagnostics")
+        after["frames"][0][-1] = 1
+        after["samples"] = [s for s in after["samples"] if s[1] != "wait"]
+        targets = compare(report(100), after)["absoluteTargets"]
+        for name in ("scrollOverBudgetRatio", "turnOverBudgetRatio", "waitP50Ms"):
+            self.assertIsNone(targets[name]["passed"])
+
     def test_pss_peak_and_close_samples_are_reported_separately(self):
         stats = pss_stats([["startup", "startup", 900], ["plain-0", "open", 1400],
                            ["plain-0", "closed", 1100], ["plain-1", "closed", 1200]])

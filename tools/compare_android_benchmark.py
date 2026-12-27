@@ -255,6 +255,30 @@ def stage_stats(records):
     return {k: percentiles(v) for k, v in groups.items()}
 
 
+def absolute_targets(run):
+    """按交接文档逐项报告绝对目标，独立于前后版本的相对门槛。"""
+    def target(value, limit):
+        return dict(value=value, limit=limit, passed=None if value is None else value <= limit)
+
+    def frame_ratio(action):
+        stats = run["frames"][action]
+        if stats["count"] < 300 or stats["droppedReports"]:
+            return None
+        if action == "scroll" and not run["scrollDiagnostics"]["complete"]:
+            return None
+        return stats["overBudgetRatio"]
+
+    wait = run["actions"]["wait"]
+    timed = run["timed"]
+    return dict(plainOpenP50Ms=target(timed["plain/open"]["p50Ms"], 120),
+                mixedOpenP50Ms=target(timed["mixed/open"]["p50Ms"], 150),
+                mixedReflowP50Ms=target(timed["mixed/reflow"]["p50Ms"], 80),
+                waitP50Ms=target(wait.get("p50Ms") if wait["count"] >= 20 else None, 300),
+                turnOverBudgetRatio=target(frame_ratio("turn"), .03),
+                scrollOverBudgetRatio=target(frame_ratio("scroll"), .01),
+                peakPssMiB=target(run["peakPssKiB"] / 1024, 220))
+
+
 def compare(before, after, tail_limit=.05, memory_limit=.05):
     for key in ("model", "os", "hz", "viewport", "density", "probe", "books"):
         if not before.get(key) or before[key] != after.get(key):
@@ -300,6 +324,7 @@ def compare(before, after, tail_limit=.05, memory_limit=.05):
                 failed.append(f"{name} 超预算帧率上升")
     status = "未达标" if failed else "证据不足" if missing else "达标"
     return dict(status=status, failed=failed, insufficientFrames=missing, before=a, after=b,
+                absoluteTargets=absolute_targets(b),
                 scrollProtocolComparable=scroll_protocol_comparable,
                 model=before["model"], hz=before["hz"], tailLimit=tail_limit, memoryLimit=memory_limit)
 
