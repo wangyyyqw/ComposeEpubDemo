@@ -78,8 +78,8 @@ P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交�
 入口为 [EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt)，两条渲染路径分别在 [ReaderPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt) 和 [ReaderScrollPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderScrollPaper.kt)。用同书同页反复切换模式，分别统计测量器创建、`resetChapters`、实际分页、图层录制和可见项重组次数，先区分是重排慢还是绘制慢。
 
 - [ ] **22 共享 `TextMeasurer`。** 正式入口 [EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt) 已在模式分支上方按 `(reader, fontResolver)` remember 唯一测量器，并传给分页和连续滚动分支；两组件只为直接独立调用保留 null fallback。逻辑密度与方向仍为 `Density(1f, 1f)` / `Ltr`。仍缺 UI 集成断言确认模式往返保持测量器 identity、不额外 reset；会话/解析器替换则由 remember key 失效。
-- [ ] **23 条件相同才复用分页。** `setReadingLayoutMode` 自身不清空分页，`setPagination` 在请求变化时调用 `resetChapters`。逐字段记录差异，先做测量器与几何完全相同的复用。分页的整纸安全区和滚动的纵向裁剪可能不同，保留对视口、纸面、布局合同、样式、密度、日夜及字体的校验。相同条件下切换不新增分页，真实几何变化时仍按 CFI 重排。覆盖全屏出血、固定版面、短末页和旋转。
-- [ ] **24 调整 `GraphicsLayer` 淘汰策略。** `PaperPaintCache` 和 `PaperLayers` 各保留最近 6 页。统计回翻命中、重新录制和持有的图片租约，再按可见页、阅读方向和第 21 项预算决定保留范围。尺寸、原点、配色、密度、绘制上下文或页面变化时核对失效。滚动超过容量再折返，逐页比图，检查淘汰和退出时图层与租约各释放一次。
+- [ ] **23 条件相同才复用分页。** `setReadingLayoutMode` 本身不重分页；`setPagination` 用完整 `Pagination` data equality 校验视口、测量器、样式、DPR、布局合同、纸面、安全区与日夜，完全相同直接复用，任一变化则重置并按 CFI 恢复。`ReaderPhaseFourTest` 已验证模式往返保持同一页面对象，测量器实变才重排。仍缺全屏出血、固定版面、短末页与旋转的模式往返专项对照。
+- [ ] **24 调整 `GraphicsLayer` 淘汰策略。** `PaperPaintCache` 默认最多 6 条，分页 `PaperLayers` 实际容量为 2；命中核对页面、尺寸和原点，淘汰/退出时释放 GraphicsLayer 和图片租约，内部已有 hits/misses/releases 计数。`ReaderScrollPaperTest` 覆盖跨多页往返像素一致，图片所有权测试覆盖图层预算与租约。仍缺直接断言命中、失效、淘汰及 close 的计数配平，也没有性能/真机预算数据；在这些证据前不调整容量。
 - [ ] **25 减少无关 Compose 重组。** 核查 `ReaderPageCanvas`、`ScrollPaperSegment` 和监听 `pages` 的 `LaunchedEffect`。已有 `derivedStateOf`、`snapshotFlow` 和稳定列表键，先找出每次位移导致哪些区域重组、哪些采集协程重启。将纯位移读取放到布局或绘制阶段，按可见范围变化触发预取。保留同一行内的小数偏移、300 ms 延迟保存、离开时刷新以及程序恢复与用户拖动的区分。
 - [ ] **26 高亮与正文分层。** `PaperLayers.draw` 当前在有高亮时绕开缓存。[drawPaperPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt) 在正文之后绘制高亮。先复用无标记正文层，再按原有平移、密度、裁剪和叠放顺序绘制标记。滚动模式保留 `scrollGeometryShift`。同页替换命中或定时清除时正文不重复录制，跨页高亮、重排、导航及关书无残影。
 
