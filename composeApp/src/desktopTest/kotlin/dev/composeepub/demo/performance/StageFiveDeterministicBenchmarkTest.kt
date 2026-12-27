@@ -400,10 +400,13 @@ class StageFiveDeterministicBenchmarkTest {
         })
         val samples = mutableListOf<ReverseWaitSample>()
         val reference = mutableMapOf<Int, String>()
-        // 第一次三组均预热并丢弃。此后轮换三组顺序，每组新建会话并实际跳到第5、2章。
-        for (round in 0..6) {
-            val order = ReverseStrategy.entries.let { it.drop(round % 3) + it.take(round % 3) }
-            for (strategy in order) withProbeSession(entries, cacheBudget = ChapterCacheBudget(1)) { session ->
+        // 极低预算隔离显式请求，默认预算观察自动预排；首轮预热不计入报告。
+        val strategies = ReverseStrategy.entries
+        val rounds = if (output == null) 2 else strategies.size * 2
+        for (round in 0..rounds) {
+            val shift = round % strategies.size
+            val order = strategies.drop(shift) + strategies.take(shift)
+            for (strategy in order) withProbeSession(entries, cacheBudget = strategy.budget) { session ->
                 val reader = session.reader
                 reader.setEpubContentSize(IntSize(180, 130), session.measurer, CssReaderStyle(fontSize = 18f))
                 awaitUntil(reader) { reader.currentPage != null && !reader.currentChapterPending }
@@ -421,13 +424,17 @@ class StageFiveDeterministicBenchmarkTest {
                 "gestureToCommitNs" to stats(rows.map { it.commitNs }, "ns"))
         }
         val report = encodeJson(mapOf("inputSha256" to entriesDigest(entries), "host" to host(),
-            "viewport" to listOf(180, 130), "cacheBudgetBytes" to 1, "leadIntervalMs" to ReverseStrategy.entries.associate { it.name to it.leadMs },
+            "viewport" to listOf(180, 130),
+            "cacheBudgetBytes" to strategies.associate { it.name to it.budget.maxBytes },
+            "leadIntervalMs" to strategies.associate { it.name to it.leadMs },
             "originChapters" to listOf(5, 2), "groups" to groups))
         if (output == null) println(report) else output.writeText(report + "\n")
     }
 
-    private enum class ReverseStrategy(val leadMs: Long) {
-        EarlyRequest(32), GestureRequest(32), Immediate(0),
+    private enum class ReverseStrategy(val leadMs: Long, val automatic: Boolean = false) {
+        EarlyRequest(32), GestureRequest(32), Immediate(0), AutoImmediate(0, true), AutoAfterDelay(32, true);
+
+        val budget get() = if (automatic) ChapterCacheBudget() else ChapterCacheBudget(1)
     }
 
     private data class ReverseWaitSample(
@@ -444,12 +451,13 @@ class StageFiveDeterministicBenchmarkTest {
         awaitUntil(reader) { reader.navigationState == ReaderNavigationState.Idle && reader.currentChapterIndex == origin &&
             reader.currentPageIndex == 0 && reader.currentPage != null }
         val target = PageTarget(origin - 1, null)
-        check(reader.adjacent(-1) == target && reader.pageAt(target) == null)
+        check(reader.adjacent(-1) == target)
+        if (!strategy.automatic) check(reader.pageAt(target) == null)
         val leadStart = System.nanoTime()
         if (strategy == ReverseStrategy.EarlyRequest) reader.prepareTarget(target)
-        delay(strategy.leadMs) // 除立即翻页外，两组都保留相同的手势前时间。
+        delay(strategy.leadMs)
         val hit = reader.pageAt(target) != null
-        check(strategy == ReverseStrategy.EarlyRequest || !hit)
+        check(strategy.automatic || strategy == ReverseStrategy.EarlyRequest || !hit)
         val gesture = System.nanoTime()
         var ready = 0L
         check(reader.turnPageWithPreview(false) {
