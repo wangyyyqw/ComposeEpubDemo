@@ -26,27 +26,40 @@ Z_INDEX_TEST = "dev.composeepub.demo.layout.ZIndexLinkHitTest"
 Z_INDEX_METHOD = "正反层级和pointerEventsNone同时核对重叠像素与链接命中"
 
 
+FIXED_BACKGROUND_TEST = "dev.composeepub.demo.layout.AuthorBackgroundLayersTest"
+FIXED_BACKGROUND_METHOD = "固定整纸背景随滚动视口定位而滚动背景仍随内容移动"
+
+
+def control_identity(class_name, method_name):
+    source = ROOT / "composeApp/src/desktopTest/kotlin" / (class_name.replace(".", "/") + ".kt")
+    return dict(className=class_name, methodName=method_name, testSourceSha256=sha256(source.read_bytes()).hexdigest())
+
+
 def z_index_identity():
-    source = ROOT / "composeApp/src/desktopTest/kotlin" / (Z_INDEX_TEST.replace(".", "/") + ".kt")
-    return dict(className=Z_INDEX_TEST, methodName=Z_INDEX_METHOD, testSourceSha256=sha256(source.read_bytes()).hexdigest())
+    return control_identity(Z_INDEX_TEST, Z_INDEX_METHOD)
 
 
-def verify_z_index_result(directory):
-    xml = directory / f"TEST-{Z_INDEX_TEST}.xml"
+def fixed_background_identity():
+    return control_identity(FIXED_BACKGROUND_TEST, FIXED_BACKGROUND_METHOD)
+
+
+def verify_control_result(directory, identity):
+    class_name, method_name = identity["className"], identity["methodName"]
+    xml = directory / f"TEST-{class_name}.xml"
     if not xml.is_file():
-        raise ValueError("本轮未生成叠放命中对照的 JUnit XML")
+        raise ValueError(f"本轮未生成 {class_name} 的 JUnit XML")
     try:
         suite = ET.parse(xml).getroot()
     except ET.ParseError as error:
-        raise ValueError("叠放命中对照的 JUnit XML 无效") from error
-    if (suite.tag != "testsuite" or suite.get("name") != Z_INDEX_TEST or suite.get("tests") != "1"
+        raise ValueError(f"{class_name} 的 JUnit XML 无效") from error
+    if (suite.tag != "testsuite" or suite.get("name") != class_name or suite.get("tests") != "1"
             or any(suite.get(key) != "0" for key in ("skipped", "failures", "errors"))):
-        raise ValueError("叠放命中对照未取得唯一成功的测试结果")
+        raise ValueError(f"{class_name} 未取得唯一成功的测试结果")
     cases = suite.findall("testcase")
-    if (len(cases) != 1 or cases[0].get("classname") != Z_INDEX_TEST
-            or cases[0].get("name") not in (Z_INDEX_METHOD, Z_INDEX_METHOD + "[desktop]")
+    if (len(cases) != 1 or cases[0].get("classname") != class_name
+            or cases[0].get("name") not in (method_name, method_name + "[desktop]")
             or any(cases[0].find(key) is not None for key in ("skipped", "failure", "error"))):
-        raise ValueError("叠放命中对照的方法不匹配或未通过")
+        raise ValueError(f"{method_name} 的对照方法不匹配或未通过")
 
 
 def matching_page(report, case, preset, layout):
@@ -167,9 +180,15 @@ def capture(args):
             command.append("--offline")
         production, probe = source_digests()
         filters = ["--tests", TEST]
-        verify_stacking = any(case["id"] == "68" for case in cases)
-        if verify_stacking:
-            identity = z_index_identity()
+        ids = {case["id"] for case in cases}
+        identities = {}
+        if "68" in ids:
+            identities["zIndexControl"] = z_index_identity()
+            filters.extend(["--tests", Z_INDEX_TEST])
+        if "82" in ids:
+            identities["fixedBackgroundControl"] = fixed_background_identity()
+            filters.extend(["--tests", f"{FIXED_BACKGROUND_TEST}.{FIXED_BACKGROUND_METHOD}"])
+        if identities:
             # 使用本轮独占的 XML 目录，避免将旧的成功报告归给本轮。
             junit_dir = Path(directory) / "junit"
             init_script = Path(directory) / "junit.gradle"
@@ -180,14 +199,13 @@ def capture(args):
                 "    reports.junitXml.outputLocation.set(new File(System.getenv('COMPOSE_EPUB_HIT_JUNIT')))\n"
                 "  }\n}\n", encoding="utf-8")
             command.extend(["--init-script", str(init_script)])
-            filters.extend(["--tests", Z_INDEX_TEST])
         subprocess.run([*command, ":composeApp:desktopTest", "--rerun", *filters], cwd=ROOT, env=env, check=True)
         report = read_json(temporary)
-        if verify_stacking:
-            verify_z_index_result(junit_dir)
-            if identity != z_index_identity():
-                raise ValueError("采集期间叠放命中测试源码发生变化")
-            report["zIndexControl"] = {**identity, "passed": True}
+        for key, identity in identities.items():
+            verify_control_result(junit_dir, identity)
+            if identity != control_identity(identity["className"], identity["methodName"]):
+                raise ValueError(f"采集期间 {identity['className']} 测试源码发生变化")
+            report[key] = {**identity, "passed": True}
         if any(report["config"].get(key) != value for key, value in
                (("width", width), ("height", height), ("fontSize", font_size))):
             raise ValueError("命中报告与请求的视口或字号不一致")

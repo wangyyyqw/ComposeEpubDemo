@@ -31,11 +31,24 @@ class CssCompatibilityEvidenceTest(unittest.TestCase):
         rows[0] = paper + blue*5 + paper*2
         self.assertIn("失败", statuses(plain, page))
 
+    def test_fixed_background_requires_its_own_control(self):
+        report = {"zIndexControl": {**evidence.z_index_identity(), "passed": True}}
+        with patch.object(evidence, "matching_page"):
+            def status():
+                return evidence.independent_control_checks(report, {"id": "82"}, "snapshot", {})[0]["status"]
+
+            self.assertEqual("未验证", status())
+            report["fixedBackgroundControl"] = report["zIndexControl"]
+            with self.assertRaises(ValueError):
+                status()
+            report["fixedBackgroundControl"] = {**evidence.fixed_background_identity(), "passed": True}
+            self.assertEqual("通过", status())
+
     def test_stacking_requires_current_successful_control(self):
         report = {}
         with patch.object(evidence, "matching_page") as match:
             def status():
-                return evidence.z_index_hit_checks(report, {}, "snapshot", {})[0]["status"]
+                return evidence.independent_control_checks(report, {"id": "68"}, "snapshot", {})[0]["status"]
 
             self.assertEqual("未验证", status())
             match.assert_called_once()

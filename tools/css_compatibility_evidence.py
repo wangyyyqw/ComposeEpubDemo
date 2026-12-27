@@ -27,7 +27,7 @@ from css_compatibility_paint import color_bounds, color_counts, image_checks, ph
 from css_compatibility_rounding import CASES as ROUNDING_CASES, rounded_box_checks
 from css_compatibility_table_layout import CASES as TABLE_CASES, authored_table_layout_checks
 from css_clip_hits import clip_hit_checks
-from css_hit_probe import matching_page, z_index_identity
+from css_hit_probe import fixed_background_identity, matching_page, z_index_identity
 from css_transform_hits import transform_hit_checks
 from epub_adapt import png_decode
 
@@ -37,6 +37,7 @@ RUNTIME_RULES = {
     "15": {".sc": {"FontVariantCaps"}, ".st": {"FontStretch"},
            ".lig": {"FontVariantLigatures", "FontFeatureSettings"}},
     "60": {".bleed": {"DuokanBleed"}, ".bleed-r": {"DuokanBleed"}},
+    "82": {"body": {"BackgroundImage", "BackgroundAttachment", "BackgroundRepeat", "BackgroundSize"}},
 }
 FEATURE = re.compile(r"""['"]?([a-zA-Z0-9_]{4})['"]?(?:\s+(on|off|\d+))?""")
 KOTLIN_CASES = """
@@ -959,15 +960,20 @@ def background_comparison(number, root, epub, layout):
     return label, background_control_checks(number, image, layout["config"])
 
 
-def z_index_hit_checks(report, case, preset, layout):
+def independent_control_checks(report, case, preset, layout):
     matching_page(report, case, preset, layout)
-    control = report.get("zIndexControl")
+    if case["id"] == "68":
+        control, identity = report.get("zIndexControl"), z_index_identity
+        title, layer = "独立叠放链接对照（原书为空色块）", "命中"
+        expected = "正反层级点击前景链接，前景禁用指针事件时命中下层链接"
+    else:
+        control, identity = report.get("fixedBackgroundControl"), fixed_background_identity
+        title, layer = "独立渐变背景滚动对照（原书为纯色位图）", "实绘"
+        expected = "滚动 40px 后，整纸及普通块在相同屏幕位置的 fixed 颜色一致，scroll 颜色改变"
     if control is not None:
-        if control != {**z_index_identity(), "passed": True} or control["passed"] is not True:
-            raise ValueError("叠放链接对照未通过或与当前测试源码不一致")
-    return [check("独立叠放链接对照（原书为空色块）", "命中",
-                  "正反层级点击前景链接，前景禁用指针事件时命中下层链接", control,
-                  True if control is not None else None)]
+        if control != {**identity(), "passed": True} or control["passed"] is not True:
+            raise ValueError(f"{title}未通过或与当前测试源码不一致")
+    return [check(title, layer, expected, control, True if control is not None else None)]
 
 
 def inspect_case(suite, roots, case, preset, linked, fonts=None):
@@ -998,7 +1004,8 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
                 result["controls"] = str(controls)
                 result["independentChecks"] = [item for item in result["independentChecks"]
                                                if item["name"] != missing] + checks
-        hit_checks = {"36": transform_hit_checks, "68": z_index_hit_checks, "96": clip_hit_checks}
+        hit_checks = {"36": transform_hit_checks, "68": independent_control_checks,
+                      "82": independent_control_checks, "96": clip_hit_checks}
         if linked.get("hits") and preset == "snapshot" and case["id"] in hit_checks:
             checker = hit_checks[case["id"]]
             missing = "变换逆向命中" if case["id"] == "36" else "专属行为证据"
@@ -1058,7 +1065,7 @@ def main():
     parser.add_argument("--suite", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True, action="append")
     parser.add_argument("--fonts", type=Path, help="可选采集字体目录，用同摘要字体的 x-height 复核字号调整")
-    parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换、叠放与裁剪命中报告")
+    parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换、叠放、固定背景与裁剪对照报告")
     parser.add_argument("--controls", type=Path, help="可选独立背景、出血、列宽和行高对照采集目录")
     parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)

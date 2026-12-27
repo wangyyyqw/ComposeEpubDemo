@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from css_hit_probe import (LINK_CONTROL, TEST, Z_INDEX_METHOD, Z_INDEX_TEST, capture, summarize,
-                           verify_z_index_result, z_index_identity)
+from css_hit_probe import (FIXED_BACKGROUND_METHOD, FIXED_BACKGROUND_TEST, LINK_CONTROL, TEST, Z_INDEX_METHOD, Z_INDEX_TEST, capture, summarize,
+                           fixed_background_identity, verify_control_result, z_index_identity)
 
 
 LINK = {"source": [0], "href": "#target", "kind": "Link"}
@@ -37,9 +37,9 @@ def report(cases):
                     dict(page=0, uncovered=[], samples=samples)])]) for name, samples in cases.items()])
 
 
-def z_index_xml():
-    return (f'<testsuite name="{Z_INDEX_TEST}" tests="1" failures="0" errors="0" skipped="0">'
-            f'<testcase classname="{Z_INDEX_TEST}" name="{Z_INDEX_METHOD}[desktop]"></testcase></testsuite>')
+def control_xml(class_name=Z_INDEX_TEST, method_name=Z_INDEX_METHOD):
+    return (f'<testsuite name="{class_name}" tests="1" failures="0" errors="0" skipped="0">'
+            f'<testcase classname="{class_name}" name="{method_name}[desktop]"></testcase></testsuite>')
 
 
 class HitProbeTest(unittest.TestCase):
@@ -69,7 +69,7 @@ class HitProbeTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             manifest = dict(inputSha256="suite-fingerprint", cases=[])
-            for name in ("01-body", "02-link", "68-z-index-stacking"):
+            for name in ("01-body", "02-link", "68-z-index-stacking", "82-border-image-background-attachment"):
                 file = root / f"{name}.epub"
                 file.write_bytes(name.encode())
                 manifest["cases"].append(dict(name=name, id=name[:2], batch=1, epub=file.name,
@@ -81,18 +81,27 @@ class HitProbeTest(unittest.TestCase):
                 def write_result(command, *, env, cwd, check):
                     self.assertIn(TEST, command)
                     self.assertIn("--offline", command)
-                    if Z_INDEX_TEST in command:
-                        self.assertEqual(["--tests", TEST, "--tests", Z_INDEX_TEST], command[-4:])
+                    names = [Path(path).stem for path in env["COMPOSE_EPUB_HIT_INPUTS"].splitlines()]
+                    expected_tests = [TEST]
+                    controls = []
+                    if "68-z-index-stacking" in names:
+                        expected_tests.append(Z_INDEX_TEST)
+                        controls.append((Z_INDEX_TEST, Z_INDEX_METHOD))
+                    if "82-border-image-background-attachment" in names:
+                        expected_tests.append(f"{FIXED_BACKGROUND_TEST}.{FIXED_BACKGROUND_METHOD}")
+                        controls.append((FIXED_BACKGROUND_TEST, FIXED_BACKGROUND_METHOD))
+                    self.assertEqual(expected_tests, [command[i+1] for i, arg in enumerate(command) if arg == "--tests"])
+                    if controls:
                         self.assertIn("--rerun", command)
                         self.assertIn("--init-script", command)
                         junit = Path(env["COMPOSE_EPUB_HIT_JUNIT"])
                         self.assertFalse(junit.exists())
                         junit.mkdir()
-                        (junit / f"TEST-{Z_INDEX_TEST}.xml").write_text(z_index_xml(), encoding="utf-8")
+                        for cls, method in controls:
+                            (junit / f"TEST-{cls}.xml").write_text(control_xml(cls, method), encoding="utf-8")
                     else:
                         self.assertNotIn("--init-script", command)
                         self.assertNotIn("COMPOSE_EPUB_HIT_JUNIT", env)
-                    names = [Path(path).stem for path in env["COMPOSE_EPUB_HIT_INPUTS"].splitlines()]
                     raw = report({name: [sample(hit(), hit(anchor={"offset": 20}))] for name in names})
                     raw["controls"] = report({LINK_CONTROL: [sample(hit(), uncovered())]})["cases"]
                     Path(env["COMPOSE_EPUB_HIT_OUT"]).write_text(json.dumps(raw), encoding="utf-8")
@@ -100,12 +109,18 @@ class HitProbeTest(unittest.TestCase):
                 launch.side_effect = write_result
                 capture(args)
                 launch.assert_called_once()
-                args.case = ["68"]
-                args.out = root / "stacking.json"
-                capture(args)
-                self.assertEqual(2, launch.call_count)
-                stacking = json.loads(args.out.read_text(encoding="utf-8"))
-                self.assertEqual({**z_index_identity(), "passed": True}, stacking["zIndexControl"])
+                for i, selected in enumerate((["68"], ["82"], ["68", "82"]), 2):
+                    args.case = selected
+                    args.out = root / f"controls-{i}.json"
+                    capture(args)
+                    self.assertEqual(i, launch.call_count)
+                    result = json.loads(args.out.read_text(encoding="utf-8"))
+                    for number, key, identity in (("68", "zIndexControl", z_index_identity),
+                                                   ("82", "fixedBackgroundControl", fixed_background_identity)):
+                        if number in selected:
+                            self.assertEqual({**identity(), "passed": True}, result[key])
+                        else:
+                            self.assertNotIn(key, result)
             evidence = json.loads(out.read_text(encoding="utf-8"))
             self.assertNotIn("zIndexControl", evidence)
             self.assertEqual("suite-fingerprint", evidence["suiteSha256"])
@@ -119,8 +134,8 @@ class HitProbeTest(unittest.TestCase):
             root = Path(directory)
             file = root / f"TEST-{Z_INDEX_TEST}.xml"
             with self.assertRaises(ValueError):
-                verify_z_index_result(root)
-            valid = z_index_xml()
+                verify_control_result(root, z_index_identity())
+            valid = control_xml()
             for xml in (valid.replace('tests="1"', 'tests="0"'), valid.replace('skipped="0"', 'skipped="1"'),
                         valid.replace('failures="0"', 'failures="1"'), valid.replace('errors="0"', 'errors="1"'),
                         valid.replace('name="' + Z_INDEX_TEST, 'name="other', 1),
@@ -131,4 +146,12 @@ class HitProbeTest(unittest.TestCase):
                         valid.replace("</testsuite>", "<testcase/></testsuite>"), "<testsuite"):
                 with self.subTest(xml=xml), self.assertRaises(ValueError):
                     file.write_text(xml, encoding="utf-8")
-                    verify_z_index_result(root)
+                    verify_control_result(root, z_index_identity())
+
+    def test_fixed_background_rejects_wrong_method_in_same_class(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            xml = root / f"TEST-{FIXED_BACKGROUND_TEST}.xml"
+            xml.write_text(control_xml(FIXED_BACKGROUND_TEST, "其他背景测试"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "方法不匹配"):
+                verify_control_result(root, fixed_background_identity())
