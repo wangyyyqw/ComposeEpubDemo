@@ -10,7 +10,6 @@ import dev.composeepub.demo.css.ChapterStyleOptions
 import dev.composeepub.demo.css.prepareStyles
 import dev.composeepub.demo.css.CssStyleSheets
 import dev.composeepub.demo.css.CssViewport
-import dev.composeepub.demo.css.FootnoteStyleContext
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
@@ -18,12 +17,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
-import dev.composeepub.demo.css.DEFAULT_FONT_SIZE
-import dev.composeepub.demo.css.DEFAULT_LINE_HEIGHT
 import dev.composeepub.demo.css.StyledChapter
-import dev.composeepub.demo.css.prepareChapterStylesWithCancellation
-import dev.composeepub.demo.css.prepareFootnotePopupWithCancellation
-import dev.composeepub.demo.css.prepareDirectFootnoteFallbackWithCancellation
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubBook
@@ -105,12 +99,6 @@ private data class ChapterPreparation(
     val chapter: EpubChapter, val styled: StyledChapter,
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
 )
-private data class FootnoteDisplayPreparation(
-    val resolved: EpubResolvedLink,
-    val styled: StyledChapter?,
-    val display: ReaderFootnoteDisplay? = null,
-    val chapter: EpubChapter? = null,
-)
 private class PaginationHints(val priorityPage: Int?, val cached: CachedPageBoundaries)
 private data class ChapterPageContent(
     val chapter: EpubChapter, val index: ChapterPageIndex,
@@ -159,6 +147,7 @@ class ReaderSession internal constructor(
     private val rendering = PaginationScheduler()
     private val contentCache = ReaderContentCache()
     private val paragraphCache = ParagraphLayoutCache()
+    private val footnotes = ReaderFootnotePreparation(book, authorRules, contentCache, fonts)
     private val searchResolver = ReaderSessionSearch(book, contentCache) { chapter, options, check ->
         prepareDisplayChapter(chapter, options, checkCancellation = check)
     }
@@ -398,7 +387,9 @@ class ReaderSession internal constructor(
         expectedChapterIndex: Int,
         expectedNavigationVersion: Int,
     ): EpubResolvedLink? = withFootnoteLink(hit, expectedPage, expectedChapterIndex, expectedNavigationVersion) { link, checkTraversal, _ ->
-        prepareFootnoteDisplay(link, checkTraversal, dialog = false).resolved
+        val request = pagination
+        footnotes.prepare(link, checkTraversal, false, request?.let { CssViewport(it.viewport, it.dark) },
+            request?.readerStyle).resolved
     }
 
     suspend fun prepareFootnoteFromHit(
@@ -409,10 +400,17 @@ class ReaderSession internal constructor(
         acquired: (ReaderFootnoteFonts) -> Unit,
     ): PreparedReaderFootnote? = withFootnoteLink(hit, expectedPage, expectedChapterIndex,
         expectedNavigationVersion) { link, checkTraversal, checkRequest ->
-        val prepared = prepareFootnoteDisplay(link, checkTraversal, dialog = true)
+        val request = pagination
+        val prepared = footnotes.prepare(link, checkTraversal, true, request?.let { CssViewport(it.viewport, it.dark) },
+            request?.readerStyle)
+        checkRequest()
+        val width = request?.let { minOf(it.viewport.width / it.devicePixelRatio, 520f) } ?: 360f
+        val lines = footnotes.inlineImages(prepared, width, checkRequest)
         checkRequest()
         worker.withLock {
-            if (fontResourcesClosed) null else prepareFootnoteFonts(prepared, checkRequest, acquired)
+            checkRequest()
+            if (fontResourcesClosed) null
+            else footnotes.project(prepared, lines, checkRequest, acquired, ::releaseFootnoteFonts)
         }
     }
 
@@ -463,129 +461,10 @@ class ReaderSession internal constructor(
         }
     }
 
-    /** 所有字体解析在 worker 内完成；跨 dispatcher 之前先登记外层 pending 所有者。 */
-    private fun prepareFootnoteFonts(
-        prepared: FootnoteDisplayPreparation, checkCancellation: () -> Unit, acquired: (ReaderFootnoteFonts) -> Unit,
-    ): PreparedReaderFootnote {
-        val note = prepared.resolved.footnote ?: return PreparedReaderFootnote(prepared.resolved, null)
-        val inlineLines = prepared.display?.let { display ->
-            val chapter = prepared.chapter
-            if (chapter == null) emptyList() else {
-                val width = pagination?.let { minOf(it.viewport.width / it.devicePixelRatio, 520f) } ?: 360f
-                resolveFootnoteInlineImages(display, chapter, book, width, checkCancellation)
-            }
-        }.orEmpty()
-        val hasInlineImages = inlineLines.any { line ->
-            line.items.any { it is ReaderFootnoteProjectedImage }
-        }
-        if (!hasInlineImages) {
-            val content = note.displayContent ?: return PreparedReaderFootnote(prepared.resolved, null)
-            val root = readerFootnoteFontRoot(content, checkCancellation) ?: return PreparedReaderFootnote(prepared.resolved, null)
-            val styled = checkNotNull(prepared.styled).copy(root = root)
-            val lease = fonts.chapterLease(styled) { path ->
-                checkCancellation()
-                book.readFont(path).also { checkCancellation() }
-            }
-            var transferred = false
-            try {
-                val text = projectReaderFootnoteText(content, lease.resolve, checkCancellation)
-                checkCancellation()
-                val holder = ReaderFootnoteFonts(text) { releaseFootnoteFonts(lease) }
-                acquired(holder)
-                transferred = true
-                return PreparedReaderFootnote(prepared.resolved, holder)
-            } finally {
-                if (!transferred) lease.close()
-            }
-        }
-        val content = note.displayContent
-        val root = content?.let { readerFootnoteFontRoot(it, checkCancellation) }
-        val lease = root?.let { fontRoot ->
-            val styled = checkNotNull(prepared.styled).copy(root = fontRoot)
-            fonts.chapterLease(styled) { path ->
-                checkCancellation()
-                book.readFont(path).also { checkCancellation() }
-            }
-        }
-        var transferred = false
-        try {
-            val text = projectReaderFootnoteDisplay(inlineLines, lease?.resolve ?: { null }, checkCancellation)
-            checkCancellation()
-            val holder = ReaderFootnoteFonts(text) { lease?.let(::releaseFootnoteFonts) }
-            acquired(holder)
-            transferred = true
-            return PreparedReaderFootnote(prepared.resolved, holder)
-        } finally {
-            if (!transferred) lease?.close()
-        }
-    }
-
     private fun releaseFootnoteFonts(lease: BookFonts.ChapterLease) {
         CoroutineScope(NonCancellable + Dispatchers.IO).launch {
             worker.withLock { lease.close() }
         }
-    }
-
-    /** 链接注释沿用当前视口的章节样式；未变时直接复用分页缓存，避免每次弹窗重算整章。 */
-    private fun prepareFootnoteDisplay(
-        resolved: EpubResolvedLink, checkCancellation: () -> Unit, dialog: Boolean,
-    ): FootnoteDisplayPreparation {
-        val note = resolved.footnote ?: return FootnoteDisplayPreparation(resolved, null)
-        val loadResource: (String) -> ByteArray? = { path ->
-            checkCancellation()
-            book.readResource(path).also { checkCancellation() }
-        }
-        val chapter = note.directReferenceChapter ?: note.sourceChapter ?: return FootnoteDisplayPreparation(resolved, null)
-        val styles = pagination?.let { request ->
-            val viewport = CssViewport(request.viewport, request.dark)
-            val author = authorRules.read(chapter.styleSheets, viewport) {
-                CssStyleSheets(chapter.resourcePaths, viewport, loadResource).readAuthor(chapter.styleSheets, checkCancellation)
-            }
-            FootnoteStyleContext(request.readerStyle, viewport, author)
-        }
-        if (note.directReferenceChapter != null) {
-            val generated = note.directNoteText?.takeIf(String::isNotEmpty)?.let { text ->
-                val popup = prepareFootnotePopupWithCancellation(chapter, resolved.reference.sourcePath,
-                    styles, loadResource, checkCancellation)
-                readerGeneratedFootnoteDisplay(popup?.root, text, checkCancellation, dialog)?.let { display ->
-                    FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(displayText = display.text,
-                        displayContent = display.content)), popup, display, chapter)
-                }
-            }
-            if (generated != null) return generated
-            val styled = prepareDirectFootnoteFallbackWithCancellation(chapter,
-                resolved.reference.sourcePath, styles, loadResource, checkCancellation)
-            val fallback = styled?.let { readerStyledFootnoteDisplay(it.root, resolved.reference.label, checkCancellation, dialog) }
-            return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(
-                displayText = fallback?.text?.takeIf(String::isNotEmpty),
-                displayContent = fallback?.content?.takeIf { it.text.isNotEmpty() },
-            )), styled, fallback, chapter)
-        }
-        val styled = prepareFootnoteStyledChapter(chapter, note.definitionPath, styles, loadResource, checkCancellation)
-        val display = readerFootnoteDisplay(note, styled.root, resolved.reference.label, checkCancellation, dialog)
-        return FootnoteDisplayPreparation(resolved.copy(footnote = note.copy(
-            displayText = display?.text?.takeIf(String::isNotEmpty),
-            displayContent = display?.content?.takeIf { it.text.isNotEmpty() },
-        )), styled, display, chapter)
-    }
-
-    private fun prepareFootnoteStyledChapter(
-        chapter: EpubChapter, definitionPath: List<Int>?, styles: FootnoteStyleContext?,
-        loadResource: (String) -> ByteArray?, checkCancellation: () -> Unit,
-    ): StyledChapter {
-        val readerStyle = styles?.readerStyle
-        val baseFontSize = if (readerStyle == null) DEFAULT_FONT_SIZE else 16f
-        val baseLineHeight = if (readerStyle == null) DEFAULT_LINE_HEIGHT else null
-        if (styles == null) return prepareChapterStylesWithCancellation(
-            chapter, baseFontSize, baseLineHeight, null, loadResource, checkCancellation,
-        )
-        val viewport = styles.viewport
-        return contentCache.prepared(chapter, styles.author, viewport.size.width, viewport.size.height, viewport.dark,
-            baseFontSize, baseLineHeight, readerStyle)?.styled
-            ?: ChapterDocumentIndex(chapter, checkCancellation).prepareStyles(
-                ChapterStyleOptions(readerStyle, viewport, styles.author), loadResource, checkCancellation,
-                definitionPath = definitionPath,
-            )
     }
 
     fun footnoteImageLease(): ReaderImageOwnership.Lease? =
