@@ -200,9 +200,12 @@ class PageTurnTest {
 
     @Test
     fun `首两页完成翻页往返保持三张热纸面直到离场释放`() {
-        val body = (1..6).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
+        val body = "<div style='height:280px;background:red'>第一页</div>" +
+            "<div style='break-before:page;height:280px;background:blue'>第二页</div>" +
+            "<div style='break-before:page;height:280px;background:lime'>第三页</div>" +
+            (4..6).joinToString("") { "<p style='break-before:page'>第${it}页</p>" }
         lateinit var layers: PaperLayers
-        withTurnPaper(listOf(body, body), observeLayers = { layers = it }) { reader, turn, _, draw ->
+        withTurnPaper(listOf(body, body), observeLayers = { layers = it }) { reader, turn, surface, draw ->
             assertEquals(3, reader.pagedLayerCapacity(IntSize(360, 480)))
             suspend fun navigate(target: Int, direction: Int) {
                 assertTrue(turn.navigate(direction))
@@ -211,8 +214,10 @@ class PageTurnTest {
             }
             assertEquals(0, reader.currentPageIndex)
             draw()
+            assertEquals(0xffff0000.toInt(), surface.sample(325))
             assertEquals(2, layers.stats.retained, "书首尚未翻页时不应提前录制第三页")
             navigate(1, 1)
+            assertEquals(0xff0000ff.toInt(), surface.sample(325))
             val warm = layers.stats
             assertEquals(3, warm.retained)
             val third = assertNotNull(reader.pageAt(PageTarget(0, 2)))
@@ -223,9 +228,11 @@ class PageTurnTest {
             assertEquals(3, warmOwners - warm.retained)
             repeat(2) {
                 navigate(0, -1)
+                assertEquals(0xffff0000.toInt(), surface.sample(325), "备用第三页必须保持在屏外")
                 assertEquals(warmOwners, presentingOwners(), "第三页退到可见窗口外时应保留节点租约")
                 assertEquals(warm.misses, layers.stats.misses, "回到第一页应复用已录制的纸面")
                 navigate(1, 1)
+                assertEquals(0xff0000ff.toInt(), surface.sample(325))
                 assertEquals(warmOwners, presentingOwners(), "返回第二页应沿用相同数量的纸面租约")
                 assertEquals(warm.misses, layers.stats.misses, "返回第二页时第三页应仍为热页")
                 assertTrue(layers.paints.paint(third) === prepared, "复用第三页图层时不应重复准备文字配色")

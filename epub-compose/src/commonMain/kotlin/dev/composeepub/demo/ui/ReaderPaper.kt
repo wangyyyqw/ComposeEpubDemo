@@ -486,15 +486,13 @@ private fun ReaderPageCanvas(
             key(page) {
                 val paint = remember(paints) { paints.paint(page) }
                 remember(reader) { reader.retainPresentedPages(listOf(page)) }
-                // 热页换位只改平移。高亮随实际展示页变化，移到窗口外的备用页不绘制。
+                // 热页换位只改平移。高亮随实际展示页变化，备用页沿用已有绘制指令并停在裁剪区外。
                 val parked = side == 2 || side == -2
                 val marks = remember(reader) {
                     derivedStateOf { if (page === currentPageState.value) reader.searchHighlightRects else emptyList() }
                 }
-                val draw: DrawScope.() -> Unit = remember(layers, paint, inset, parked) {
-                    {
-                        if (!parked) layers.draw(this, page, inset, paint, marks.value)
-                    }
+                val draw: DrawScope.() -> Unit = remember(layers, paint, inset) {
+                    { layers.draw(this, page, inset, paint, marks.value) }
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
                     // 首尾备用页保持在裁剪区外，不订阅动画位移。
