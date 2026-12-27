@@ -80,8 +80,8 @@ P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交�
 - [ ] **22 共享 `TextMeasurer`。** 正式入口 [EpubReader](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt) 已在模式分支上方按 `(reader, fontResolver)` remember 唯一测量器，并传给分页和连续滚动分支；两组件只为直接独立调用保留 null fallback。逻辑密度与方向仍为 `Density(1f, 1f)` / `Ltr`。仍缺 UI 集成断言确认模式往返保持测量器 identity、不额外 reset；会话/解析器替换则由 remember key 失效。
 - [ ] **23 条件相同才复用分页。** `setReadingLayoutMode` 本身不重分页；`setPagination` 用完整 `Pagination` data equality 校验视口、测量器、样式、DPR、布局合同、纸面、安全区与日夜，完全相同直接复用，任一变化则重置并按 CFI 恢复。`ReaderPhaseFourTest` 已验证模式往返保持同一页面对象，测量器实变才重排。仍缺全屏出血、固定版面、短末页与旋转的模式往返专项对照。
 - [ ] **24 调整 `GraphicsLayer` 淘汰策略。** `PaperPaintCache` 默认最多 6 条，分页 `PaperLayers` 实际容量为 2；命中核对页面、尺寸和原点，淘汰/退出时释放 GraphicsLayer 和图片租约，内部已有 hits/misses/releases 计数。`ReaderScrollPaperTest` 覆盖跨多页往返像素一致，图片所有权测试覆盖图层预算与租约。仍缺直接断言命中、失效、淘汰及 close 的计数配平，也没有性能/真机预算数据；在这些证据前不调整容量。
-- [ ] **25 减少无关 Compose 重组。** 核查 `ReaderPageCanvas`、`ScrollPaperSegment` 和监听 `pages` 的 `LaunchedEffect`。已有 `derivedStateOf`、`snapshotFlow` 和稳定列表键，先找出每次位移导致哪些区域重组、哪些采集协程重启。将纯位移读取放到布局或绘制阶段，按可见范围变化触发预取。保留同一行内的小数偏移、300 ms 延迟保存、离开时刷新以及程序恢复与用户拖动的区分。
-- [ ] **26 高亮与正文分层。** `PaperLayers.draw` 当前在有高亮时绕开缓存。[drawPaperPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt) 在正文之后绘制高亮。先复用无标记正文层，再按原有平移、密度、裁剪和叠放顺序绘制标记。滚动模式保留 `scrollGeometryShift`。同页替换命中或定时清除时正文不重复录制，跨页高亮、重排、导航及关书无残影。
+- [ ] **25 减少无关 Compose 重组。** 连续滚动位置通过 `snapshotFlow` 采集并延迟 300 ms 保存，布局信息用 `derivedStateOf`；偏移变化不直接作为保存 effect 的 key。页面集合变化会重启可见邻页预绘 effect，过期预取随取消退出。已有滚动位置、绘制和 sticky 回归；仍缺逐帧位移下 effect 重启/取消计数及局部重组计数，尚无数据支持再改组件结构。
+- [ ] **26 高亮与正文分层。** 已在 [PaperLayers.draw](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt) 缓存纯正文 GraphicsLayer，再独立叠加搜索标记；滚动模式沿 `scrollGeometryShift` 路由标记，sticky 覆盖区另绘。搜索会话覆盖跨页、替换、3 秒清除、重排/导航/关闭清理；`ReaderPhaseFourTest` 有单层与分层逐像素等价用例。仍缺切换命中后 PaperLayers 录制命中计数，以及 sticky 重叠时滚动切片的高亮几何/像素回归。
 
 优先回归 `EpubMeasuredContentPaperTest`、`ReaderScrollPaperTest`、`ReaderScrollPositionPersistenceTest`、`ReaderSearchSessionTest`、`PageTurnSessionLifecycleTest`、`FullPageImagePaperPaintTest`。固定手势节奏和动画时长，分别报告同章翻页、跨章命中、跨章未命中和滚动。
 
