@@ -9,6 +9,8 @@ import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.position.ChapterTextCoordinates
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal data class ContentCacheStats(
     val chapterHits: Long,
@@ -55,6 +57,7 @@ internal class ReaderContentCache(
     private data class PreparedEntry(val prepared: PreparedChapter, val bytes: Long, val stamp: Long)
 
     private val monitor = ReaderLock()
+    private val chapterLoadGate = Mutex()
     private val chapters = linkedMapOf<ChapterKey, ChapterEntry>()
     private val prepared = linkedMapOf<PreparedKey, PreparedEntry>()
     private var chapterBytes = 0L
@@ -95,6 +98,15 @@ internal class ReaderContentCache(
                 removeChapter(oldest.key)
                 evictions++
             }
+        }
+    }
+
+    /** 缓存未命中时串行复查，避免分页与搜索并发解析同一章节。 */
+    suspend fun chapterOrLoad(spineIndex: Int, path: String, load: () -> EpubChapter): EpubChapter {
+        chapter(spineIndex, path)?.let { return it }
+        return chapterLoadGate.withLock {
+            chapter(spineIndex, path)?.let { return@withLock it }
+            load().also(::putChapter)
         }
     }
 

@@ -23,9 +23,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -44,6 +45,38 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderPhaseThreeCacheTest {
+    @Test
+    fun `同章并发首次加载只解析一次`() = withEpubBook(progressBookEntries(listOf("<p>并发章节</p>"))) { book ->
+        val cache = ReaderContentCache()
+        val started = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val loads = AtomicInteger()
+        runBlocking {
+            val first = async(Dispatchers.Default) {
+                cache.chapterOrLoad(0, book.chapters[0].path) {
+                    loads.incrementAndGet()
+                    started.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS))
+                    book.loadChapter(0)
+                }
+            }
+            started.await()
+            val second = async(Dispatchers.Default) {
+                secondStarted.complete(Unit)
+                cache.chapterOrLoad(0, book.chapters[0].path) {
+                    loads.incrementAndGet()
+                    book.loadChapter(0)
+                }
+            }
+            secondStarted.await()
+            delay(20)
+            release.countDown()
+            assertSame(first.await(), second.await())
+        }
+        assertEquals(1, loads.get())
+    }
+
     @Test
     fun 样式缓存按实例区分内容相同的章节和规则且不读取原树() = withEpubBook(
         progressBookEntries(listOf("<div id='observed'>" + "<p>甲</p>".repeat(512) + "</div>")),

@@ -753,7 +753,10 @@ class ReaderSession internal constructor(
     override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> = withContext(Dispatchers.IO) {
         val context = currentCoroutineContext()
         context.ensureActive()
-        val chapter = book.loadChapterWithCancellation(index) { context.ensureActive() }
+        val path = book.chapters[index].path
+        val chapter = contentCache.chapterOrLoad(index, path) {
+            book.loadChapterWithCancellation(index) { context.ensureActive() }
+        }
         val markup = checkNotNull(book.readResource(chapter.path)) { "无法读取搜索章节" }.decodeEpubText()
         val title = book.chapters[index].title ?: "第 ${index + 1} 章"
         ChapterSearchText(chapter, markup).find(query, index, title) { context.ensureActive() }
@@ -766,7 +769,10 @@ class ReaderSession internal constructor(
             val context = currentCoroutineContext()
             context.ensureActive()
             if (hit.chapterIndex !in book.chapters.indices) return@withContext null
-            val chapter = book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
+            val path = book.chapters[hit.chapterIndex].path
+            val chapter = contentCache.chapterOrLoad(hit.chapterIndex, path) {
+                book.loadChapterWithCancellation(hit.chapterIndex) { context.ensureActive() }
+            }
             val markup = book.readResource(chapter.path)?.decodeEpubText() ?: return@withContext null
             val sources = ChapterSearchText(chapter, markup).verifiedSources(hit) ?: return@withContext null
             val viewport = request?.let { CssViewport(it.viewport, it.dark) }
@@ -2005,11 +2011,13 @@ class ReaderSession internal constructor(
         val viewportSize = request.viewport
         val dark = request.dark
         val path = book.chapters[index].path
-        val chapter = contentCache.chapter(index, path) ?: try {
-            book.loadChapterWithCancellation(index) { context.ensureActive() }
+        val chapter = try {
+            contentCache.chapterOrLoad(index, path) {
+                book.loadChapterWithCancellation(index) { context.ensureActive() }
+            }
         } catch (error: okio.IOException) {
             throw ChapterReadFailure(error)
-        }.also(contentCache::putChapter)
+        }
         val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }
         val viewport = CssViewport(viewportSize, dark)
         val author = authorRules.read(chapter.styleSheets, viewport) {

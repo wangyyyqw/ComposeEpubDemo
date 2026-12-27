@@ -56,7 +56,7 @@ P50 代表中位数，另报 P95 观察慢请求。开书计到有效页提交�
 
 | 编号与任务 | 当前入口与建议改法 | 验收重点 |
 | --- | --- | --- |
-| 15 · 复用 XHTML 解析结果 | `ReaderSession.prepareChapterResources` 通过会话内 LRU 按 `(spineIndex, path)` 复用只读章，默认最多 4 章且 DOM 与样式表估算上限 4 MiB；不会跨会话保留归档或回调。`ReaderPhaseThreeCacheTest` 以归档 source 计数覆盖章 0→2→3→0 只读一次且解析缓存命中；测试不发生淘汰，名称已校正。 | 仍需覆盖同路径重复 spine 槽位保持独立 CFI 身份、同路径换版不串缓存，并验证并发分页/搜索首次请求是否重复解析。未证明 single-flight 前不扩大到跨会话。 |
+| 15 · 复用 XHTML 解析结果 | `ReaderSession.prepareChapterResources`、搜索与命中核验通过会话内 LRU 按 `(spineIndex, path)` 复用只读章，默认最多 4 章且 DOM 与样式表估算上限 4 MiB；缓存未命中经 single-flight 复查后加载，避免并发分页/搜索重复解析。`ReaderPhaseThreeCacheTest` 覆盖并发首次加载只解析一次，以及章 0→2→3→0 归档只读一次且命中缓存；往返用例不发生淘汰，名称已校正。 | 仍需覆盖同路径重复 spine 槽位保持独立 CFI 身份、同路径换版不串缓存，并收集实际解析耗时/缓存命中省下的工作量。缓存不跨会话保留归档或回调。 |
 | 16 · 缓存 CSS 计算样式 | `AuthorStyleCache` 按 `(书路径, contentRevision)` 持有最近一个作者规则缓存；规则键包含样式表路径/文本/media 和 viewport 尺寸/日夜，拒绝不完整或超限解析结果。ReaderSession 另有按章节实例、作者规则实例、视口及阅读样式键控的完整 styled/coordinates 缓存。现有 `AuthorStyleCacheTest` 覆盖书版、基址、视口、主题和缺失导入；本轮新增 CSS 文本及 media 变化失效回归。 | 仍需比较 `prepareStyledChapter` 缓存与无缓存的节点、字体请求、行框及原文投影，并记录级联命中省下的工作量；确认导入内容变化会改变 sheet identity 后再评估缓存命中率，不盲目扩大缓存。 |
 | 17 · 段落测量和断行 | [ParagraphLayout.measure / measureFrom](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt) 已有局部度量缓存。先限普通横排纯文，键涵盖文本和样式区间、起始偏移、可用宽度、缩进、方向、字体实际依赖与断行规则。优先复用相对断点，重新绑定所在段的 DOM 来源。 | 两段文字相同但来源不同，点击和搜索必须各归其段。改变宽度、字体或首行条件应失效。浮动绕排、注音、行内图先回退；记录命中后省下的测量次数。 |
 | 18 · 可验证的磁盘分页恢复点 | [ChapterPaginationStore](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ChapterPaginationStore.kt) 的 `target`、`checkpoint`、`textCut` 已用于提示和校验，仍从章首测量。以第 12 项的安全边界为起点，另见下方恢复规则。 | 对比冷排与恢复的目标页、前后页、全章页数和回翻行为。证明减少了实际测量量，单纯命中页界不算完成。 |
