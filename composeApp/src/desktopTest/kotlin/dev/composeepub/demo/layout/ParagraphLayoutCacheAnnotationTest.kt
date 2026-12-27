@@ -12,6 +12,30 @@ import kotlin.test.assertSame
 
 class ParagraphLayoutCacheAnnotationTest {
     @Test
+    fun 字体布局方向和约束变化时重新测量而同键复用() {
+        val cache = ParagraphLayoutCache()
+        val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+        val text = androidx.compose.ui.text.AnnotatedString("Cache key")
+        var computations = 0
+        fun measure(fontKey: String = "font-a", width: Int = 120, direction: LayoutDirection = LayoutDirection.Ltr) =
+            cache.measure(measurer, fontKey, text, TextStyle.Default, true, Constraints(maxWidth = width),
+                direction, cssDensity, emptyList()) {
+                computations++
+                measurer.measure(text, TextStyle.Default, constraints = Constraints(maxWidth = width),
+                    layoutDirection = direction, skipCache = true)
+            }
+
+        val first = measure()
+        assertSame(first, measure())
+        measure(fontKey = "font-b")
+        measure(width = 100)
+        measure(direction = LayoutDirection.Rtl)
+        assertEquals(4, computations)
+        assertEquals(4L, cache.missCount)
+        assertEquals(1L, cache.hitCount)
+    }
+
+    @Test
     fun 同值同区间的不同标注保留各自类型并可重复命中() {
         val cache = ParagraphLayoutCache()
         val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
