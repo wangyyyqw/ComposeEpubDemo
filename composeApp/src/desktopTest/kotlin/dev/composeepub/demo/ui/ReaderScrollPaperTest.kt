@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -220,6 +221,13 @@ class ReaderScrollPaperTest {
             }
             assertEquals(0xFFFF0000.toInt(), pixelAt(stickyBounds.center.y), "初始块背景应为红色")
 
+            val searchHit = reader.searchChapter(0, "吸顶链接").single()
+            val searchCfi = assertNotNull(reader.resolveSearchHit(searchHit))
+            reader.navigate(ReaderNavigationTarget.Cfi(searchCfi))
+            paper.until { reader.readingCfi == searchCfi && reader.navigationState == ReaderNavigationState.Idle }
+            reader.highlightSearchHit(searchHit, searchCfi)
+            paper.until { reader.searchHighlight != null }
+
             paper.list.requestScrollToItem(3)
             paper.until { paper.list.firstVisibleItemIndex >= 3 }
             repeat(3) { paper.frame() }
@@ -227,6 +235,45 @@ class ReaderScrollPaperTest {
             assertNotNull(placement, "滚动窗口应生成吸顶叠层")
             assertEquals(0f, placement.screenTop, .5f, "top:0 应停在视口顶边")
             assertEquals(0xFFFF0000.toInt(), pixelAt(8f), "吸顶块应绘制在连续视口顶部")
+
+            val pinnedContent = placement.page.segment.content
+            val pinnedPage = assertNotNull(reader.pageAt(PageTarget(placement.page.chapterIndex, placement.page.pageIndex)))
+            val shift = pinnedContent.lines.firstNotNullOfOrNull { segmentLine ->
+                pinnedPage.lines.firstOrNull {
+                    it.firstOffset == segmentLine.firstOffset && it.endOffset == segmentLine.endOffset
+                }?.let { segmentLine.rect.top - it.rect.top }
+            } ?: 0f
+            val marks = assertNotNull(reader.searchHighlight)
+                .rectsForPage(placement.page.pageIndex).map { it.translate(Offset(0f, shift)) }
+                .filter { it.overlaps(placement.group.bounds) }
+            assertTrue(marks.isNotEmpty(), "sticky 标题应有搜索命中几何")
+            val mark = Rect(
+                marks.minOf { it.left }, marks.minOf { it.top },
+                marks.maxOf { it.right }, marks.maxOf { it.bottom },
+            )
+            val screenMark = Rect(
+                geometry.contentOrigin.x + mark.left * paper.density,
+                geometry.contentOrigin.y + (placement.screenTop + mark.top - placement.group.bounds.top) * paper.density,
+                geometry.contentOrigin.x + mark.right * paper.density,
+                geometry.contentOrigin.y + (placement.screenTop + mark.bottom - placement.group.bounds.top) * paper.density,
+            )
+            fun pixelsIn(rect: Rect) = Bitmap().use { bitmap ->
+                assertTrue(bitmap.allocPixels(paper.surface.imageInfo))
+                paper.surface.makeImageSnapshot().use { assertTrue(it.readPixels(bitmap)) }
+                buildList {
+                    for (row in 0..3) for (column in 0..3) {
+                        val x = (rect.left + rect.width * (column + .5f) / 4).roundToInt()
+                        val y = (rect.top + rect.height * (row + .5f) / 4).roundToInt()
+                        add(bitmap.getColor(x.coerceIn(0, paper.size.width - 1), y.coerceIn(0, paper.size.height - 1)))
+                    }
+                }
+            }
+            val highlightedPixels = pixelsIn(screenMark)
+            reader.clearSearchHighlight()
+            repeat(3) { paper.frame() }
+            val unhighlightedPixels = pixelsIn(screenMark)
+            assertTrue(highlightedPixels.zip(unhighlightedPixels).any { (highlighted, plain) -> highlighted != plain },
+                "搜索高亮须随 sticky 标题绘制在吸顶位置")
 
             paper.list.requestScrollToItem(0, 80)
             paper.until { paper.list.firstVisibleItemIndex == 0 && paper.list.firstVisibleItemScrollOffset > 0 }
