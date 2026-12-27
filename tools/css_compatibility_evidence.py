@@ -21,7 +21,7 @@ from css_compatibility_emphasis import CASES as EMPHASIS_CASES, authored_emphasi
 from css_compatibility_font_metrics import CASES as FONT_CASES, authored_font_metric_checks
 from css_compatibility_geometry import find_line, geometry_checks, x_coordinate
 from css_compatibility_mechanisms import PAINT_SWATCHES, check, checks_for_case, paint_swatches
-from css_compatibility_paint import color_bounds, color_counts, image_checks
+from css_compatibility_paint import color_bounds, color_counts, image_checks, physical_rect
 from css_compatibility_rounding import CASES as ROUNDING_CASES, rounded_box_checks
 from css_compatibility_table_layout import CASES as TABLE_CASES, authored_table_layout_checks
 from epub_adapt import png_decode
@@ -705,10 +705,116 @@ def case_checks(case, chapter, config, directory, preset):
     return results
 
 
+def column_geometry_checks(name, block, width, count, gap):
+    column_width = (width - (count - 1) * gap) / count
+    starts = [i * (column_width + gap) for i in range(count)]
+    rows = [[] for _ in starts]
+    order = []
+    fits = True
+    for line in block:
+        x, y, w, h = line["rect"]
+        column = min(range(count), key=lambda index: abs(x - starts[index]))
+        fits = fits and abs(x - starts[column]) <= 0.5 and 0 < w <= column_width + 0.5 and h > 0
+        rows[column].append((y, y + h))
+        order.append(column)
+    counts = [len(column) for column in rows]
+    tops = [column[0][0] for column in rows if column]
+    balanced = (all(counts) and max(counts) - min(counts) <= 1 and max(tops) - min(tops) <= 0.5
+                and order == sorted(order) and all(
+                    after[0] >= before[1] - 0.5 for column in rows for before, after in zip(column, column[1:])))
+    return [check(f".{name} 列起点、行框与栏间隙", "布局",
+                         {"列起点": starts, "列宽": column_width, "间隙": gap},
+                         {"行起点": sorted({line["rect"][0] for line in block}), "各列行数": counts},
+                         fits and all(counts)),
+            check(f".{name} 列内向下、列间向右均衡填充", "布局",
+                         "各栏顶齐，行不重叠，按列阅读，等行高段落的栏高相差至多一行",
+                         {"各列行数": counts, "首行纵坐标": tops, "阅读顺序": order}, bool(balanced))]
+
+
+def column_rule_checks(image, config, block, gap):
+    name = ".rule 栏间居中的 1px solid #999 分隔线"
+    if image is None or not block:
+        return [check(name, "实绘", "需要同页 PNG 和 .rule 正文行框", None, None)]
+    # 本样例无内边距与边框，两栏等宽，分隔线纵向覆盖最高栏的整段行框。
+    center = config["contentWidth"] / 2
+    top = min(line["rect"][1] for line in block)
+    bottom = max(line["rect"][1] + line["rect"][3] for line in block)
+    dpr = config["dpr"]
+    inset_y, _, _, inset_x = config["insets"]
+    left, right = ((inset_x + center + shift) * dpr for shift in (-0.5, 0.5))
+    start, end = (inset_y + top) * dpr, (inset_y + bottom) * dpr
+    # 检查栏间空白和上下作者外边距中的保护带，不把邻近文字当成分隔线。
+    guard = 4 * config["overrides"]["fontSize"] / config["baseFontSize"]
+    region = (center - gap / 4, top - guard, gap / 2, bottom - top + 2 * guard)
+    x0, y0, x1, y1 = physical_rect(image, config, region)
+    _, _, channels, rows = image
+    paper = tuple((config["paperArgb"] >> shift) & 255 for shift in (16, 8, 0))
+    ink = (153, 153, 153)
+    counts = Counter()
+    errors = Counter()
+    for y in range(y0, y1):
+        height = max(0, min(y + 1, end) - max(y, start))
+        for x in range(x0, x1):
+            area = height * max(0, min(x + 1, right) - max(x, left))
+            rgb = tuple(rows[y][x * channels:x * channels + 3])
+            if area >= 0.999:
+                kind, valid = "实色", rgb == ink
+            elif area <= 0.001:
+                kind, valid = "纸色", rgb == paper
+            else:
+                # Skia 可对裁剪和边缘分别抗锯齿，过渡的强度不强制线性。
+                kind = "边缘"
+                valid = (min(rgb) == max(rgb) and ink[0] <= rgb[0] <= paper[0]
+                         and (area < 0.05 or rgb != paper) and (area > 0.95 or rgb != ink))
+            counts[kind] += 1
+            if not valid:
+                errors[kind] += 1
+    expected = {"中心 CSS x": center, "宽度 CSS px": 1, "纵向 CSS 范围": [top, bottom], "实色": "#999999"}
+    return [check(name, "实绘", expected, {"分类像素": dict(counts), "不符像素": dict(errors)},
+                  counts["实色"] > 0 and counts["纸色"] > 0 and not errors)]
+
+
+def column_flow_checks(chapter, config, document, image=None):
+    # 冻结 #34 的三个直属 div：列数、最小列宽及间隙来自各自的作者声明。
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    width = config["contentWidth"]
+    specs = (("c2", 2, 0, 16), ("c3", 3, 60, 8), ("rule", 2, 0, 14))
+    body = document.find("{*}body")
+    nodes = {node.get("class"): "".join(node.itertext()) for node in body}
+    lines = [line for page in chapter["pages"] for line in page["lines"]]
+    source = "".join(nodes[name] for name, *_ in specs)
+    offset = 0
+    ordered = True
+    for line in lines:
+        first = offset
+        for start, end in line["sourceRanges"]:
+            ordered = ordered and start == offset and end > start
+            offset = end
+        text = line["displayText"]
+        ordered = ordered and offset - first == len(text.encode("utf-16-le")) // 2
+    results = [check("分栏原文及逐行 UTF-16 顺序", "原文", "三个作者段落的字符与连续范围按阅读顺序出现一次",
+                     {"作者字符数": len(source), "捕获末偏移": offset, "连续": ordered},
+                     ordered and chapter["sourceText"] == source and "".join(line["displayText"] for line in lines) == source)]
+    first = 0
+    for name, maximum, minimum, gap in specs:
+        end = first + len(nodes[name].encode("utf-16-le")) // 2
+        block = [line for line in lines if line["sourceRanges"] and first <= line["sourceRanges"][0][0] < end]
+        gap *= scale  # .rule 未声明间隙，normal 为该块的 1em，即 14px。
+        count = min(maximum, max(1, math.floor((width + gap) / (minimum * scale + gap)))) if minimum else maximum
+        results.extend(column_geometry_checks(name, block, width, count, gap))
+        if name == "rule":
+            results.extend(column_rule_checks(image, config, block, gap))
+        first = end
+    return results
+
+
 def author_layout_checks(number, epub, layout, directory, fonts):
     chapter = layout["chapters"][0]
     document = author_document(epub, chapter["path"])
     pages, config = chapter["pages"], layout["config"]
+    if number == "34":
+        image = png_decode((directory / pages[0]["png"]).read_bytes()) if len(pages) == 1 else None
+        return column_flow_checks(chapter, config, document, image)
     if number in TABLE_CASES:
         return authored_table_layout_checks(number, pages, config, document)
     with ZipFile(epub) as archive:
@@ -735,7 +841,7 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
         chapter = layout["chapters"][0]
         result["commonChecks"] = chapter_checks(epub, chapter, directory)
         result["independentChecks"] = case_checks(case, chapter, layout["config"], directory, preset)
-        if case["id"] in FONT_CASES or case["id"] in TABLE_CASES:
+        if case["id"] == "34" or case["id"] in FONT_CASES or case["id"] in TABLE_CASES:
             checks = author_layout_checks(case["id"], epub, layout, directory, fonts)
             if checks:
                 result["independentChecks"] = [item for item in result["independentChecks"]

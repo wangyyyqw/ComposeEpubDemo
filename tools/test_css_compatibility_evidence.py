@@ -1,6 +1,7 @@
 """验证证据脚本的独立阈值、坐标及像素反例。"""
 
 import unittest
+from xml.etree import ElementTree
 
 import css_compatibility_evidence as evidence
 import css_compatibility_borders as borders
@@ -12,6 +13,63 @@ import compare_layout
 
 
 class CssCompatibilityEvidenceTest(unittest.TestCase):
+    def test_authored_columns_check_gaps_order_and_source_independently(self):
+        document = ElementTree.fromstring("<html><body><div class='c2'>甲乙丙丁</div>"
+                                          "<div class='c3'>戊己庚辛壬癸</div><div class='rule'>子丑</div></body></html>")
+        config = {"contentWidth": 208, "baseFontSize": 16, "overrides": {"fontSize": 16}}
+
+        def evaluate(change=None):
+            lines = []
+            for text, x, y in (("甲", 0, 0), ("乙", 0, 14), ("丙", 112, 0), ("丁", 112, 14),
+                               ("戊", 0, 40), ("己", 0, 54), ("庚", 72, 40), ("辛", 72, 54),
+                               ("壬", 144, 40), ("癸", 144, 54), ("子", 0, 80), ("丑", 111, 80)):
+                lines.append({"displayText": text, "rect": [x, y, 14, 14],
+                              "sourceRanges": [[len(lines), len(lines) + 1]]})
+            chapter = {"sourceText": "甲乙丙丁戊己庚辛壬癸子丑", "pages": [{"lines": lines}]}
+            if change:
+                change(lines)
+            return {item["name"]: item["status"] for item in evidence.column_flow_checks(chapter, config, document)}
+
+        baseline = evaluate()
+        self.assertEqual(["未验证"], [status for status in baseline.values() if status != "通过"])
+        # 列数仍为三，但把中栏整体平移 3px，原文和逻辑顺序仍然正确。
+        def shift_middle(rows):
+            for i in (6, 7):
+                rows[i]["rect"][0] = 75
+
+        shifted = evaluate(shift_middle)
+        self.assertEqual("失败", shifted[".c3 列起点、行框与栏间隙"])
+        self.assertEqual("通过", shifted["分栏原文及逐行 UTF-16 顺序"])
+        reversed_y = evaluate(lambda rows: rows[1].update(rect=[0, -14, 14, 14]))
+        self.assertEqual("失败", reversed_y[".c2 列内向下、列间向右均衡填充"])
+        wrong_text = evaluate(lambda rows: rows[3].update(displayText="丙"))
+        self.assertEqual("失败", wrong_text["分栏原文及逐行 UTF-16 顺序"])
+        duplicate = evaluate(lambda rows: rows[3].update(sourceRanges=[[2, 3]]))
+        self.assertEqual("失败", duplicate["分栏原文及逐行 UTF-16 顺序"])
+
+    def test_column_rule_rejects_wrong_color_width_position_ends_and_holes(self):
+        config = {"contentWidth": 36, "baseFontSize": 16, "overrides": {"fontSize": 18},
+                  "dpr": 3, "insets": [2, 1, 1, 1], "paperArgb": 0xFFFFFFFF}
+        block = [{"rect": [0, 5.25, 12, 4]}, {"rect": [0, 9.25, 12, 4]}, {"rect": [25, 5.25, 8, 4]}]
+
+        def draw(color=153, width=1, center=18, top=5.25, bottom=13.25, hole=False):
+            rows = []
+            for y in range(60):
+                row = bytearray()
+                dy = max(0, min(y + 1, (2 + bottom) * 3) - max(y, (2 + top) * 3))
+                for x in range(114):
+                    dx = max(0, min(x + 1, (1 + center + width / 2) * 3) - max(x, (1 + center - width / 2) * 3))
+                    value = 255 if hole and y == 31 else round(255 + (color - 255) * dx * dy)
+                    row.extend([value] * 3)
+                rows.append(row)
+            return evidence.column_rule_checks((114, 60, 3, rows), config, block, 15.75)[0]
+
+        self.assertEqual("通过", draw()["status"])
+        for change in ({"color": 154}, {"width": 0.5}, {"width": 2}, {"center": 19},
+                       {"top": 6.25}, {"bottom": 12.25}, {"bottom": 14.25}, {"hole": True}):
+            with self.subTest(change=change):
+                self.assertEqual("失败", draw(**change)["status"])
+
     def test_dotted_border_rejects_square_marks_with_the_same_centerline(self):
         config = {"insets": [0, 0, 0, 0], "dpr": 3}
         rect = (2, 2, 48, 8)
