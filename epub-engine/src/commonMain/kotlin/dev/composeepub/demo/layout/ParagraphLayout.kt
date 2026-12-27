@@ -1290,6 +1290,10 @@ private fun MeasuredLine.shiftX(dx: Float): MeasuredLine = copy(
 internal fun AnnotatedString.relativeFontSizes(baseFontSize: Float): AnnotatedString {
     // font-size:0 合法，正字号子元素无法相对零基准表达，继续保留原 Sp 测量语义。
     if (baseFontSize <= 0f) return this
+    val spans = spanStyles
+    var index = 0
+    while (index < spans.size && !spans[index].item.fontSize.isSp) index++
+    if (index == spans.size) return this
     return mapAnnotations { range ->
         val span = range.item as? SpanStyle
         if (span == null || !span.fontSize.isSp) range else {

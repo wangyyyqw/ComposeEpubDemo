@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
@@ -23,6 +24,7 @@ import dev.composeepub.demo.position.hitTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** 正式分页输出的小数字号必须同时用于绘制、自然范围和来源命中。 */
@@ -106,6 +108,23 @@ class FractionalFontSizeTest {
         assertEquals(input.text.length, input.text.getStringAnnotations(ReaderPaintAnnotation, 0, input.text.length)
             .sumOf { it.end - it.start })
         assertSourceHits(chapter, listOf(page), "AABBCCDDEE")
+    }
+
+    @Test
+    fun `无绝对字号直接复用原文而混合重叠跨度只转换Sp`() {
+        val plain = AnnotatedString("ABC")
+        assertSame(plain, plain.relativeFontSizes(16f))
+        val builder = AnnotatedString.Builder(plain)
+        builder.addStringAnnotation("source", "原文", 0, 3)
+        builder.addStyle(SpanStyle(color = Color.Red), 0, 3)
+        builder.addStyle(SpanStyle(fontSize = 1.5.em), 1, 3)
+        val original = builder.toAnnotatedString()
+        assertSame(original, original.relativeFontSizes(16f))
+
+        builder.addStyle(SpanStyle(fontSize = 8.sp), 0, 2)
+        val mixed = builder.toAnnotatedString().relativeFontSizes(16f)
+        assertEquals(original.spanStyles + AnnotatedString.Range(SpanStyle(fontSize = .5.em), 0, 2), mixed.spanStyles)
+        assertEquals(original.getStringAnnotations(0, 3), mixed.getStringAnnotations(0, 3))
     }
 
     @Test
