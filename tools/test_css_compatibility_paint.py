@@ -1,6 +1,6 @@
 import unittest
 
-from css_compatibility_paint import hidden_ink
+from css_compatibility_paint import author_overflow_ink, hidden_ink
 
 
 class VisibilityPaintTest(unittest.TestCase):
@@ -18,3 +18,21 @@ class VisibilityPaintTest(unittest.TestCase):
         self.assertEqual(["通过", "失败"], self.evaluate({0, 2, 3}))
         self.assertEqual(["通过", "失败"], self.evaluate({0}))
         self.assertEqual("失败", self.evaluate({0, 3}, missing=True)[0])
+
+
+class OverflowPaintTest(unittest.TestCase):
+    def evaluate(self, ink):
+        lines = [{"rect": [0, y, 1, 24], "displayText": text} for y, text in enumerate(
+            ["overflow-y: hidden", "第二行", "第三行", "被裁区域之后",
+             "overflow-y: visible", "第二行", "第三行", "可见溢出之后"])]
+        for line in lines:
+            line["rect"][1] *= 24
+        rows = [bytes([0 if y in ink else 255] * 3) for y in range(192)]
+        config = {"dpr": 1, "insets": [0] * 4}
+        return author_overflow_ink((1, 192, 3, rows), config, lines)[0]["status"]
+
+    def test_overflow_controls(self):
+        self.assertEqual("通过", self.evaluate({1, 97, 145}))
+        self.assertEqual("失败", self.evaluate({1, 50, 97, 145}))
+        self.assertEqual("失败", self.evaluate({1, 97, 169}))
+        self.assertEqual("失败", self.evaluate({97, 145}))

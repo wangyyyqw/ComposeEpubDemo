@@ -142,18 +142,28 @@ def background_position(image, config, lines):
 
 
 def author_overflow_ink(image, config, lines):
-    hidden = find_line(lines, "外的第三行")
-    visible = next((item for item in lines if "第三行文字仍" in item["displayText"]), None)
-    if not hidden or not visible:
-        return [check("定高盒外的墨迹", "实绘", "找到裁切与可见两组第三行", [], None)]
+    # 冻结 #73 的第三行超出作者声明的 44px 内容高度。阅读模式允许 visible 盒增高。
+    def dark(rect):
+        swatch = color_counts(image, config, rect)
+        return sum(count for rgb, count in swatch.items() if max(rgb) < 70) if swatch else None
+
     counts = []
-    for line in (hidden, visible):
-        x, y = line["rect"][:2]
-        # 只取位于后续普通段落开始前的窄行条，避免把后续正文错当溢出行。
-        swatch = color_counts(image, config, (x + 6, y + 1, 70, 7))
-        counts.append(sum(count for rgb, count in swatch.items() if max(rgb) < 70))
-    return [check("裁切和可见溢出有不同墨迹", "实绘", "隐藏侧黑色像素为零，可见侧有黑色墨迹",
-                  counts, counts[0] == 0 and counts[1] > 0)]
+    for style, after in (("hidden", "被裁区域之后"), ("visible", "可见溢出之后")):
+        first = find_line(lines, "overflow-y: " + style)
+        following = find_line(lines, after)
+        if not first or not following:
+            return [check("定高盒外的墨迹", "实绘", "找到两组正文与后继段落", [], None)]
+        group = lines[lines.index(first):lines.index(following)]
+        if len(group) < 3:
+            return [check("溢出内容保留行框", "布局", "至少三行", len(group), False)]
+        x, y, width, height = group[2]["rect"]
+        # 采样至后继段落之前，两侧使用相同的窄条，防止误把后继正文算成溢出墨迹。
+        if y < first["rect"][1] + 44 or y + 8 > following["rect"][1] or height < 8:
+            return [check("溢出正文采样区域", "布局", "第三行有独立于后文的盒外区域", group[2]["rect"], False)]
+        counts.append([dark(first["rect"]), dark((x, y + 1, width, 7))])
+    return [check("定高段落的纵向裁剪对照", "实绘", "两组首行有墨迹，第三行仅 visible 有墨迹",
+                  counts, all(first and third is not None for first, third in counts)
+                  and counts[0][1] == 0 and counts[1][1] > 0)]
 
 
 def flex_colors(image, config):
