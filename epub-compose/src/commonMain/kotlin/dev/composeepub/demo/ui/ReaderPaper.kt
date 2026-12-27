@@ -397,20 +397,22 @@ internal class PaperLayers(
         releases++
     }
 
-    fun retainWindow(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?, layerSide: Int) {
-        // 首尾缺一侧邻页时，空位可保留同章另一侧已经录制的第二张邻页。
-        // 只查询已发布页，不触发预排，也不占用两层模式的预算。
-        val spare = if (capacity == 3 && recent.size == 3 && (previous == null) != (next == null)) {
-            reader.currentPageIndex?.let { index ->
-                val target = index + if (previous == null) 2 else -2
-                if (target >= 0) reader.pageAt(PageTarget(reader.currentChapterIndex, target)) else null
-            }
-        } else null
+    fun retainWindow(current: ReaderPage, previous: ReaderPage?, next: ReaderPage?, spare: ReaderPage?, layerSide: Int) {
         // 备用图层重新入窗时也复用文字配色。两层模式仍保留反方向预着色。
         paints.retain(current, previous, next, spare)
         val left = previous.takeIf { layerSide <= 0 }
         val right = next.takeIf { layerSide >= 0 }
         recent.keys.filter { it !== current && it !== left && it !== right && it !== spare }.forEach(::forget)
+    }
+
+    /** 仅返回已有录制图层的同章第二邻页，组合调用与窗口淘汰共用这份选择。 */
+    fun spareWindowPage(previous: ReaderPage?, next: ReaderPage?): ReaderPage? {
+        if (capacity != 3 || recent.size != 3 || (previous == null) == (next == null)) return null
+        val index = reader.currentPageIndex ?: return null
+        val target = index + if (previous == null) 2 else -2
+        if (target < 0) return null
+        val page = reader.pageAt(PageTarget(reader.currentChapterIndex, target)) ?: return null
+        return page.takeIf(recent::containsKey)
     }
 
     fun forget(page: ReaderPage) {
@@ -454,6 +456,7 @@ private fun ReaderPageCanvas(
     }) {
         val capacity = reader.pagedLayerCapacity(IntSize(constraints.maxWidth, constraints.maxHeight))
         val layers = rememberPaperLayers(reader, paints, capacity)
+        val spare = layers.spareWindowPage(previous, next)
         if (observeLayers != null) SideEffect { observeLayers(layers) }
         val layerSide = when {
             capacity == 3 -> 0
@@ -463,13 +466,15 @@ private fun ReaderPageCanvas(
         }
         SideEffect {
             // 以纸面身份归还离窗图层，换位的纸面沿用已录制的图层。
-            layers.retainWindow(current, previous, next, layerSide)
+            layers.retainWindow(current, previous, next, spare, layerSide)
         }
         // 同一页从邻页成为当前页时，保留绘制指令、配色结果及图片租约。动画帧只移动图层。
-        for (side in 1 downTo -1) {
+        for (side in 2 downTo -2) {
             val page = when (side) {
+                2 -> spare.takeIf { previous == null }
                 1 -> next
                 -1 -> previous
+                -2 -> spare.takeIf { next == null }
                 else -> current
             } ?: continue
             // 预算紧张时仅预着色反方向纸面。
@@ -481,14 +486,17 @@ private fun ReaderPageCanvas(
                 val paint = remember(paints) { paints.paint(page) }
                 remember(reader) { reader.retainPresentedPages(listOf(page)) }
                 // 邻页切换为当前页只更新图层平移；高亮在绘制阶段读取，不触发组合重组。
+                val parked = side == 2 || side == -2
                 val draw: DrawScope.() -> Unit = remember(layers, paint, inset, side) {
-                    {
+                    drawPage@{
+                        if (parked) return@drawPage
                         val marks = if (side == 0) reader.searchHighlightRects else emptyList()
                         layers.draw(this, page, inset, paint, marks)
                     }
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
-                    translationX = coverShift(side, turn.offset, nextTarget != null) * size.width
+                    // 首尾备用页保持在裁剪区外，不订阅动画位移。
+                    translationX = if (parked) side * size.width else coverShift(side, turn.offset, nextTarget != null) * size.width
                     clip = true
                 }, onDraw = draw)
             }

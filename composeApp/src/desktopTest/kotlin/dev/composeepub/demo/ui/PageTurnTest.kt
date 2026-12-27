@@ -134,28 +134,29 @@ class PageTurnTest {
         }
     }
 
+    private fun Surface.sample(x: Int): Int = Bitmap().use { pixels ->
+        check(pixels.allocPixels(imageInfo))
+        makeImageSnapshot().use { check(it.readPixels(pixels)) }
+        pixels.getColor(x, 200)
+    }
+
     @Test
     fun `目标未交付时真实纸面露出窄边且回弹后恢复正文`() {
         val bodies = listOf("red", "blue").map { "<div style='background:$it;height:280px'>文字</div>" }
         withTurnPaper(bodies, ChapterCacheBudget(0)) { reader, turn, surface, draw ->
-            fun sample(x: Int): Int = Bitmap().use { pixels ->
-                check(pixels.allocPixels(surface.imageInfo))
-                surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
-                pixels.getColor(x, 200)
-            }
             draw()
             val red = 0xffff0000.toInt()
-            assertEquals(red, sample(325))
+            assertEquals(red, surface.sample(325))
             turn.startDrag()
             turn.dragBy(-.6f)
             repeat(2) { draw() }
             assertTrue(turn.waiting)
-            assertEquals(red, sample(300))
-            assertTrue(sample(325) != red)
+            assertEquals(red, surface.sample(300))
+            assertTrue(surface.sample(325) != red)
             turn.endDrag(false)
             await { turn.offset == 0f }
             repeat(2) { draw() }
-            assertEquals(red, sample(325))
+            assertEquals(red, surface.sample(325))
             assertEquals(0, reader.currentChapterIndex)
         }
     }
@@ -207,21 +208,58 @@ class PageTurnTest {
                 draw()
             }
             assertEquals(0, reader.currentPageIndex)
+            draw()
+            assertEquals(2, layers.stats.retained, "书首尚未翻页时不应提前录制第三页")
             navigate(1, 1)
             val warm = layers.stats
             assertEquals(3, warm.retained)
             val third = assertNotNull(reader.pageAt(PageTarget(0, 2)))
             val prepared = layers.paints.paint(third)
+            fun presentingOwners() = assertNotNull(reader.imageOwnershipUsage).owners[ReaderImageOwnerKind.Presenting] ?: 0
+            // 各热页分别持有正文图层租约和组合节点租约；只保留缓存图层会在书首少一份。
+            val warmOwners = presentingOwners()
+            assertEquals(3, warmOwners - warm.retained)
             repeat(2) {
                 navigate(0, -1)
+                assertEquals(warmOwners, presentingOwners(), "第三页退到可见窗口外时应保留节点租约")
                 assertEquals(warm.misses, layers.stats.misses, "回到第一页应复用已录制的纸面")
                 navigate(1, 1)
+                assertEquals(warmOwners, presentingOwners(), "返回第二页应沿用相同数量的纸面租约")
                 assertEquals(warm.misses, layers.stats.misses, "返回第二页时第三页应仍为热页")
                 assertTrue(layers.paints.paint(third) === prepared, "复用第三页图层时不应重复准备文字配色")
             }
         }
         assertEquals(0, layers.stats.retained)
         assertEquals(layers.stats.misses, layers.stats.releases)
+    }
+
+    @Test
+    fun `书末备用页不遮挡末页或回翻露出的前页`() {
+        val last = listOf("red", "blue", "green").joinToString("") {
+            "<div style='break-before:page;background:$it;height:280px'>正文</div>"
+        }
+        lateinit var layers: PaperLayers
+        withTurnPaper(listOf("<p>首页</p>", last), observeLayers = { layers = it }) { reader, turn, surface, draw ->
+            reader.jumpToChapter(1)
+            await { reader.currentChapterIndex == 1 }
+            assertTrue(reader.turnPage(true))
+            draw()
+            val warm = layers.stats
+            assertEquals(3, warm.retained)
+            assertTrue(reader.turnPage(true))
+            draw()
+            assertNull(reader.adjacent(1))
+            assertEquals(0xff008000.toInt(), surface.sample(120))
+            turn.startDrag()
+            turn.dragBy(.5f)
+            repeat(2) { draw() }
+            assertEquals(0xff0000ff.toInt(), surface.sample(100))
+            assertEquals(0xff008000.toInt(), surface.sample(280))
+            turn.reset()
+            draw()
+            assertEquals(warm.misses, layers.stats.misses)
+            assertEquals(3, layers.stats.retained)
+        }
     }
 
     private fun Surface.amberPixels(rect: androidx.compose.ui.geometry.Rect): Int = Bitmap().use { pixels ->
