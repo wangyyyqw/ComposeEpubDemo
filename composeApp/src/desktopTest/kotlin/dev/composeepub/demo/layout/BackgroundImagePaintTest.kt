@@ -154,11 +154,37 @@ class BackgroundImagePaintTest {
         val page = pages(
             ".box { height: 80px; background-color: #ffffff; background-image: url(tile.png); " +
                 "background-repeat: no-repeat; background-size: 20px 20px; background-position: right bottom }",
+            asymmetricImage(),
         ).single()
         val image = paint(page)
         assertEquals(Color.White.toArgb(), image.getRGB(8, 8))
-        assertEquals(Color.Red.toArgb(), image.getRGB(225, 75))
+        assertEquals(Color.Red.toArgb(), image.getRGB(221, 61))
+        assertEquals(Color.Blue.toArgb(), image.getRGB(230, 61))
+        assertEquals(Color.Green.toArgb(), image.getRGB(221, 70))
+        assertEquals(Color.Yellow.toArgb(), image.getRGB(230, 70))
         assertEquals(Color.White.toArgb(), image.getRGB(200, 40))
+    }
+
+    @Test
+    fun `多层背景分别定位并让 repeat-x 色块覆盖纵向渐变`() {
+        val page = pages(
+            ".box{height:80px;background-image:url(tile.png),linear-gradient(to bottom,red,blue);" +
+                "background-size:24px 24px,100% 100%;background-position:6px 34px,0 0;" +
+                "background-repeat:repeat-x,no-repeat}",
+            asymmetricImage(),
+        ).single()
+        val image = paint(page)
+
+        // 顶层非对称色块按 6×34 定位并只沿横向平铺。
+        assertEquals(Color.Blue.toArgb(), image.getRGB(0, 38))
+        assertEquals(Color.Red.toArgb(), image.getRGB(12, 38))
+        assertEquals(Color.Yellow.toArgb(), image.getRGB(0, 48))
+        assertEquals(Color.Green.toArgb(), image.getRGB(12, 48))
+        // 瓦片不纵向重复；下层渐变继续从盒顶向盒底变化。
+        val top = image.getRGB(120, 10)
+        val bottom = image.getRGB(120, 70)
+        assertTrue(((top ushr 16) and 255) > ((bottom ushr 16) and 255), "纵向渐变上部应更红")
+        assertTrue((bottom and 255) > (top and 255), "纵向渐变下部应更蓝")
     }
 
     @Test
