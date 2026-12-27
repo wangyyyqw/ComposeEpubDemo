@@ -82,6 +82,55 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun `普通与上标链接在同一原文位置实绘下划线并保留命中`() {
+        val body = "<p id='target'>正文<a href='#target'>HHHH</a></p>" +
+            "<p>正文<sup><a href='#target'>TTTT</a></sup></p>"
+        val tokens = listOf("HHHH", "TTTT")
+        data class Sample(val bounds: List<Rect>, val hits: List<String>, val image: BufferedImage)
+        fun sample(decoration: String): Sample {
+            lateinit var result: Sample
+            withFixture(body, "a{color:#8b3f27;text-decoration:$decoration}") { chapter, page ->
+                val index = ChapterCfiIndex(chapter)
+                val bounds = mutableListOf<Rect>()
+                val hits = tokens.map { token ->
+                    val local = page.sourceText.indexOf(token)
+                    assertTrue(local >= 0, token)
+                    val start = page.firstOffset + local
+                    val glyphs = page.boundsForRange(start, start + token.length)
+                    assertEquals(token.length, glyphs.size)
+                    bounds += Rect(glyphs.first().left, glyphs.minOf { it.top }, glyphs.last().right, glyphs.maxOf { it.bottom })
+                    val hit = assertNotNull(page.hitTest(glyphs[1].center, index))
+                    assertEquals(start + 1, hit.offset)
+                    assertNotNull(hit.cfi).also { assertEquals(hit.point, index.resolve(it)) }
+                }
+                val paint = prepareReaderPagePaint(page, white)
+                result = Sample(bounds, hits, raster(page, paint) { drawPaperPage(page, 0f, Offset.Zero, paint) })
+            }
+            return result
+        }
+        val plain = sample("none")
+        val lined = sample("underline")
+        assertEquals(plain.hits, lined.hits)
+        assertEquals(plain.bounds, lined.bounds)
+        plain.bounds.forEachIndexed { i, rect ->
+            assertUnderlinePixels(tokens[i], rect, plain.image, lined.image)
+        }
+    }
+
+    private fun assertUnderlinePixels(token: String, rect: Rect, plain: BufferedImage, lined: BufferedImage) {
+        val columns = ceil(rect.left * 3).toInt() until floor(rect.right * 3).toInt()
+        val rows = floor(rect.top * 3).toInt() until ceil(rect.bottom * 3).toInt()
+        // 从无装饰图的真实字芯下沿找线。两种字号和基线各自取样。
+        val bottom = assertNotNull(rows.lastOrNull { y -> columns.any { x ->
+            plain.getRGB(x, y) == 0xFF8B3F27.toInt()
+        } }, token)
+        val limit = minOf(plain.height - 1, bottom + ceil(rect.height).toInt())
+        assertTrue((bottom - 1..limit).any { y -> columns.count { x ->
+            plain.getRGB(x, y) == Color.White.toArgb() && lined.getRGB(x, y) != Color.White.toArgb()
+        } >= columns.count() * .65 }, "${token} 的字芯下沿缺少连续下划线")
+    }
+
+    @Test
     fun `缩小编号按正文行高落下划线且独占续行的链接保留来源命中`() = withFonts { _, fonts ->
         val input = File(checkNotNull(System.getenv("COMPOSE_EPUB_FOOTNOTE_INPUT")))
         val book = EpubBook.open(input.absolutePath.toPath())
