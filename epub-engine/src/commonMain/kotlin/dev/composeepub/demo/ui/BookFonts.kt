@@ -42,6 +42,7 @@ class ReaderFontPlatform internal constructor(
     internal val buildChain: BookFontChainBuilder? = null,
     internal val applicationFonts: ApplicationFontSupply? = null,
     internal val systemFont: BookSystemFontResolver? = null,
+    private val createAssetFont: ((BookFontRequest, ApplicationFontSupply?) -> LoadedBookFont)? = null,
     private val createFont: (BookFontRequest) -> LoadedBookFont,
 ) {
     private val inspections = FontInspections()
@@ -49,7 +50,7 @@ class ReaderFontPlatform internal constructor(
     internal var fontRunClusters: ((String) -> List<Int>)? = { text -> graphemeClusterEnds(text) }
 
     internal fun withApplicationFonts(supply: ApplicationFontSupply?) =
-        ReaderFontPlatform(createResolver, buildChain, supply, systemFont, createFont).also {
+        ReaderFontPlatform(createResolver, buildChain, supply, systemFont, createAssetFont, createFont).also {
             it.fontRunClusters = fontRunClusters
         }
 
@@ -62,7 +63,8 @@ class ReaderFontPlatform internal constructor(
     internal fun load(request: BookFontRequest, resolver: FontFamily.Resolver): LoadedBookFont? {
         var candidate: LoadedBookFont? = null
         try {
-            val font = createFont(request)
+            val font = if (request.assetPath != null && createAssetFont != null) createAssetFont(request, applicationFonts)
+            else createFont(request)
             candidate = font
             val resolved = resolver.resolve(FontFamily(font.font), request.weight, request.style, FontSynthesis.None).value
             val fallback = resolver.resolve(null, request.weight, request.style, FontSynthesis.None).value
@@ -242,7 +244,9 @@ internal class FontSource(
     val loaded: LoadedBookFont?, val bytes: Long, val readable: Boolean, val sha256: String?,
     val xHeightRatio: Float?, val punctuationFace: PunctuationFontFace?, var references: Int = 0,
 ) {
-    fun fresh() = FontSource(loaded?.let { LoadedBookFont(it.font) {} }, bytes, readable, sha256, xHeightRatio, punctuationFace)
+    fun fresh() = FontSource(loaded?.let { source ->
+        LoadedBookFont(source.font) {}.also { it.covers = source.covers }
+    }, bytes, readable, sha256, xHeightRatio, punctuationFace)
 }
 
 internal class BookFonts(

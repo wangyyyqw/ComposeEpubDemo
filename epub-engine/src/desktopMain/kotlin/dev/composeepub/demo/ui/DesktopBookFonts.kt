@@ -30,7 +30,10 @@ import org.jetbrains.skia.FontWidth
 /** 组链与排版必须共用同一 Skia 字体集合，避免别名落回另一个 resolver 的系统字体。 */
 internal fun desktopReaderFontPlatform(applicationFonts: ApplicationFontSupply? = null): ReaderFontPlatform {
     val backend = DesktopBookFontBackend()
-    return ReaderFontPlatform({ backend.resolver }, backend::buildChain, applicationFonts, backend::systemFont, backend::loadFont)
+    return ReaderFontPlatform(
+        { backend.resolver }, backend::buildChain, applicationFonts, backend::systemFont,
+        backend::loadBundledFont, backend::loadFont,
+    )
 }
 
 @Composable
@@ -52,7 +55,7 @@ internal fun desktopApplicationFontSupply(
         output.finish()
     }
     val manifest = checkNotNull(read("manifest.tsv")) { "桌面正式字体清单缺失" }.decodeToString()
-    return applicationFontSupply(manifest, ::read)
+    return applicationFontSupply(manifest, ::read).also { it.assetsPool = AssetFontPool() }
 }
 
 /** Compose 1.9.3 的文件族只选一个 face；在平台边界为每个实际样式缓存完整 Skia 别名链。 */
@@ -64,6 +67,29 @@ private class DesktopBookFontBackend {
     val resolver: FontFamily.Resolver = FontFamilyResolverImpl(
         loader, fontListFontFamilyTypefaceAdapter = FontListFontFamilyTypefaceAdapter(typefaces),
     )
+
+    fun loadBundledFont(request: BookFontRequest, supply: ApplicationFontSupply?): LoadedBookFont {
+        val assetPath = checkNotNull(request.assetPath) { "应用字体池来源缺少固定资源路径" }
+        val applicationFonts = checkNotNull(supply) { "应用字体资源供给未设置" }
+        val identity = "epub:${request.sha256}:${request.variable}"
+        val weight = request.weight
+        val style = request.style
+        val variations = request.variations
+        val expectedSha256 = request.sha256
+        var sessionBytes: ByteArray? = request.bytes
+        val font = Font(identity, {
+            sessionBytes ?: checkNotNull(applicationFonts.readFont(assetPath)) {
+                "桌面正式字体资源缺失或校验失败：$assetPath"
+            }.let { resource ->
+                check(resource.sha256 == expectedSha256) { "桌面正式字体摘要不匹配：$assetPath" }
+                resource.bytes
+            }
+        }, weight, style, variations)
+        val typeface = checkNotNull(fonts.load(font).typeface) { "Skia 无法解码桌面正式字体：$assetPath" }
+        return LoadedBookFont(font) { sessionBytes = null }.also { loaded ->
+            loaded.covers = { point -> typeface.getUTF32Glyph(point).toInt() != 0 }
+        }
+    }
 
     fun loadFont(request: BookFontRequest): LoadedBookFont {
         // 拒绝 Compose 将损坏文件伪装成系统字体；公共冻结路径保留已选来源并终止该 src。
