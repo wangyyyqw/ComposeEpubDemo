@@ -148,7 +148,7 @@ def paper_frame_index(frames, rows):
         if not 0 <= index < len(frames) or index in seen:
             raise ValueError("图层帧索引无效或重复")
         label, phase = frames[index][:2]
-        if phase not in ("turn", "hit", "miss") or sequence < 0 or millis < 0:
+        if phase not in ("turn", "hit", "miss", "scroll") or sequence < 0 or millis < 0:
             raise ValueError("图层帧标记无效")
         by_time[label, phase, sequence, millis].append(index)
         seen.add(index)
@@ -158,14 +158,20 @@ def paper_frame_index(frames, rows):
 def paper_layer_stats(frames, diagnostics):
     if diagnostics is None:
         return dict(available=False)
-    phases = ("turn", "hit", "miss")
+    base_phases = ("turn", "hit", "miss")
+    events = diagnostics["events"]
+    if not isinstance(events, list):
+        raise ValueError("图层绘制事件无效")
+    has_scroll = "scrollBatches" in diagnostics or any(
+        isinstance(row, list) and len(row) == 5 and row[1] == "scroll" for row in events)
+    phases = ACTIONS if has_scroll else base_phases
     summary = {phase: dict(hits=0, misses=0, unmatchedEvents=0, matchedFrames=0,
                            framesWithMiss=0, overBudgetWithMiss=0, overBudgetHitOnly=0) for phase in phases}
     recording = {phase: [] for phase in phases}
     slow_frames = {phase: [] for phase in phases}
     by_time = paper_frame_index(frames, diagnostics["frames"])
     by_frame = defaultdict(list)
-    for label, phase, sequence, millis, nanos in diagnostics["events"]:
+    for label, phase, sequence, millis, nanos in events:
         if phase not in summary or sequence < 0 or millis < 0 or (nanos is not None and nanos < 0):
             raise ValueError("图层绘制事件无效")
         group = summary[phase]
@@ -177,20 +183,66 @@ def paper_layer_stats(frames, diagnostics):
             by_frame[indices[0]].append(nanos)
         else:
             group["unmatchedEvents"] += 1
-    for index, events in by_frame.items():
+    for index, event_nanos in by_frame.items():
         _, phase, total, budget, first, _ = frames[index]
         group = summary[phase]
-        miss = any(nanos is not None for nanos in events)
+        miss = any(nanos is not None for nanos in event_nanos)
         group["matchedFrames"] += 1
         group["framesWithMiss"] += int(miss)
         if first == 0 and total > budget > 0:
             group["overBudgetWithMiss" if miss else "overBudgetHitOnly"] += 1
             if miss:
-                slow_frames[phase].append(sum(nanos for nanos in events if nanos is not None))
+                slow_frames[phase].append(sum(nanos for nanos in event_nanos if nanos is not None))
     for phase, group in summary.items():
         group["recording"] = percentiles(recording[phase])
         group["overBudgetFrameRecording"] = percentiles(slow_frames[phase])
-    return dict(available=True, phases=summary)
+    result = dict(available=True, phases=summary)
+    if "scrollBatches" in diagnostics:
+        result["scrollBatches"] = paper_scroll_batches(events, diagnostics["scrollBatches"])
+    if "scrollWindow" in diagnostics:
+        result["scrollWindow"] = paper_scroll_window(diagnostics["scrollWindow"])
+    return result
+
+
+def paper_scroll_batches(events, batches):
+    if not isinstance(batches, list) or len(batches) != 4:
+        raise ValueError("滚动图层批次无效")
+    expected_directions = SCROLL_DIRECTIONS[1:]
+    result = []
+    previous_end = 0
+    for expected, batch in zip(expected_directions, batches):
+        if (not isinstance(batch, list) or len(batch) != 3 or type(batch[0]) is not int or
+                type(batch[1]) is not int or type(batch[2]) is not int or batch[0] != expected or
+                not 0 <= batch[1] <= batch[2] <= len(events)):
+            raise ValueError("滚动图层批次无效")
+        if batch[1] < previous_end:
+            raise ValueError("滚动图层批次时间顺序错误")
+        previous_end = batch[2]
+        rows = events[batch[1]:batch[2]]
+        if any(row[1] != "scroll" for row in rows):
+            raise ValueError("滚动图层批次跨越非滚动事件")
+        hits = sum(row[4] is None for row in rows)
+        misses = len(rows) - hits
+        result.append(dict(direction=expected, firstEventIndex=batch[1], endEventIndexExclusive=batch[2],
+                           count=len(rows), hits=hits, misses=misses,
+                           hitRate=hits / len(rows) if rows else None,
+                           recording=percentiles([row[4] for row in rows if row[4] is not None])))
+    if sum(batch["count"] for batch in result) != sum(row[1] == "scroll" for row in events):
+        raise ValueError("滚动图层批次未完整覆盖滚动事件")
+    return result
+
+
+def paper_scroll_window(window):
+    fields = ("created", "released", "peakLayers", "peakLeases", "endLayers", "endLeases")
+    if (not isinstance(window, dict) or any(type(window.get(key)) is not int or window[key] < 0
+                                             for key in fields)):
+        raise ValueError("滚动纸面窗口资源无效")
+    created, released, peak_layers, peak_leases, end_layers, end_leases = (window[key] for key in fields)
+    if (released > created or created - released != end_layers or peak_layers < end_layers or
+            peak_layers > created or peak_leases > peak_layers or end_leases > end_layers):
+        raise ValueError("滚动纸面窗口资源不守恒")
+    return dict(**{key: window[key] for key in fields}, balanced=True,
+                endZero=end_layers == 0 and end_leases == 0)
 
 
 def tail_samples(rounds, phase, stages, text):
@@ -372,7 +424,8 @@ def compare(before, after, tail_limit=.05, memory_limit=.05):
         missing.append("滚动往返协议")
     if any(r["resources"]["closed"] != 63 for r in (a, b)):
         missing.append("关闭后资源检查")
-    if b["resources"]["outstanding"]:
+    window = b["paperLayers"].get("scrollWindow")
+    if b["resources"]["outstanding"] or (window is not None and not window["endZero"]):
         failed.append("关闭后资源未释放")
     for name in ACTIONS:
         pair = [run["frames"][name] for run in (a, b)]

@@ -86,6 +86,43 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(2.0, turn["overBudgetFrameRecording"]["p50Ms"])
         self.assertEqual(1, phases["hit"]["unmatchedEvents"])
 
+    def test_paper_layers_report_scroll_batch_hits_recording_and_window_balance(self):
+        before, after = report(100), report(50)
+        after["frames"].append(["mixed-20", "scroll", 20_000_000, 10_000_000, 0, 0])
+        after["paperLayers"] = dict(
+            frames=[[len(after["frames"]) - 1, 11, 111]],
+            events=[["mixed-20", "scroll", 11, 111, None], ["notes-20", "turn", 3, 30, None],
+                    ["mixed-20", "scroll", 11, 111, 2_000_000],
+                    ["mixed-20", "scroll", 11, 111, None], ["mixed-20", "scroll", 11, 111, None]],
+            scrollBatches=[[1, 0, 1], [-1, 2, 3], [1, 3, 4], [-1, 4, 5]],
+            scrollWindow=dict(created=8, released=8, peakLayers=3, peakLeases=2, endLayers=0, endLeases=0))
+        paper = compare(before, after)["after"]["paperLayers"]
+        scroll = paper["phases"]["scroll"]
+        self.assertEqual((3, 1, 1), (scroll["hits"], scroll["misses"], scroll["overBudgetWithMiss"]))
+        self.assertEqual(2.0, scroll["recording"]["p50Ms"])
+        self.assertEqual([(1, 1, 0), (-1, 0, 1), (1, 1, 0), (-1, 1, 0)],
+                         [(b["direction"], b["hits"], b["misses"]) for b in paper["scrollBatches"]])
+        self.assertEqual(0.0, paper["scrollBatches"][1]["hitRate"])
+        self.assertTrue(paper["scrollWindow"]["balanced"])
+        self.assertTrue(paper["scrollWindow"]["endZero"])
+        after["paperLayers"]["scrollWindow"].update(released=7, endLayers=1)
+        self.assertIn("关闭后资源未释放", compare(before, after)["failed"])
+
+    def test_paper_scroll_batches_and_window_reject_gaps_crossings_and_leaks(self):
+        events = [["x", "scroll", 1, 1, None], ["x", "turn", 1, 2, None], ["x", "scroll", 1, 3, None]]
+        valid = [[1, 0, 1], [-1, 2, 3], [1, 3, 3], [-1, 3, 3]]
+        from compare_android_benchmark import paper_scroll_batches, paper_scroll_window
+        self.assertEqual(2, sum(batch["count"] for batch in paper_scroll_batches(events, valid)))
+        for batches in (valid[:-1], [[1, 0, 2], *valid[1:]], [[1, 0, 0], *valid[1:]],
+                        [[1, 0, 1], [-1, 2, 2], [1, 1, 1], [-1, 3, 3]]):
+            with self.assertRaises(ValueError):
+                paper_scroll_batches(events, batches)
+        self.assertTrue(paper_scroll_window(dict(created=3, released=2, peakLayers=2, peakLeases=2,
+                                                  endLayers=1, endLeases=0))["balanced"])
+        with self.assertRaisesRegex(ValueError, "不守恒"):
+            paper_scroll_window(dict(created=3, released=1, peakLayers=2, peakLeases=2,
+                                     endLayers=1, endLeases=0))
+
     def test_capture_and_benchmark_version_inputs(self):
         version = "sdk/version.txt"
         with tempfile.TemporaryDirectory() as tmp:

@@ -38,6 +38,31 @@ class BenchmarkActivity : ComponentActivity() {
     private val paperLayerFrames = JSONArray()
     private class LayerEvent(val interval: Interval, val frameMillis: Long, val recordNanos: Long?)
     private val paperLayerEvents = mutableListOf<LayerEvent>()
+    private val scrollBatches = JSONArray()
+    private val scrollWindow = ScrollWindow()
+    private var closedScrollWindow: JSONObject? = null
+
+    private class ScrollWindow {
+        var created = 0
+        var released = 0
+        var layers = 0
+        var leases = 0
+        var peakLayers = 0
+        var peakLeases = 0
+
+        fun observe(delta: Int, hasLease: Boolean) {
+            if (delta > 0) created++ else released++
+            layers += delta
+            if (hasLease) leases += delta
+            peakLayers = maxOf(peakLayers, layers)
+            peakLeases = maxOf(peakLeases, leases)
+        }
+
+        fun snapshot(): JSONObject = JSONObject().put("created", created).put("released", released)
+            .put("peakLayers", peakLayers).put("peakLeases", peakLeases)
+            .put("endLayers", layers).put("endLeases", leases)
+    }
+
     private val stages = JSONArray()
     private val textMeasurements = JSONArray()
     private val usage = JSONArray()
@@ -72,7 +97,7 @@ class BenchmarkActivity : ComponentActivity() {
         val stamp = frame.getMetric(FrameMetrics.VSYNC_TIMESTAMP)
         val interval = synchronized(intervals) { intervals.lastOrNull { stamp >= it.start && stamp < it.end } }
         if (interval != null) {
-            if (interval.phase in TURN_PHASES) {
+            if (interval.phase in LAYER_PHASES) {
                 paperLayerFrames.put(JSONArray().put(frames.length()).put(interval.sequence).put(stamp / 1_000_000))
             }
             frames.put(JSONArray().put(interval.label).put(interval.phase)
@@ -149,6 +174,7 @@ class BenchmarkActivity : ComponentActivity() {
             BenchmarkEvents.paperWork = null
             paperWorkNanos.clear()
             BenchmarkEvents.paperLayer = null
+            BenchmarkEvents.paperWindow = null
             BenchmarkEvents.record = null
             BenchmarkEvents.capture = null
             pagePublication = null
@@ -167,7 +193,8 @@ class BenchmarkActivity : ComponentActivity() {
                 events.put(JSONArray().put(event.interval.label).put(event.interval.phase).put(event.interval.sequence)
                     .put(event.frameMillis).put(event.recordNanos ?: JSONObject.NULL))
             }
-            report.put("paperLayers", JSONObject().put("frames", paperLayerFrames).put("events", events))
+            report.put("paperLayers", JSONObject().put("frames", paperLayerFrames).put("events", events)
+                .put("scrollBatches", scrollBatches).put("scrollWindow", closedScrollWindow ?: JSONObject.NULL))
             save(name, report)
         }
         status = "采集完成 $name " + report.optString("error")
@@ -213,6 +240,10 @@ class BenchmarkActivity : ComponentActivity() {
         turn = null
         pagePublication = null
         awaitPaperFrame()
+        if (BenchmarkEvents.paperWindow != null) {
+            BenchmarkEvents.paperWindow = null
+            closedScrollWindow = scrollWindow.snapshot()
+        }
         recordPss(label, "closed")
         recordMemoryDiagnostic(label, "immediate")
         delay(250)
@@ -278,6 +309,7 @@ class BenchmarkActivity : ComponentActivity() {
         scrollReady(reader, "分页模式章尾") {
             reader.currentChapterIndex == 0 && reader.adjacent(1)?.chapterIndex == nextChapter
         }
+        BenchmarkEvents.paperWindow = scrollWindow::observe
         options = options.copy(readingLayoutMode = ReadingLayoutMode.ContinuousScroll)
         // 纸面尺寸可能随模式变化。先等本章末页和初次回位，再请求邻章。
         scrollReady(reader, "连续滚动初次回位") {
@@ -311,6 +343,7 @@ class BenchmarkActivity : ComponentActivity() {
         val observe = { crossed = crossed || reader.currentChapterIndex == nextChapter }
         repeat(4) { batch ->
             val direction = if (batch % 2 == 0) 1 else -1
+            val firstEventIndex = paperLayerEvents.size
             var handled = 0
             repeat(6) {
                 handled += swipe(direction, observe)
@@ -318,6 +351,7 @@ class BenchmarkActivity : ComponentActivity() {
                 observe()
             }
             val settled = settleScroll(reader, observe)
+            scrollBatches.put(JSONArray().put(direction).put(firstEventIndex).put(paperLayerEvents.size))
             recordScrollProgress(reader, direction, handled, settled)
         }
         samples.put(JSONArray().put(label).put("crossed").put(if (crossed) 1 else 0))
@@ -444,7 +478,7 @@ class BenchmarkActivity : ComponentActivity() {
                 paperWorkNanos[stage] = paperWorkNanos.getValue(stage) + nanos
             }
         }
-        if (name in TURN_PHASES) {
+        if (name in LAYER_PHASES) {
             val view = window.decorView
             BenchmarkEvents.paperLayer = { recordNanos ->
                 // drawingTime 与 FrameMetrics 的实际 VSYNC 同源，按毫秒关联，不读取回调到达时间。
@@ -530,4 +564,4 @@ class BenchmarkActivity : ComponentActivity() {
     }
 }
 
-private val TURN_PHASES = setOf("turn", "hit", "miss")
+private val LAYER_PHASES = setOf("turn", "hit", "miss", "scroll")

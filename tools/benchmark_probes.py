@@ -52,6 +52,7 @@ private class BenchmarkClock(val index: Int) {
 
 object BenchmarkEvents {
     var paperLayer: ((Long?) -> Unit)? = null
+    var paperWindow: ((Int, Boolean) -> Unit)? = null
     var paperWork: ((String, Long) -> Unit)? = null
     var record: ((Int, String, Long) -> Unit)? = null
     var capture: (() -> BenchmarkPhaseRecorder?)? = null
@@ -119,6 +120,13 @@ def instrument_paper_layers(source):
             if (started != null) work("paperPrepare", started.elapsedNow().inWholeNanoseconds)
             result
         }''')
+    # 构造时绑定观察者，离开分页模式才释放的旧层不归入滚动窗口。
+    layers = insert(layers, "    private val recent = linkedMapOf<ReaderPage, Entry>()",
+                    "    private val windowObserver = BenchmarkEvents.paperWindow\n")
+    entry = "Entry(layer, scope.size, origin, reader.retainPresentedPages(listOf(page)))"
+    layers = replace_once(layers, entry, entry + ".also { windowObserver?.invoke(1, it.images != null) }")
+    layers = replace_once(layers, "        entry.images?.close()",
+                          "        entry.images?.close()\n        windowObserver?.invoke(-1, entry.images != null)")
     layers = insert(layers, "        val cached = recent.remove(page)",
                     "        val layerObserver = BenchmarkEvents.paperLayer\n")
     layers = insert(layers, "            layer.record(",
