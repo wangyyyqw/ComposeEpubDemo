@@ -56,6 +56,7 @@ class BenchmarkActivity : ComponentActivity() {
     private var peakLabel = ""
     private var peakPhase = ""
     private var closedReader: EpubSession? = null
+    private val paperWorkNanos = mutableMapOf<String, Long>()
     private var pagePublication: Pair<Any, Long>? = null
     private fun recordUsage(reader: EpubSession, whenObserved: String) {
         val row = JSONArray().put(label).put(whenObserved)
@@ -144,6 +145,8 @@ class BenchmarkActivity : ComponentActivity() {
         } catch (error: Exception) {
             report.put("error", "$label $phase " + error.stackTraceToString())
         } finally {
+            BenchmarkEvents.paperWork = null
+            paperWorkNanos.clear()
             BenchmarkEvents.paperLayer = null
             BenchmarkEvents.record = null
             BenchmarkEvents.capture = null
@@ -414,6 +417,13 @@ class BenchmarkActivity : ComponentActivity() {
         val interval = synchronized(intervals) {
             Interval(label, name, System.nanoTime(), intervals.size).also(intervals::add)
         }
+        if (name == "open" || name == "reflow") {
+            paperWorkNanos["paperPrepare"] = 0L
+            paperWorkNanos["paperRecord"] = 0L
+            BenchmarkEvents.paperWork = { stage, nanos ->
+                paperWorkNanos[stage] = paperWorkNanos.getValue(stage) + nanos
+            }
+        }
         if (name in TURN_PHASES) {
             val view = window.decorView
             BenchmarkEvents.paperLayer = { recordNanos ->
@@ -456,17 +466,24 @@ class BenchmarkActivity : ComponentActivity() {
         if (observedPage != null && publication != null && publication.first === page) {
             recordStage(label, phase, 0, "publishToReady", observedAt - publication.second)
         }
-        awaitPaperFrame()
-        if (observedPage != null) recordStage(label, phase, 0, "readyToPaperCommit", System.nanoTime() - observedAt)
+        val frameAt = awaitPaperFrame(measureFrame = observedPage != null)
+        if (observedPage != null) {
+            val committedAt = System.nanoTime()
+            recordStage(label, phase, 0, "readyToPaperCommit", committedAt - observedAt)
+            recordStage(label, phase, 0, "readyToFrame", frameAt - observedAt)
+            recordStage(label, phase, 0, "frameToCommit", committedAt - frameAt)
+        }
     }
 
-    private suspend fun awaitPaperFrame() {
-        withFrameNanos { }
+    private suspend fun awaitPaperFrame(measureFrame: Boolean = false): Long {
+        // 在帧回调实际执行时取样，和就绪、提交完成使用同一单调时钟。
+        val frameAt = withFrameNanos { if (measureFrame) System.nanoTime() else 0L }
         val committed = CompletableDeferred<Unit>()
         val view = window.decorView
         view.viewTreeObserver.registerFrameCommitCallback { committed.complete(Unit) }
         view.invalidate()
         committed.await()
+        return frameAt
     }
 
     private fun finish(started: Long) {
@@ -474,6 +491,11 @@ class BenchmarkActivity : ComponentActivity() {
         BenchmarkEvents.paperLayer = null
         synchronized(intervals) { intervals.last().end = end }
         samples.put(JSONArray().put(label).put(phase).put(end - started))
+        if (paperWorkNanos.isNotEmpty()) {
+            BenchmarkEvents.paperWork = null
+            for ((stage, nanos) in paperWorkNanos) recordStage(label, phase, 0, stage, nanos)
+            paperWorkNanos.clear()
+        }
         phase = ""
     }
 

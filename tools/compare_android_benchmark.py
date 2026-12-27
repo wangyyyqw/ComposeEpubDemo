@@ -68,9 +68,33 @@ def scroll_protocol(samples, records):
                 settled=settled, complete=complete, batches=records)
 
 
+def validate_paper_timing(samples, stages):
+    # 配色与录制可能落在等待窗口内，不能与两个连续阶段相加。
+    parts = {"readyToFrame", "frameToCommit"}
+    required = parts | {"paperPrepare", "paperRecord"}
+    if not any(name in required for _, _, _, name, _ in stages):
+        return
+    expected = {(label, phase) for label, phase, _ in samples if phase in ("open", "reflow")}
+    observed = defaultdict(dict)
+    for label, phase, index, name, duration in stages:
+        if name not in required and name != "readyToPaperCommit":
+            continue
+        group = observed[label, phase]
+        if index != 0 or name in group or type(duration) is not int or duration < 0:
+            raise ValueError(f"纸面计时异常 {label}/{phase}/{name}")
+        group[name] = duration
+    if expected != observed.keys():
+        raise ValueError("纸面计时未覆盖完整轮次")
+    for (label, phase), group in observed.items():
+        if not required.issubset(group) or (
+                group["readyToFrame"] + group["frameToCommit"] != group.get("readyToPaperCommit")):
+            raise ValueError(f"纸面提交时间不闭合 {label}/{phase}")
+
+
 def summarize(data):
     samples = data["samples"]
     stages = data.get("stages", [])
+    validate_paper_timing(samples, stages)
     first_chapter_stages = {}
     for label, phase, index, name, duration in stages:
         if index == 0 and phase in ("open", "reflow"):
@@ -287,6 +311,8 @@ def compare(before, after, tail_limit=.05, memory_limit=.05):
         if report.get("error") or report["peakPssKiB"] <= 0:
             raise ValueError(report.get("error") or "缺少内存读数")
     a, b = summarize(before), summarize(after)
+    if ("mixed/open/readyToFrame" in a["phases"]) != ("mixed/open/readyToFrame" in b["phases"]):
+        raise ValueError("纸面计时仅在一侧报告中出现")
     failed, missing = [], []
     for name, base in a["timed"].items():
         measured = b["timed"][name]

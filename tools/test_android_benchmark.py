@@ -34,6 +34,25 @@ def report(duration):
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_paper_timing_is_partitioned_per_round_without_adding_overlapping_work(self):
+        before, after = report(100_000_000), report(75_000_000)
+        timings = {"readyToFrame": 7, "frameToCommit": 13, "readyToPaperCommit": 20,
+                   "paperPrepare": 4, "paperRecord": 3}
+        rows = [[label, phase, 0, key, duration * 1_000_000]
+                for label, phase, _ in after["samples"] if phase in ("open", "reflow")
+                for key, duration in timings.items()]
+        after["stages"] = rows
+        with self.assertRaisesRegex(ValueError, "纸面计时仅在一侧"):
+            compare(before, after)
+        before["stages"] = rows
+        phases = compare(before, after)["after"]["phases"]
+        for key, duration in timings.items():
+            self.assertEqual(duration, phases["mixed/open/" + key]["p50Ms"])
+        for invalid in (rows[5:], rows[1:], rows[:-1], rows + rows[:1], rows[:-5] + [rows[-5][:4] + [1]] + rows[-4:]):
+            after["stages"] = invalid
+            with self.assertRaisesRegex(ValueError, "纸面"):
+                compare(before, after)
+
     def test_paper_layers_join_exact_frame_and_ignore_unmatched_events(self):
         before, after = report(100), report(50)
         after["paperLayers"] = dict(
@@ -69,7 +88,10 @@ class BenchmarkTest(unittest.TestCase):
             project = Path(tmp)
             prepare(project, "005503d")
             self.assertFalse((project / "sdk/version.txt").exists())
-            self.assertIn("layerObserver", (project / PAPER).read_text())
+            paper = (project / PAPER).read_text()
+            self.assertIn("layerObserver", paper)
+            self.assertEqual(1, paper.count('"paperPrepare"'))
+            self.assertEqual(1, paper.count('"paperRecord"'))
             code = (project / UI / "ReaderSession.kt").read_text()
             self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = reusable?.coordinates"))
             self.assertIn("if (!firstPageMeasured && added.isNotEmpty())", code)
