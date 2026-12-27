@@ -21,6 +21,7 @@ import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.navigation.ReaderNavigationState
 import dev.composeepub.demo.navigation.ReaderNavigationTarget
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.progressBookEntries
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -137,6 +138,68 @@ class ReaderPhaseTwoSchedulingTest {
         assertStablePageResumes("<p>$text$text</p>", cachedParagraphs = 0)
     }
 
+    @Test
+    fun `长画廊在局部块间让出但只对外发布完整画廊页`() {
+        val body = "<div class='duokan-image-gallery'><div class='duokan-image-gallery-cell'>" +
+            (1..48).joinToString("") { "<p id='p$it' style='break-before:page'>帧内第${it}段</p>" } + "</div></div>"
+        withEpubBook(progressBookEntries(listOf(body), baseCss())) { book -> runBlocking {
+            val chapter = book.loadChapter(0)
+            val baseline = StablePageRun(chapter)
+            val reference = baseline.paginate()
+            val resumed = StablePageRun(chapter)
+            val pages = paginateNestedWithInterruptions(resumed, baseline.cache.stats.misses)
+            assertTrue(resumed.complete)
+            assertEquals(signature(reference), signature(pages))
+            assertEquals(pages, resumed.emitted, "局部页不能作为外层章节页发布")
+            val expected = reference.single().galleries.single()
+            val gallery = pages.single().galleries.single()
+            assertEquals(expected.rect, gallery.rect)
+            assertEquals(expected.scale, gallery.scale)
+            assertEquals(expected.sourceText, gallery.sourceText)
+            val frame = gallery.frames.single()
+            val control = expected.frames.single()
+            assertEquals(control.pageTops, frame.pageTops)
+            assertEquals(control.usedHeight, frame.usedHeight)
+            assertEquals(signature(control.pages), signature(frame.pages))
+            assertEquals((1..48).map { "帧内第${it}段" }, frame.pages.map { it.sourceText })
+            val index = ChapterPageIndex(chapter, pages)
+            for (page in listOf(1, 24, 48)) {
+                val path = chapter.resolveFragment("p$page") + 0
+                val cfi = assertNotNull(index.cfiIndex.pointAt(path, 1))
+                assertEquals(0, index.pageForCfi(cfi), "帧内锚点必须指向外层画廊页")
+                assertEquals(0, gallery.frameIndexForSourcePath(path))
+            }
+        } }
+    }
+
+    private suspend fun CoroutineScope.paginateNestedWithInterruptions(run: StablePageRun, total: Long): List<ReaderPage> {
+        val scheduler = PaginationScheduler()
+        val owner = Any()
+        val grants = mutableListOf<Long>()
+        scheduler.acquire(owner) { 0 }
+        val pages = try {
+            run.paginate(nestedCheckpoint = {
+                val measured = run.cache.stats.misses
+                if (measured in 1 until total && measured != grants.lastOrNull()) {
+                    val competitor = Any()
+                    val waiter = launch(start = CoroutineStart.UNDISPATCHED) {
+                        scheduler.acquire(competitor) { 1 }
+                        try {
+                            assertFalse(run.complete)
+                            assertTrue(run.emitted.isEmpty(), "局部页尚在构造时不得发布外层纸面")
+                            grants += measured
+                        } finally { scheduler.release(competitor) }
+                    }
+                    scheduler.checkpoint(owner) { 0 }
+                    waiter.join()
+                }
+            })
+        } finally { scheduler.release(owner) }
+        assertTrue(grants.size >= 2, "竞争者应在不同局部段落处理后、画廊完成前实际获权，观测为 $grants")
+        assertTrue(grants.size < total - 1, "局部调度应合并多个块，不能每个段落都让出")
+        return pages
+    }
+
     private fun assertStablePageResumes(body: String, cachedParagraphs: Int, expectedPages: Int? = null) {
         withEpubBook(progressBookEntries(listOf(body), baseCss())) { book -> runBlocking {
             val chapter = book.loadChapter(0)
@@ -168,7 +231,9 @@ class ReaderPhaseTwoSchedulingTest {
         val emitted = mutableListOf<ReaderPage>()
         var complete = false
 
-        suspend fun paginate(checkpoint: (suspend () -> Unit)? = null) = paginateChapterCooperatively(
+        suspend fun paginate(
+            nestedCheckpoint: (suspend () -> Unit)? = null, checkpoint: (suspend () -> Unit)? = null,
+        ) = paginateChapterCooperatively(
             chapter = chapter,
             styledRoot = prepareChapterStyles(chapter).root,
             viewportWidth = 200,
@@ -186,7 +251,7 @@ class ReaderPhaseTwoSchedulingTest {
             paragraphFontKey = "checkpoint-regression",
             resume = null,
             onResumePoints = null,
-            checkpoint = checkpoint,
+            checkpoint = checkpoint, nestedCheckpoint = nestedCheckpoint,
             imageFor = { null },
         )
     }

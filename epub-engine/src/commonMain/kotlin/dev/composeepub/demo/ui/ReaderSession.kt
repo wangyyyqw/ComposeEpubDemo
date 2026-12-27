@@ -1611,6 +1611,11 @@ class ReaderSession internal constructor(
                         context.ensureActive()
                     }
                 },
+                nestedCheckpoint = {
+                    context.ensureActive()
+                    rendering.checkpoint(owner, priority)
+                    context.ensureActive()
+                },
                 onStablePages = { added, complete ->
                     published = !complete
                     pending.addAll(added)

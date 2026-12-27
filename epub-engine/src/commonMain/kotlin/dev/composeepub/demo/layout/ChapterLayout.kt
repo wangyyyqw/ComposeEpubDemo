@@ -153,6 +153,7 @@ internal suspend fun paginateChapterCooperatively(
     onResumePoints: ((List<ChapterResumePoint>) -> Unit)?,
     checkpoint: (suspend () -> Unit)? = null,
     devicePixelRatio: Float = 1f,
+    nestedCheckpoint: (suspend () -> Unit)? = null,
     imageFor: (String) -> ImageBitmap?,
 ): List<ReaderPage> {
     checkCancellation()
@@ -268,6 +269,17 @@ internal suspend fun paginateChapterCooperatively(
         definiteHeight = viewportHeight.toFloat())
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
         initialOffset = resumeOffset, layoutContract = layoutContract)
+    // 画廊、定位块和栏内子布局共享计数，避免每个子块都争用调度锁。
+    var nestedBlocksSinceYield = 0
+    val nestedYield = nestedCheckpoint?.let { callback ->
+        suspend {
+            nestedBlocksSinceYield++
+            if (nestedBlocksSinceYield >= 8) {
+                nestedBlocksSinceYield = 0
+                callback()
+            }
+        }
+    }
     var failure: Throwable? = null
     try {
         ChapterFlow(
@@ -279,6 +291,7 @@ internal suspend fun paginateChapterCooperatively(
             checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
             layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),
             cover = flowRoot.coverSurface(), resumePath = resume?.path, checkpoint = checkpoint,
+            nestedCheckpoint = nestedYield,
         )
             .block(flowRoot, rootBox)
         prepared.finish()
@@ -384,7 +397,9 @@ private class ChapterFlow(
     private val paper: Rect = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()),
     private val cover: StyledElement? = null,
     private val resumePath: List<Int>? = null,
-    private val checkpoint: (suspend () -> Unit)? = null,
+    private val nestedCheckpoint: (suspend () -> Unit)? = null,
+    // 根布局显式传入稳定页检查，隔离布局只继承局部块计数，不发布外层页面。
+    private val checkpoint: (suspend () -> Unit)? = nestedCheckpoint,
 ) {
     private var decorations = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation, viewportHeight)
@@ -793,7 +808,8 @@ private class ChapterFlow(
         val flow = PreparedChapterFlow(node, pages, checkCancellation, null, prepared.offset, layoutContract)
         try {
             ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
-                viewportWidth, viewportHeight, false, decorations, layoutContract, paper).block(node, parent)
+                viewportWidth, viewportHeight, false, decorations, layoutContract, paper,
+                nestedCheckpoint = nestedCheckpoint).block(node, parent)
             flow.finish()
             return pages.finish().singleOrNull()?.takeIf { it.tableFlowLines.isEmpty() }
         } finally {
@@ -820,6 +836,7 @@ private class ChapterFlow(
                 ChapterFlow(
                     chapter, framePrepared, paragraphs, images, markers, checkCancellation, null, cfi,
                     viewportWidth, viewportHeight, trimTextEdges, decorations,
+                    nestedCheckpoint = nestedCheckpoint,
                 )
                     .block(cell, contentBox.copy(height = containingBox.height.coerceAtLeast(1f)))
                 framePrepared.finish()
@@ -1009,7 +1026,8 @@ private class ChapterFlow(
         val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract, strictHeight = strictHeight != null)
         try {
             val child = ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
-                viewportWidth, pageHeight, false, decorations, layoutContract)
+                viewportWidth, pageHeight, false, decorations, layoutContract,
+                nestedCheckpoint = nestedCheckpoint)
             when {
                 includeRoot -> child.block(node, box)
                 node.style.display == CssDisplay.Flex -> {
