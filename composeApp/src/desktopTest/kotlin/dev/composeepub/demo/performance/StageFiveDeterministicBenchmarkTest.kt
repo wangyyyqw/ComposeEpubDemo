@@ -22,6 +22,7 @@ import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.paginateChapter
 import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterScrollIndex
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.search.ReaderSearch
@@ -41,6 +42,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -326,6 +328,69 @@ class StageFiveDeterministicBenchmarkTest {
     }
 
     @Test
+    fun compareInitialPageDelivery() = runBlocking {
+        val output = System.getenv("COMPOSE_EPUB_INITIAL_DELIVERY_OUT")?.let(::File)
+        check(output?.exists() != true) { "不能覆盖既有首屏交付报告：$output" }
+        val body = (1..48).joinToString("") { "<p id='p$it' style='break-before:page'>A甲 $it A甲</p>" }
+        val entries = probeEntries(listOf(body))
+        val pageNumbers = listOf(1, 25)
+        val anchors = mutableMapOf<Int, String>()
+        withEpubBook(entries) { book ->
+            val chapter = book.loadChapter(0)
+            val index = ChapterCfiIndex(chapter)
+            for (page in pageNumbers) {
+                val offset = if (page == 1) 0 else 2
+                anchors[page] = checkNotNull(index.pointAt(chapter.resolveFragment("p$page") + 0, offset))
+            }
+        }
+        val samples = pageNumbers.associateWith { mutableListOf<InitialPageSample>() }
+        // 普通回归做一次预热和两次测量；导出报告时测六轮并交替执行顺序。
+        val rounds = if (output == null) 2 else 6
+        for (round in 0..rounds) {
+            for (page in if (round % 2 == 0) pageNumbers else pageNumbers.reversed()) {
+                val sample = initialPageSample(entries, page, anchors.getValue(page))
+                if (round > 0) samples.getValue(page).add(sample)
+            }
+        }
+        val groups = samples.mapKeys { (page, _) -> if (page == 1) "firstPage" else "middleCfi" }.mapValues { (_, rows) ->
+            mapOf("targetCfi" to rows.first().cfi, "targetPage" to rows.first().page,
+                "samples" to rows.map { mapOf("commitNs" to it.commitNs, "chapterCompleteNs" to it.chapterCompleteNs) },
+                "commitNs" to stats(rows.map { it.commitNs }, "ns"),
+                "chapterCompleteNs" to stats(rows.map { it.chapterCompleteNs }, "ns"))
+        }
+        val report = encodeJson(mapOf("inputSha256" to entriesDigest(entries), "host" to host(),
+            "viewport" to listOf(180, 130), "totalPages" to 48, "groups" to groups))
+        if (output == null) println(report) else output.writeText(report + "\n")
+    }
+
+    private data class InitialPageSample(val page: Int, val cfi: String, val commitNs: Long, val chapterCompleteNs: Long)
+
+    private suspend fun initialPageSample(entries: Map<String, ByteArray>, page: Int, cfi: String): InitialPageSample {
+        val positions = mutableListOf<String>()
+        var commitTime = 0L
+        return withProbeSession(entries, initialCfi = cfi.takeIf { page != 1 }, onPositionChanged = {
+            if (positions.isEmpty()) commitTime = System.nanoTime()
+            positions += it
+        }) { session ->
+            val reader = session.reader
+            val started = System.nanoTime()
+            reader.setEpubContentSize(IntSize(180, 130), session.measurer, CssReaderStyle(fontSize = 18f))
+            withTimeout(10_000) {
+                reader.pagePublications.first { reader.currentChapterPageCount != null || reader.currentChapterFailed }
+            }
+            val completed = System.nanoTime()
+            assertEquals(48, reader.currentChapterPageCount)
+            assertEquals("A甲 48 A甲", reader.pageAt(PageTarget(0, null))?.sourceText)
+            assertEquals(page, reader.currentChapterPageNumber)
+            assertEquals("A甲 $page A甲", reader.currentPage?.sourceText)
+            assertEquals(cfi, reader.readingCfi)
+            assertEquals(listOf(cfi), positions)
+            check(commitTime in started..completed)
+            InitialPageSample(page, cfi, commitTime - started, completed - started)
+        }
+    }
+
+    @Test
     fun compareReversePreparation() = runBlocking {
         val output = System.getenv("COMPOSE_EPUB_REVERSE_WAIT_OUT")?.let(::File)
         check(output?.exists() != true) { "不能覆盖既有反向等待报告：$output" }
@@ -488,6 +553,7 @@ class StageFiveDeterministicBenchmarkTest {
         entries: Map<String, ByteArray>, contentRevision: String? = null,
         cacheBudget: ChapterCacheBudget = ChapterCacheBudget(),
         onPositionChanged: (String) -> Unit = {},
+        initialCfi: String? = null,
         block: suspend (ProbeSession) -> T,
     ): T {
         var result: Any? = null
@@ -498,7 +564,8 @@ class StageFiveDeterministicBenchmarkTest {
                 val resolver = platform.createResolver()
                 val fonts = platform.bookFonts(lazyOf(resolver))
                 val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job),
-                    onPositionChanged = onPositionChanged, cacheBudget = cacheBudget, contentRevision = contentRevision)
+                    onPositionChanged = onPositionChanged, cacheBudget = cacheBudget, contentRevision = contentRevision,
+                    initialCfi = initialCfi)
                 try {
                     result = block(ProbeSession(reader, TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)))
                 } finally {
