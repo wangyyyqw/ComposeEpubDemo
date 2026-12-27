@@ -87,7 +87,9 @@ class CjkJustificationTest {
 
     @Test
     fun 正文行框与逐字合并一致且复杂输入保留视觉边界() {
-        for (sample in listOf(prose, "甲乙丙丁“示例”123，测试。", "甲乙á👋🏽丙丁", "甲乙العربية丙丁")) {
+        val samples = listOf(prose, "甲乙丙丁“示例”123，测试。", "甲乙á👋🏽丙丁", "甲乙العربية丙丁",
+            "〔第一章·01〕清早的风", "港口 Log 03 · North Pier。", "office AVATAR", "甲乙ffi", "甲乙\u202EABC\u202C丙丁")
+        for (sample in samples) {
             for (spacing in listOf(0, 2, -2)) {
                 val style = TextStyle(fontSize = 20.sp, letterSpacing = spacing.sp)
                 val result = measurer.measure(AnnotatedString(sample), style, softWrap = false)

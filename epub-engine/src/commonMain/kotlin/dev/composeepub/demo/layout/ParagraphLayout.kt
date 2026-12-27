@@ -1644,7 +1644,7 @@ internal fun TextLayoutResult.lineRect(
     }
     val top = getLineTop(index)
     val bottom = getLineBottom(index).coerceAtLeast(top + 1f)
-    // 普通横排汉字的字符框沿行单调前进。保留平台给出的缩进和实际字距，避免逐字重复塑形。
+    // 普通横排正文的字符框沿行单调前进。保留平台给出的缩进和实际字距，避免逐字重复塑形。
     if (end - start >= 4 && layoutInput.hasSimpleAdvances(start, end, checkCancellation)) {
         val first = getBoundingBox(start)
         val last = getBoundingBox(end - 1)
@@ -1678,10 +1678,13 @@ private fun TextLayoutInput.hasSimpleAdvances(start: Int, end: Int, checkCancell
     if (layoutDirection != LayoutDirection.Ltr || placeholders.isNotEmpty() ||
         style.textDirection == TextDirection.Rtl || style.letterSpacing.value < 0f || style.textGeometricTransform != null
     ) return false
+    // 只对独立单行扩展中西混排，避免前一行的双向控制符影响当前行的视觉次序。
+    val isolated = start == 0 && end == text.length
     for (i in start until end) {
         checkCancellation()
         when (text[i]) {
             in '一'..'鿿', in '㐀'..'䶿', in '0'..'9', '，', '。', '、', '：', '；', '！', '？', '“', '”', '《', '》', '（', '）' -> Unit
+            in 'A'..'Z', in 'a'..'z', ' ', '·', '〔', '〕' -> if (!isolated) return false
             else -> return false
         }
     }
