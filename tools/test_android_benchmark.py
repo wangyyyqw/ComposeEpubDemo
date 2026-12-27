@@ -28,8 +28,8 @@ def report(duration):
     return dict(source=str(duration), revision="测试", model="测试机", os="系统", hz=120, viewport="竖屏",
                 density=480, probe="采集器", books={name: name for name in BOOKS}, peakPssKiB=1000,
                 frames=frames, samples=samples, resources=resources, scrollDiagnostics=diagnostics,
-                pssSamples=[["startup", "startup", 900], ["mixed-0", "open", 1400],
-                            ["mixed-0", "closed", 1100]])
+                pssSamples=[["startup", "startup", 900], ["mixed-0", "open", 1400]] +
+                           [[f"{book}-{i}", "closed", 1000] for book in BOOKS for i in range(21)])
 
 
 class BenchmarkTest(unittest.TestCase):
@@ -220,6 +220,20 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual({"count": 2, "p50KiB": 1150, "p95KiB": 1200, "maxKiB": 1200}, stats["afterClose"])
         with self.assertRaises(ValueError):
             pss_stats([["plain-0", "closed", 0]])
+
+    def test_close_pss_p95_is_a_regression_gate(self):
+        before, after = report(100), report(80)
+        after["pssSamples"] = [[f"book-{i}", "closed", 1060] for i in range(63)]
+        result = compare(before, after)
+        self.assertIn("关书后 PSS P95 回退超限", result["failed"])
+
+    def test_old_report_without_full_close_pss_is_insufficient(self):
+        before, after = report(100), report(80)
+        before.pop("pssSamples")
+        after.pop("pssSamples")
+        result = compare(before, after)
+        self.assertEqual("证据不足", result["status"])
+        self.assertIn("关书后 PSS", result["insufficientFrames"])
 
     def test_device_report_samples_pss_at_startup_and_after_each_close(self):
         code = (ROOT / "tools/android_benchmark/BenchmarkActivity.kt").read_text()

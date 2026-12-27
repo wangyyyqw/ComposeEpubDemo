@@ -143,7 +143,7 @@ def resource_stats(records):
 
 def pss_stats(records):
     if records is None:
-        return dict(available=False)
+        return dict(available=False, afterClose=dict(count=0))
     if not isinstance(records, list) or any(
         not isinstance(row, list) or len(row) != 3 or not isinstance(row[0], str) or
         not isinstance(row[1], str) or not isinstance(row[2], int) or row[2] <= 0
@@ -187,6 +187,11 @@ def compare(before, after, tail_limit=.05, memory_limit=.05):
             failed.append(f"{name} P95 回退超限")
     if b["peakPssKiB"] > a["peakPssKiB"] * (1 + memory_limit):
         failed.append("采样峰值 PSS 回退超限")
+    close_pss = [run["pss"]["afterClose"] for run in (a, b)]
+    if any(sample["count"] < 63 or sample.get("p95KiB") is None for sample in close_pss):
+        missing.append("关书后 PSS")
+    elif close_pss[1]["p95KiB"] > close_pss[0]["p95KiB"] * (1 + memory_limit):
+        failed.append("关书后 PSS P95 回退超限")
     pair_wait = [r["actions"]["wait"] for r in (a, b)]
     if any(w["count"] < 20 for w in pair_wait):
         missing.append("跨章等待")
