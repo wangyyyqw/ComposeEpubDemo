@@ -7,7 +7,7 @@ import math
 from css_compatibility_geometry import find_line
 from css_compatibility_mechanisms import check
 
-PAINT_CASES = {"21", "27", "29", "37", "52", "54", "70", "73", "79", "83", "94", "105"}
+PAINT_CASES = {"14", "21", "27", "29", "37", "52", "54", "70", "73", "79", "83", "94", "105"}
 SOURCE_BLUE = (51, 102, 204)
 
 
@@ -152,6 +152,63 @@ def background_position(image, config, lines):
             for label, actual, (x, y) in zip(labels, positions, expected)]
 
 
+def float_wrap(lines, bottom, edge, width, left):
+    during = [line["rect"] for line in lines if line["rect"][1] < bottom]
+    after = [line["rect"] for line in lines if line["rect"][1] >= bottom]
+    active = all(abs(x - edge) < .5 and x + w <= width + .5 if left
+                 else abs(x) < .5 and x + w <= edge + .5 for x, _, w, _ in during)
+    recovered = all(abs(x) < .5 and x + w <= width + .5 for x, _, w, _ in after)
+    extended = any(x < edge - .5 if left else x + w > edge + .5 for x, _, w, _ in after)
+    return check(("左" if left else "右") + "浮动旁避让并在下方恢复栏宽", "布局",
+                 {"避让边": edge, "正文宽": width}, {"避让行": during, "恢复行": after},
+                 bool(during and after and active and recovered and extended))
+
+
+def float_clip(image, config, overflow, bottom, following, available_width):
+    crossing = next((line["rect"] for line in overflow
+                     if line["rect"][1] < bottom < line["rect"][1] + line["rect"][3]), None)
+    counts = []
+    if crossing:
+        x, y, w, h = crossing
+        guard = 1 / config["dpr"]
+        width = min(x + w, available_width) - x
+        # 取跨过裁边的同一行；下方只看后续正文尚未开始、右浮动也未覆盖的空白。
+        for top, end in ((y, bottom - guard), (bottom + guard, min(following, y + h) - guard)):
+            colors = color_counts(image, config, (x, top, width, end - top))
+            counts.append(sum(n for rgb, n in colors.items() if max(rgb) < 100) if colors else None)
+    return check("40px 溢出框在跨界文字行中裁墨", "实绘",
+                 "裁边内有文字墨迹，裁边外与后续正文之间无墨迹", counts,
+                 len(counts) == 2 and counts[0] is not None and counts[0] > 0 and counts[1] == 0)
+
+
+def float_overflow(image, config, lines):
+    labels = [line["displayText"] for line in lines]
+    middle = next((i for i, label in enumerate(labels) if label.startswith("overflow hidden")), -1)
+    if "左浮动" not in labels or "右浮动" not in labels:
+        return [check("左右浮动原文", "布局", "两处作者标签", labels, False)]
+    left, right = labels.index("左浮动"), labels.index("右浮动")
+    if not left + 1 < middle < right < len(lines) - 1:
+        return [check("浮动与裁剪原文顺序", "布局", "左浮动、绕排、裁剪、右浮动、绕排", labels, False)]
+    width = config["contentWidth"]
+    scale = config["overrides"]["fontSize"] / config["baseFontSize"]
+    ly, oy = lines[left]["rect"][1], lines[middle]["rect"][1]
+    _, ry, _, rh = lines[right]["rect"]
+    boxes = [("左浮动", (204, 229, 255), [0, ly, 120, ly + 60 * scale]),
+             ("溢出框", (255, 224, 224), [0, oy, width, oy + 40]),
+             ("右浮动", (224, 255, 224), [width - 100, ry, width, ry + rh])]
+    result = []
+    for label, color, expected in boxes:
+        actual = color_bounds(image, config, (0, 0, width, config["contentHeight"]), color)
+        result.append(check(label + "实绘色块四边", "实绘", expected, actual,
+                            actual is not None and all(abs(a - b) <= 1 / config["dpr"] + .01
+                                                       for a, b in zip(actual, expected))))
+    result.append(float_wrap(lines[left + 1:middle], ly + 60 * scale, 120 + 10 * scale, width, True))
+    result.append(float_wrap(lines[right + 1:], ry + rh, width - 100, width, False))
+    result.append(float_clip(image, config, lines[middle:right], oy + 40,
+                             lines[right + 1]["rect"][1], width - 100))
+    return result
+
+
 def author_overflow_ink(image, config, lines):
     # 冻结 #73 的第三行超出作者声明的 44px 内容高度。阅读模式允许 visible 盒增高。
     def dark(rect):
@@ -262,7 +319,7 @@ def image_checks(number, pages, config, directory, decode):
     image = decode((directory / page["png"]).read_bytes())
     if number == "94":
         return flex_colors(image, config)
-    evaluators = {"21": painted_box_width, "37": filtered_color, "52": background_origin,
+    evaluators = {"14": float_overflow, "21": painted_box_width, "37": filtered_color, "52": background_origin,
                   "54": hidden_ink, "70": border_lighting, "73": author_overflow_ink,
                   "83": backdrop_grayscale, "105": background_position}
     if number in evaluators:

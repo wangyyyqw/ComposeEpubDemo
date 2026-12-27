@@ -1,6 +1,6 @@
 import unittest
 
-from css_compatibility_paint import author_overflow_ink, filtered_color, hidden_ink
+from css_compatibility_paint import author_overflow_ink, filtered_color, float_overflow, hidden_ink
 
 
 class VisibilityPaintTest(unittest.TestCase):
@@ -53,3 +53,43 @@ class FilterPaintTest(unittest.TestCase):
     def test_sepia_opacity_and_blur(self):
         self.assertEqual(["通过"] * 6, self.evaluate((148, 155, 173), (63, 116, 197, 245)))
         self.assertEqual(["失败", "失败"], self.evaluate((103, 114, 139), (51, 51, 255, 255))[-2:])
+
+
+class FloatOverflowPaintTest(unittest.TestCase):
+    def setUp(self):
+        self.config = {"contentWidth": 300, "contentHeight": 180, "dpr": 1, "insets": [0] * 4,
+                       "baseFontSize": 16, "overrides": {"fontSize": 16}}
+        self.rows = [bytearray([255] * 900) for _ in range(180)]
+        for x, y, w, h, rgb in [(0, 4, 120, 60, (204, 229, 255)), (0, 88, 300, 40, (255, 224, 224)),
+                                (200, 128, 100, 20, (224, 255, 224)), (4, 119, 10, 5, (0, 0, 0))]:
+            for row in self.rows[y:y+h]:
+                row[3*x:3*(x+w)] = bytes(rgb) * w
+        self.lines = [{"displayText": text, "rect": [x, y, w, h]} for text, x, y, w, h in [
+            ("左浮动", 0, 4, 56, 20), ("避让", 130, 4, 170, 20), ("恢复", 0, 64, 260, 20),
+            ("overflow hidden", 0, 88, 280, 24), ("溢出", 0, 112, 260, 24),
+            ("右浮动", 200, 128, 56, 20), ("避让", 0, 134, 200, 20), ("恢复", 0, 154, 260, 20)]]
+
+    def statuses(self):
+        image = (300, 180, 3, self.rows)
+        return [item["status"] for item in float_overflow(image, self.config, self.lines)]
+
+    def test_edges_and_wrap(self):
+        self.assertEqual(["通过"] * 6, self.statuses())
+        self.rows[4][120*3:121*3] = bytes((204, 229, 255))
+        self.rows[4][121*3:122*3] = bytes((204, 229, 255))
+        self.lines[1]["rect"][0] = 120
+        self.lines[6]["rect"][2] = 205
+        self.assertEqual(["失败", "通过", "通过", "失败", "失败", "通过"], self.statuses())
+
+    def test_wrap_must_recover(self):
+        self.lines[2]["rect"][0] = 130
+        self.lines[7]["rect"][2] = 200
+        self.assertEqual(["失败", "失败"], self.statuses()[3:5])
+
+    def test_clip_requires_visible_ink_and_clear_paper(self):
+        self.rows[130][30:33] = bytes(3)
+        self.assertEqual("失败", self.statuses()[-1])
+        self.rows[130][30:33] = bytes([255] * 3)
+        for row in self.rows[119:124]:
+            row[12:42] = bytes((255, 224, 224)) * 10
+        self.assertEqual("失败", self.statuses()[-1])
