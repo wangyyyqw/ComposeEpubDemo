@@ -22,6 +22,8 @@
 
 当前工作区另修复 #40、#93 的 `text-overflow: ellipsis`：只有内容被裁剪时才生成省略号，`overflow` 缺省或明确为 `visible` 时完整显示；横排、竖排均有回归断言。标准将 `text-overflow` 适用于 `overflow` 非 `visible` 的块容器，见 [CSS Overflow Module Level 3](https://www.w3.org/TR/css-overflow-3/#text-overflow)。`ParagraphLineEffectsTest` 8 项通过，不改公共 API。
 
+当前工作区也修复 #32/#33 首行 `colspan` 在固定表格中的列宽分配。300px 表、首行两列合并格 `width:120px` 实得 `60/60/180`；首列显式 80px 时为 `80/60/160`，均与 Chrome 几何一致。引擎网格保留显式列宽优先，内距只计一次，合并列间距只计一次；Compose 表格与引擎网格合计 139 项回归含 1 项既有跳过，无失败或错误。无需公共 API 变化。
+
 使用本清单冻结的 Spectacular 样例目录，从 61、82、101、115、118 导入 5 个最小 EPUB；使用固定版本的四份 Source Han 测试字体经正式 Compose 桌面入口连续采集两轮。差异报告检查 8 组样例与预设，布局和页面 PNG 均一致；独立证据报告判定 7 组达到所选样例的指定行为，82 部分验证。115 在 399、400、401 CSS px 三个视口都进入采集。结果证明导入和重放稳定，不代表 Chrome 等价，也没有验证点击、真机像素或完整 115 例。
 
 仓外复现入口：`python3 tools/css_compatibility.py import --cases ../Spectacular/tool/css_parity/cases --out <新目录> --source-ref 45b1154f4a2390e84bad76acb08e02387796180c`。全量导入后，用 `capture` 分别指定两个新输出目录、同一 `--suite`、同一 `--fonts ../Spectacular/test_fonts`，以及 `--case 61 --case 82 --case 101 --case 115 --case 118`；再以 `report --baseline <首轮> --candidate <复采>` 比较。`css_compatibility_evidence.py` 对首轮独立核对样例断言。不要把同版本重复结果记作新旧版本改善。

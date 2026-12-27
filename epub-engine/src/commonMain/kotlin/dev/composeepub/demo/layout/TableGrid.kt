@@ -96,63 +96,72 @@ internal fun measureFixedTableColumns(
     val spacing = max(0f, borderSpacingX)
     val spacingTotal = spacing * (columnCount + 1)
     val available = max(0f, targetWidth - spacingTotal)
-    val (specified, insets) = fixedColumnDeclarations(columnCount, columnSpecified, firstRow, checkCancellation)
-    val widths = resolveFixedColumnWidths(specified, insets, available, containerWidth, checkCancellation)
+    val specified = MutableList<Float?>(columnCount) { index ->
+        checkCancellation()
+        columnSpecified.getOrNull(index)?.resolve(available, containerWidth)
+    }
+    val distributeSurplus = applyFixedFirstRowWidths(specified, firstRow, available, containerWidth, spacing, checkCancellation)
+    val widths = resolveFixedColumnWidths(specified, available, distributeSurplus, checkCancellation)
     checkCancellation()
     return TableMeasureResult(widths, widths.sum() + spacingTotal)
 }
 
-private fun fixedColumnDeclarations(
-    columnCount: Int,
-    columnSpecified: List<FixedTableColumnWidth?>,
+private fun FixedTableColumnWidth.resolve(available: Float, containerWidth: Float) = when {
+    length != null -> length.resolveOrNull(available)
+    percent && containerWidth > 0f -> value * available / containerWidth
+    else -> value
+}
+
+private fun applyFixedFirstRowWidths(
+    specified: MutableList<Float?>,
     firstRow: List<FixedTableCellWidth>,
+    available: Float,
+    containerWidth: Float,
+    spacing: Float,
     checkCancellation: () -> Unit,
-): Pair<MutableList<FixedTableColumnWidth?>, MutableList<Float>> {
-    val specified = MutableList<FixedTableColumnWidth?>(columnCount) { columnSpecified.getOrNull(it) }
-    val insets = List(columnCount) { 0f }.toMutableList()
+): Boolean {
+    var distributeSurplus = false
     var column = 0
     for (cell in firstRow) {
         checkCancellation()
-        if (column < columnCount && specified[column] == null) {
-            specified[column] = cell.specifiedWidth
+        if (column >= specified.size) break
+        val span = cell.colspan.coerceIn(1, specified.size - column)
+        val width = cell.specifiedWidth?.resolve(available, containerWidth)
+        if (span == 1) {
+            specified[column] = (specified[column] ?: width)?.plus(cell.horizontalInset)
+        } else if (width != null) {
+            // 合并格的内边距只算一次，列间距由最终格宽补回。
+            val share = ((width + cell.horizontalInset - spacing * (span - 1)) / span).coerceAtLeast(0f)
+            for (target in column until column + span) {
+                checkCancellation()
+                if (specified[target] == null) {
+                    specified[target] = share
+                    distributeSurplus = true
+                }
+            }
         }
-        val end = min(columnCount, column + cell.colspan.coerceAtLeast(1))
-        for (target in column until end) {
-            checkCancellation()
-            insets[target] = cell.horizontalInset
-        }
-        column += cell.colspan.coerceAtLeast(1)
+        column += span
     }
-    return specified to insets
+    return distributeSurplus
 }
 
 private fun resolveFixedColumnWidths(
-    specified: List<FixedTableColumnWidth?>,
-    insets: List<Float>,
+    specified: List<Float?>,
     available: Float,
-    containerWidth: Float,
+    distributeSurplus: Boolean,
     checkCancellation: () -> Unit,
 ): List<Float> {
     val columnCount = specified.size
-    val contentWidths = specified.map { declared ->
-        checkCancellation()
-        when {
-            declared == null -> null
-            declared.length != null -> declared.length.resolveOrNull(available)
-            declared.percent && containerWidth > 0f -> declared.value * available / containerWidth
-            else -> declared.value
-        }
-    }
     val widths = List(columnCount) { 0f }.toMutableList()
     var specifiedTotal = 0f
     var autoColumns = 0
     for (index in 0 until columnCount) {
         checkCancellation()
-        val contentWidth = contentWidths[index]
+        val contentWidth = specified[index]
         if (contentWidth == null) {
             autoColumns++
         } else {
-            widths[index] = contentWidth + insets[index]
+            widths[index] = contentWidth
             specifiedTotal += widths[index]
         }
     }
@@ -160,9 +169,9 @@ private fun resolveFixedColumnWidths(
         val share = max(0f, available - specifiedTotal) / autoColumns
         for (index in 0 until columnCount) {
             checkCancellation()
-            if (contentWidths[index] == null) widths[index] = share
+            if (specified[index] == null) widths[index] = share
         }
-    } else if (specifiedTotal > available && specifiedTotal > 0f) {
+    } else if (specifiedTotal > 0f && (specifiedTotal > available || distributeSurplus)) {
         val scale = available / specifiedTotal
         for (index in 0 until columnCount) {
             checkCancellation()
@@ -395,9 +404,7 @@ internal fun measureTableGrid(
             checkCancellation()
             width += columns.columnWidths[column]
         }
-        if (fixedColumns == null) {
-            width += spacingX * max(0, end - slot.startColumn - 1)
-        }
+        width += spacingX * max(0, end - slot.startColumn - 1)
         return if (fixedColumns != null || width > 0f) width else rows[slot.row][slot.cellIndex].naturalWidth
     }
 

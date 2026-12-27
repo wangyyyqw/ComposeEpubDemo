@@ -443,12 +443,13 @@ private fun columnWidthDeclarations(
             }
         }
     }
+    if (table.style.tableLayout == CssTableLayout.Fixed) return widths
     column = 0
     for (cell in firstRow) {
-        // 固定布局沿用首行列声明。自动布局保留已发布的首行 calc 起始列契约，其余宽度按实际网格汇总。
-        if (column < columnCount && widths[column] == null &&
-            (table.style.tableLayout == CssTableLayout.Fixed || cell.node.style.width?.calculation != null)
-        ) widths[column] = cell.node.fixedWidth(reference)
+        // 自动布局保留首行 calc 起始列契约，其余宽度按实际网格汇总。
+        if (column < columnCount && widths[column] == null && cell.node.style.width?.calculation != null) {
+            widths[column] = cell.node.fixedWidth(reference)
+        }
         column += cell.colspan
     }
     return widths

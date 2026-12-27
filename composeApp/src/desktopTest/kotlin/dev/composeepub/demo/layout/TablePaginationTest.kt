@@ -191,6 +191,39 @@ class TablePaginationTest {
     }
 
     @Test
+    fun `fixed 首行跨列格按跨度分配宽度并保留显式列声明`() {
+        val longText = "后续长文按固定列宽换行".repeat(3)
+        for (declared in listOf(false, true)) {
+            val firstCol = if (declared) mapOf("style" to "width:80px") else emptyMap()
+            val cols = EpubElement("colgroup", emptyMap(), listOf(
+                EpubElement("col", firstCol, emptyList()),
+                EpubElement("col", emptyMap(), emptyList()),
+                EpubElement("col", emptyMap(), emptyList()),
+            ))
+            val node = table(
+                cols,
+                row(cell("合并", colspan = 2, style = "width:120px"), cell("首行")),
+                row(cell(longText), cell("短"), cell("末")),
+                row(cell("短"), cell("短"), cell("末")),
+            )
+            val chapter = chapter(node, css = "table{width:300px;table-layout:fixed;border-spacing:0}" +
+                "td{padding:0;border:none;background:white}")
+            val page = pages(chapter, height = 500).single()
+            val rows = page.backgrounds.map { it.rect }.groupBy { it.top }.toSortedMap().values.toList()
+            val firstWidth = if (declared) 80f else 60f
+            val mergedWidth = firstWidth + 60f
+            assertEquals(3, rows.size)
+            assertEquals(listOf(mergedWidth, 300f - mergedWidth), rows[0].map { it.width })
+            for (row in rows.drop(1)) {
+                assertEquals(listOf(0f, firstWidth, mergedWidth), row.map { it.left })
+                assertEquals(listOf(firstWidth, 60f, 300f - mergedWidth), row.map { it.width })
+            }
+            assertTrue(rows[1].first().height > rows[2].first().height)
+            assertSource(chapter, listOf(page), "合并首行${longText}短末短短末")
+        }
+    }
+
+    @Test
     fun `fixed 无表宽时占满容器且后续内容不改列边界`() {
         val longText = "后续内容".repeat(8)
         val chapter = chapter(

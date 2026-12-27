@@ -103,24 +103,24 @@ class TableGridTest {
     }
 
     @Test
-    fun `fixed 列声明优先于首行宽且按 colspan 起始列和间距分配`() {
+    fun `fixed 显式列优先且跨列声明只为未定宽列提供份额`() {
         val result = measureFixedTableColumns(
             columnCount = 3,
             columnSpecified = listOf(FixedTableColumnWidth(60f), null, null),
             firstRow = listOf(
                 FixedTableCellWidth(2, FixedTableColumnWidth(120f), horizontalInset = 8f),
-                FixedTableCellWidth(1, FixedTableColumnWidth(100f, percent = true), horizontalInset = 4f),
+                FixedTableCellWidth(1, null, horizontalInset = 4f),
             ),
             tableWidthPx = 300f,
             containerWidth = 400f,
             borderSpacingX = 5f,
         )
-        assertEquals(listOf(68f, 138f, 74f), result.columnWidths)
+        assertEquals(listOf(60f, 61.5f, 158.5f), result.columnWidths)
         assertEquals(300f, result.tableWidth, .01f)
     }
 
     @Test
-    fun `fixed 首行 colspan 声明只设置起始列其余 auto 列等分`() {
+    fun `fixed 首行跨列宽含一次内边距和内部列间距`() {
         val result = measureFixedTableColumns(
             columnCount = 3,
             columnSpecified = listOf(null, null, null),
@@ -132,7 +132,20 @@ class TableGridTest {
             containerWidth = 400f,
             borderSpacingX = 5f,
         )
-        assertEquals(listOf(88f, 96f, 96f), result.columnWidths)
+        assertEquals(listOf(41.5f, 41.5f, 197f), result.columnWidths)
+        assertEquals(300f, result.tableWidth, .01f)
+    }
+
+    @Test
+    fun `fixed 首行合并格覆盖全部列时仍占满声明表宽`() {
+        val result = measureFixedTableColumns(
+            columnCount = 2,
+            columnSpecified = listOf(null, null),
+            firstRow = listOf(FixedTableCellWidth(2, FixedTableColumnWidth(120f), horizontalInset = 0f)),
+            tableWidthPx = 300f,
+            containerWidth = 300f,
+        )
+        assertEquals(listOf(150f, 150f), result.columnWidths)
         assertEquals(300f, result.tableWidth, .01f)
     }
 
@@ -194,7 +207,7 @@ class TableGridTest {
         )
         assertEquals(listOf(40f, 60f), grid.columnWidths)
         assertEquals(listOf(20f, 80f), grid.rowHeights)
-        assertEquals(listOf(40f, 60f, 100f), measuredWidths)
+        assertEquals(listOf(40f, 60f, 102f), measuredWidths)
         assertEquals(listOf(0f, 42f, 106f), grid.columnXs)
         assertEquals(106f, grid.tableWidth, .01f)
         assertEquals(102f, grid.slots[1].single().width, .01f)
