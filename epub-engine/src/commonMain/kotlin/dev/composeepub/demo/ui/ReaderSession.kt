@@ -82,7 +82,6 @@ import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
-import kotlin.time.TimeSource
 
 data class PageTarget(val chapterIndex: Int, val pageIndex: Int?)
 
@@ -1574,7 +1573,6 @@ class ReaderSession internal constructor(
         rendering.acquire(owner, priority)
         val finalBatch = try {
             context.ensureActive()
-            val priorityPage = hints?.priorityPage
             val pageBreaks = hints?.cached?.let { cached ->
                 // 只在跨页候选段落已经测量后检查实际字体。依赖尚未齐全时继续走普通分页。
                 var dependency: String? = null
@@ -1593,9 +1591,7 @@ class ReaderSession internal constructor(
                 coordinates, ChapterTocIndex(chapter, book.toc, index), pageBreaks)
             val paragraphFontKey = styled.fontFaces.joinToString(";") { it.toString() } + "|" +
                 request.readerStyle?.defaultFontFamilies.orEmpty().joinToString(",")
-            var pending = mutableListOf<ReaderPage>()
-            var lastDelivery = TimeSource.Monotonic.markNow()
-            var sent = 0
+            val pending = ReaderStablePageBuffer(hints?.priorityPage)
             var published = false
             paginateChapterCooperatively(
                 chapter, styled.root, request.viewport.width, request.viewport.height, request.measurer,
@@ -1618,18 +1614,9 @@ class ReaderSession internal constructor(
                 onStablePages = { added, complete ->
                     published = !complete
                     pending.addAll(added)
-                    if (complete) return@paginateChapterCooperatively
-                    val atTarget = priorityPage != null && priorityPage in sent until (sent + pending.size)
-                    // 首屏和定位目标立即送出；慢章不必等满八页，快章仍合并通知。
-                    if (sent == 0 || atTarget || pending.size >= 8 || needsImmediatePages(index) ||
-                        lastDelivery.elapsedNow().inWholeMilliseconds >= 48) {
-                        // 只有完整章能生成位置指纹，增量批次不重复计算字体依赖摘要。
-                        val batch = ChapterPageDraft(content, pending, lease.sourceBytes, false, "")
-                        if (updates.trySend(batch).isSuccess) {
-                            sent += pending.size
-                            pending = mutableListOf()
-                            lastDelivery = TimeSource.Monotonic.markNow()
-                        }
+                    if (!complete) pending.tryDeliver({ needsImmediatePages(index) }) { pages ->
+                        val batch = ChapterPageDraft(content, pages, lease.sourceBytes, false, "")
+                        updates.trySend(batch).isSuccess
                     }
                 },
             ) { path ->
@@ -1638,7 +1625,7 @@ class ReaderSession internal constructor(
             }.also { check(it.isNotEmpty()) { "这一章没有可阅读的页面" } }
             context.ensureActive()
             val dependency = if (contentRevision == null && paginationCache == null) "" else lease.layoutDependency
-            ChapterPageDraft(content, pending, lease.sourceBytes, true, dependency)
+            ChapterPageDraft(content, pending.remaining, lease.sourceBytes, true, dependency)
         } finally {
             rendering.release(owner)
         }

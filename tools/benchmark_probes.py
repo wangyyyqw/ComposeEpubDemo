@@ -129,7 +129,10 @@ def instrument_pagination(code):
                   '            chapterTimer.sample("images")\n')
     code = instrument_first_page_pipeline(code)
     # 首次非空稳定页已经产出，即使通道繁忙或只有最终批次，也只计一次。
-    code = insert(code, "            var pending = mutableListOf<ReaderPage>()",
+    buffer = "            val pending = ReaderStablePageBuffer("
+    if buffer not in code:
+        buffer = "            var pending = mutableListOf<ReaderPage>()"
+    code = insert(code, buffer,
                   "            val pageTimer = BenchmarkClock(index)\n            var firstPageMeasured = false\n"
                   "            benchmark.startText()\n")
     callback = "                onStablePages = { added, complete ->"
@@ -157,11 +160,11 @@ def instrument_first_page_pipeline(code):
     producer = replace_once(producer, ", pageBreaks)", ", pageBreaks, benchmark = benchmark)")
     if "        rendering.acquire(owner, priority)" in producer:
         marker = "        rendering.acquire(owner, priority)\n        val finalBatch = try {"
-        producer = replace_once(producer, marker, "        val permitStart = TimeSource.Monotonic.markNow()\n"
+        producer = replace_once(producer, marker, "        val permitStart = kotlin.time.TimeSource.Monotonic.markNow()\n"
                                 + marker + '\n            benchmark.permit("renderPermitWait", permitStart)')
     else:
         marker = "        val finalBatch = worker.withLock {\n            val context = currentCoroutineContext()"
-        producer = replace_once(producer, marker, "        val permitStart = TimeSource.Monotonic.markNow()\n"
+        producer = replace_once(producer, marker, "        val permitStart = kotlin.time.TimeSource.Monotonic.markNow()\n"
                                 + marker + '\n            benchmark.permit("paginationWorkerWait", permitStart)')
     prefix = replace_once(prefix, "\n)\nprivate data class ChapterPageBatch(",
                           "\n    val benchmark: BenchmarkFirstPage,\n)\nprivate data class ChapterPageBatch(")

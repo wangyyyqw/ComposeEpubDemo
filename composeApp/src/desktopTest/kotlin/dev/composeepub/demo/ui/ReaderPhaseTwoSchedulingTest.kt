@@ -2,6 +2,7 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.Density
@@ -17,6 +18,8 @@ import dev.composeepub.demo.layout.cssDensity
 import dev.composeepub.demo.layout.paginateChapterCooperatively
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.navigation.ReaderNavigationState
+import dev.composeepub.demo.navigation.ReaderNavigationTarget
+import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.progressBookEntries
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -40,6 +43,82 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ReaderPhaseTwoSchedulingTest {
+    @Test
+    fun `首批绑定阻塞且一槽已满时显式目标只在合并尾批到达后提交`() {
+        val body = (1..32).joinToString("") { page ->
+            val style = when (page) {
+                4 -> "font-family:BoldGate;font-weight:bold"
+                24 -> "font-family:Gate;font-style:italic"
+                else -> ""
+            }
+            val image = if (page == 1) "<img src='picture.png' style='width:30px;height:20px'/>" else ""
+            "<p id='p$page' style='break-before:page;$style'>第${page}页$image</p>"
+        }
+        val css = baseCss() + gateFontCss() + "@font-face{font-family:BoldGate;src:url(bold.ttf);font-weight:bold}"
+        val entries = schedulingEntries(listOf(body), css).toMutableMap().apply {
+            put("OPS/bold.ttf", syntheticTrueTypeFont())
+            put("OPS/picture.png", displayBoxPng())
+            put("OPS/book.opf", getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+                "<item id='bold' href='bold.ttf' media-type='font/ttf'/>" +
+                    "<item id='pic' href='picture.png' media-type='image/png'/></manifest>").encodeToByteArray())
+        }
+        withEpubBook(entries) { book -> runBlocking {
+            val imageStarted = CountDownLatch(1)
+            val imageRelease = CountDownLatch(1)
+            val font = FontGate()
+            val fourthPagePassed = AtomicBoolean()
+            val fonts = BookFonts { request ->
+                if (request.weight == FontWeight.Bold) {
+                    check(imageStarted.await(5, TimeUnit.SECONDS))
+                    fourthPagePassed.set(true)
+                }
+                if (request.style == FontStyle.Italic) font.await()
+                LoadedBookFont(Font("serif", request.weight, request.style)) {}
+            }
+            val directory = displayBoxCacheDirectory()
+            val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal, sampleImage = { bytes, width ->
+                imageStarted.countDown()
+                check(imageRelease.await(10, TimeUnit.SECONDS))
+                sampleDisplayBoxBitmap(bytes, width)
+            })
+            val resolver = createFontFamilyResolver()
+            val job = Job(coroutineContext[Job])
+            val positions = mutableListOf<String>()
+            val reader = ReaderSession(book, { null }, fonts, lazyOf(resolver), CoroutineScope(coroutineContext + job),
+                imageResources = resources, onPositionChanged = positions::add)
+            try {
+                val chapter = book.loadChapter(0)
+                val target = assertNotNull(ChapterCfiIndex(chapter).pointAt(chapter.resolveFragment("p19") + 0, 0))
+                reader.setViewport(IntSize(200, 120), TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr))
+                // 第4页在首批绑定图片后才放行。到第24页时，至少一次八页批次发送已占据唯一空槽。
+                withTimeout(5_000) { font.started.await() }
+                assertTrue(fourthPagePassed.get(), "生产者须在首批被取走后经过第4页")
+                assertNull(reader.pageAt(PageTarget(0, 0)))
+                reader.navigate(ReaderNavigationTarget.Cfi(target))
+                imageRelease.countDown()
+                // 生产者仍停在第24页，第二页只能来自已经排队的批次。
+                awaitScheduling { reader.pageAt(PageTarget(0, 1)) != null }
+                assertNull(reader.pageAt(PageTarget(0, 18)))
+                assertTrue(reader.navigationState is ReaderNavigationState.Loading)
+                assertTrue(positions.isEmpty())
+                font.release.countDown()
+                val pages = awaitDisplayBoxChapter(reader)
+                assertEquals((1..32).map { "第${it}页" }, pages.map { Regex("第[0-9]+页").find(it.sourceText)?.value })
+                assertSame(pages[18], reader.currentPage)
+                assertEquals(ReaderNavigationState.Idle, reader.navigationState)
+                assertEquals(listOf(target), positions)
+            } finally {
+                imageRelease.countDown()
+                font.release.countDown()
+                job.cancelAndJoin()
+                fonts.close()
+                resources.close()
+                resources.awaitClosed()
+                removeDisplayBoxCache(directory)
+            }
+        } }
+    }
+
     @Test
     fun `长章在多个稳定页边界让出并恢复后页界原文CFI及测量次数不变`() {
         val body = (1..64).joinToString("") {
