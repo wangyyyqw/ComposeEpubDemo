@@ -1,4 +1,4 @@
-"""从冻结样例派生背景、表格自然宽与行高对照，保留原始输入。"""
+"""从冻结样例派生断行、间距、背景、表格自然宽与行高对照，保留原始输入。"""
 
 import argparse
 from html import escape
@@ -9,6 +9,7 @@ from zipfile import ZipFile, ZipInfo
 
 from capture_compose import capture
 from capture_validation import validate_capture
+from css_compatibility_cjk_spacing import control_71
 from css_compatibility import CHAPTER, CSS, choose_cases, epub_entries, epub_input, output_directory, read_json, xhtml
 
 
@@ -40,6 +41,18 @@ def background_control_bytes(archive, number):
 
 
 def control_body(number, body):
+    if number == "20":
+        if not body.startswith('<p class="hy" lang="en">hyphenation '):
+            raise ValueError("缺少冻结断词例的英文首词")
+        return ('<p class="hy" lang="en" style="width:68px">hyphenation</p>'
+                '<p lang="en" style="width:68px;hyphens:manual">hy&#173;phen&#173;ation</p>'
+                '<p class="hy" lang="en">hyphenation&#173;</p>'
+                '<p class="hy" lang="en">hyphenation</p>')
+    if number == "56":
+        # 在原书的三个样式下统一去掉边界空格，再比较行首开标点和行尾相邻闭标点。
+        mixed = "中A文1字」、甲"
+        return ("".join(f'<p class="{name}">{mixed}</p>' for name in ("trim", "auto", "both"))
+                + '<p style="text-spacing-trim:space-all">「甲乙」、</p><p class="trim">「甲乙」、</p>')
     if number == "39":
         return "<div>首部守卫</div>" + body + "<div>尾部守卫</div>"
     prefix = ""
@@ -67,7 +80,11 @@ def control_bytes(epub, number):
         css = archive.read(CSS).decode()
     body = chapter.split("<body>")[1].split("</body>")[0]
     title = "control-" + number
-    entries = epub_entries(title, xhtml(title, control_body(number, body), True), css)
+    if number == "71":
+        body, css = control_71(body, css)
+    else:
+        body = control_body(number, body)
+    entries = epub_entries(title, xhtml(title, body, True), css)
     output = BytesIO()
     with ZipFile(output, "w") as archive:
         for path, content in entries.items():
@@ -101,7 +118,7 @@ def main():
         parser.add_argument("--" + key, type=Path, required=True)
     args = parser.parse_args()
     root = output_directory(args.out)
-    cases = choose_cases(read_json(args.suite / "manifest.json"), ["27", "29", "32", "33", "39", "60"], None)
+    cases = choose_cases(read_json(args.suite / "manifest.json"), ["20", "27", "29", "32", "33", "39", "56", "60", "71"], None)
     (root / "inputs").mkdir(parents=True)
     books = {}
     for case in cases:

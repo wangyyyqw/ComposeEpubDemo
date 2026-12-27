@@ -17,7 +17,8 @@ from zipfile import ZipFile
 from css_compatibility import CSS, choose_cases, dump, epub_input, load_sample, output_directory, planned, read_json
 from css_compatibility_backgrounds import CASES as BACKGROUND_CASES, authored_background_checks, background_control_checks, pixel
 from css_compatibility_borders import CASES as BORDER_CASES, authored_border_checks
-from css_compatibility_cjk_spacing import CASES as CJK_SPACING_CASES, authored_cjk_spacing_checks
+from css_compatibility_cjk_spacing import (CASES as CJK_SPACING_CASES, authored_cjk_spacing_checks,
+                                          control_56_checks, control_71_checks, hyphen_control_checks)
 from css_compatibility_controls import control_pages
 from css_compatibility_emphasis import CASES as EMPHASIS_CASES, authored_emphasis_checks
 from css_compatibility_font_metrics import CASES as FONT_CASES, author_paragraphs, authored_font_metric_checks
@@ -948,16 +949,22 @@ def bleed_control_checks(image, config, original, derived, plain_image):
     return results
 
 
-def background_comparison(number, root, epub, layout):
+def derived_comparison(number, root, epub, layout):
     page, = control_pages(root, number, epub, layout)
+    if number == "56":
+        return {"中西文自动间距及其与标点压缩的叠加", "行首尾标点压缩"}, control_56_checks(layout["config"], page)
     image = png_decode((root / "capture" / number / page["png"]).read_bytes())
+    if number == "20":
+        return {"专属行为证据"}, hyphen_control_checks(image, layout["config"], page)
+    if number == "71":
+        return {"严格断行比常规断行更严格的边界", "multiply 的实际颜色混合"}, control_71_checks(image, layout["config"], page)
     if number == "60":
         # 页首纯文字会回收行距，保持两组背景相同，仅切换出血以隔离行框差异。
         plain, = control_pages(root, "60-none", epub, layout)
         plain_image = png_decode((root / "capture" / "60-none" / plain["png"]).read_bytes())
-        return "装饰实际出血范围", bleed_control_checks(image, layout["config"], plain, page, plain_image)
+        return {"装饰实际出血范围"}, bleed_control_checks(image, layout["config"], plain, page, plain_image)
     label = "后层纵向平铺相位" if number == "29" else "纯色位图的平铺相位和 cover 采样范围"
-    return label, background_control_checks(number, image, layout["config"])
+    return {label}, background_control_checks(number, image, layout["config"])
 
 
 def independent_control_checks(report, case, preset, layout):
@@ -997,13 +1004,13 @@ def inspect_case(suite, roots, case, preset, linked, fonts=None):
             if checks:
                 result["independentChecks"] = [item for item in result["independentChecks"]
                                                if item["name"] != "专属行为证据"] + checks
-        if preset == "snapshot" and linked.get("controls") and case["id"] in {"27", "29", "60"}:
+        if preset == "snapshot" and linked.get("controls") and case["id"] in {"20", "27", "29", "56", "60", "71"}:
             controls = linked["controls"]
             if (controls / "inputs" / (case["id"] + ".epub")).exists():
-                missing, checks = background_comparison(case["id"], controls, epub, layout)
+                missing, checks = derived_comparison(case["id"], controls, epub, layout)
                 result["controls"] = str(controls)
                 result["independentChecks"] = [item for item in result["independentChecks"]
-                                               if item["name"] != missing] + checks
+                                               if item["name"] not in missing] + checks
         hit_checks = {"36": transform_hit_checks, "68": independent_control_checks,
                       "82": independent_control_checks, "96": clip_hit_checks}
         if linked.get("hits") and preset == "snapshot" and case["id"] in hit_checks:
@@ -1066,7 +1073,7 @@ def main():
     parser.add_argument("--capture", type=Path, required=True, action="append")
     parser.add_argument("--fonts", type=Path, help="可选采集字体目录，用同摘要字体的 x-height 复核字号调整")
     parser.add_argument("--hits", type=Path, help="可选 css_hit_probe.py 的变换、叠放、固定背景与裁剪对照报告")
-    parser.add_argument("--controls", type=Path, help="可选独立背景、出血、列宽和行高对照采集目录")
+    parser.add_argument("--controls", type=Path, help="可选独立断行、间距、背景、出血、列宽和行高对照采集目录")
     parser.add_argument("--runtime", type=Path, help="可选 runtime.json，按原书摘要、章节及视口关联作者规则命中记录")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])

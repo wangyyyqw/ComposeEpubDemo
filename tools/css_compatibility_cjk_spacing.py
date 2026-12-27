@@ -3,6 +3,7 @@
 from itertools import groupby
 import math
 
+from css_compatibility_backgrounds import swatch_check
 from css_compatibility_mechanisms import check
 from css_compatibility_paint import color_bounds, physical_rect
 
@@ -135,3 +136,101 @@ def authored_cjk_spacing_checks(number, image, config, chapter):
         return trim_checks(image, config, chapter)
     lines = chapter["pages"][0]["lines"]
     return tab_checks(image, config, chapter) + line_break_checks(lines) + blend_checks(image, config, lines)
+
+
+def hyphen_control_checks(image, config, page):
+    lines = page["lines"]
+    texts = [line["displayText"] for line in lines]
+    expected = ["hy", "phen", "ation", "hy\u00ad", "phen\u00ad", "ation", "hyphenation\u00ad", "hyphenation"]
+    if texts != expected:
+        return [check("英文自动断词与显式软连字符的断点", "布局", expected, texts, False)]
+    # 独立按四个文本节点累加 UTF-16，自动补尾不消耗原文，显式软连字符占一个码元。
+    positions = []
+    chapter_start = 0
+    for node, boundaries in ((2, [0, 2, 6, 11]), (4, [0, 3, 8, 13]), (6, [0, 12]), (8, [0, 11])):
+        prefix = f"epubcfi(/6/2!/4/{node}/1:"
+        for start, end in zip(boundaries, boundaries[1:]):
+            positions.append(([[chapter_start + start, chapter_start + end]], f"{prefix}{start})", f"{prefix}{end})"))
+        chapter_start += boundaries[-1]
+    actual = [(line["sourceRanges"], line["startCfi"], line["endCfi"]) for line in lines]
+    widths = [line["rect"][2] for line in lines]
+    same = all(abs(widths[a] - widths[b]) < .02 for a, b in ((0, 3), (1, 4), (2, 5), (6, 7)))
+    em = 17 * config["overrides"]["fontSize"] / config["baseFontSize"]
+    tails = []
+    for index in (0, 1, 3, 4):
+        region = (widths[index] - .8 * em, lines[index]["baseline"] - em, .6 * em, em)
+        mask = ink_mask(image, config, region)
+        tails.append((len({x for x, _ in mask}), len({y for _, y in mask})))
+    return [
+        check("英文词典断点 2、6 与手动断词的行宽及段尾软连字符", "布局", expected, texts,
+              same and [line["hardBreak"] for line in lines[:3]] == [True, True, False]),
+        check("显式软连字符占用来源，自动补尾不改 CFI", "原文", positions, actual, positions == actual),
+        check("自动与手动四处断词尾部均绘制横线", "实绘", "墨迹宽大于高度的三倍", tails,
+              all(w > h * 3 > 0 for w, h in tails)),
+    ]
+
+
+def control_56_checks(config, page):
+    lines = page["lines"]
+    texts = [line["displayText"] for line in lines]
+    expected = ["中A文1字」、甲"] * 3 + ["「甲乙」、"] * 2
+    if texts != expected:
+        return [check("定位三种间距组合与两组行界标点", "布局", expected, texts, False)]
+    em = 17 * config["overrides"]["fontSize"] / config["baseFontSize"]
+    widths = [line["rect"][2] for line in lines]
+    # 组合样例在四个中西文边界各增加 1/8 em，闭标点对减去半个 em。
+    spans = [[effective_spacing(line, i) for i in range(len(text))]
+             for line, text in zip(lines, texts)]
+    plain = [0] * 8
+    trim = [0] * 5 + [-em / 2, 0, 0]
+    auto = [em / 8] * 4 + plain[4:]
+    expected_mixed = [trim, auto, auto[:4] + trim[4:]]
+    delta = [widths[2] - widths[0], widths[1] - widths[2]]
+    edge = [[0] * 5, [0, 0, 0, -em / 2, 0]]
+    return [
+        check("无空格中西文边界与相邻闭标点叠加", "布局", expected_mixed, spans[:3], spans[:3] == expected_mixed),
+        check("组合行宽相对单独挤压和自动间距的增减", "布局", [em / 2] * 2, delta,
+              all(abs(d - em / 2) < .02 for d in delta)),
+        check("行首孤立开标点保留全宽，行尾闭标点对压缩半字", "布局", edge, spans[3:],
+              spans[3:] == edge and abs(widths[3] - 5 * em) < .02 and abs(widths[4] - 4.5 * em) < .02),
+    ]
+
+
+def control_71(body, css):
+    # CSS Text 3 §5.3：中日文 normal 可在 U+301C 前断行，strict 禁止。
+    if body.count('class="strict"') != 1 or body.count('class="blend"') != 1:
+        raise ValueError("缺少冻结样例的严格断行段或混合盒")
+    panels = "".join(f'<p>禁则对照{label}</p><p lang="zh" class="wrap71 {mode}">甲乙〜丁</p>'
+                     for label, mode in (("常规", "normal71"), ("严格", "strict")))
+    panels += ('<div class="back71"><div class="blend normal71">常规色块</div>'
+               '<div class="blend">相乘色块</div></div>')
+    return body + panels, css + (
+        " .wrap71 { width:42px; margin:0; font-size:17px; text-align:left; }"
+        " .wrap71.normal71 { line-break:normal; } .back71 { background:#c08040; }"
+        " .blend.normal71 { mix-blend-mode:normal; }")
+
+
+def control_71_checks(image, config, page):
+    lines = page["lines"]
+    labels = ["禁则对照常规", "禁则对照严格", "常规色块", "相乘色块"]
+    indexes = [[i for i, line in enumerate(lines) if line["displayText"] == label] for label in labels]
+    if not all(len(found) == 1 for found in indexes):
+        return [check("定位同宽断行与非白背景对照", "布局", labels, indexes, False)]
+    normal, strict, plain, mixed = [found[0] for found in indexes]
+    conventional = [line["displayText"] for line in lines[normal+1:strict]]
+    protected = [line["displayText"] for line in lines[strict+1:plain]]
+    source = "甲乙〜丁"
+    different = (len(conventional) >= 2 and conventional[0] == "甲乙" and conventional[1].startswith("〜")
+                 and len(protected) >= 2 and protected[0] == "甲" and protected[1].startswith("乙〜"))
+    result = [check("同宽中文在 U+301C 前的 normal 与 strict 断点", "布局",
+                    "两段原文完整，常规第二行以波浪线开头，严格将乙和波浪线一同后移",
+                    {"常规": conventional, "严格": protected},
+                    "".join(conventional) == "".join(protected) == source and different)]
+    # 两个派生盒都复用作者的 200px 红色前景；同时在同高度、盒外读取共同底色。
+    base = (192, 128, 64)
+    probes = []
+    for index, color in ((plain, (255, 0, 0)), (mixed, (base[0], 0, 0))):
+        x, y, _, h = lines[index]["rect"]
+        probes.extend([(x + 150, y + h/2, color), (config["contentWidth"] - 3, y + h/2, base)])
+    result.append(swatch_check("有色底上的纯红 multiply 与 normal", image, config, probes))
+    return result
