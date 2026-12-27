@@ -235,25 +235,37 @@ internal class CjkJustification(
 
     private class GapStyle(val start: Int, val end: Int, val spacing: Float, val features: String)
 
-    // 三次测量只有额外字距不同，原跨度、代理对和作者字体特性只解析一次。
-    private fun AnnotatedString.gapStyles(gaps: List<Int>, base: SpanStyle): List<GapStyle> =
-        gaps.map { offset ->
+    // 间隙由字素边界升序生成；过滤锁定间隙不会改变顺序。只在越过作者跨度边界时重算有效样式。
+    private fun AnnotatedString.gapStyles(gaps: List<Int>, base: SpanStyle): List<GapStyle> {
+        var nextBoundary = 0
+        var spacing = 0f
+        var features = CjkGapFontFeatureSettings
+        return gaps.map { offset ->
             checkCancellation()
-            var style = base
-            for (range in spanStyles) if (offset >= range.start && offset < range.end) style = style.merge(range.item)
-            val fontSize = if (style.fontSize.isEm) style.fontSize.value * base.fontSize.value else style.fontSize.value
-            val current = when {
-                style.letterSpacing.isSp -> style.letterSpacing.value
-                style.letterSpacing.isEm -> style.letterSpacing.value * fontSize
-                else -> 0f
+            if (offset >= nextBoundary) {
+                var style = base
+                nextBoundary = length
+                for (range in spanStyles) {
+                    if (range.start > offset) {
+                        nextBoundary = minOf(nextBoundary, range.start)
+                    } else if (range.end > offset) {
+                        style = style.merge(range.item)
+                        nextBoundary = minOf(nextBoundary, range.end)
+                    }
+                }
+                val fontSize = if (style.fontSize.isEm) style.fontSize.value * base.fontSize.value else style.fontSize.value
+                spacing = when {
+                    style.letterSpacing.isSp -> style.letterSpacing.value
+                    style.letterSpacing.isEm -> style.letterSpacing.value * fontSize
+                    else -> 0f
+                }
+                val authored = style.fontFeatureSettings
+                features = if (authored.isNullOrEmpty()) CjkGapFontFeatureSettings else "$CjkGapFontFeatureSettings, $authored"
             }
             val end = offset + if (text.justifyCodePointAt(offset) > 0xffff) 2 else 1
-            // 无显式值时固定采样的连字状态；有效作者特性后置，仍可覆盖临时关闭值。
-            val authored = style.fontFeatureSettings
-            val features = if (authored.isNullOrEmpty()) CjkGapFontFeatureSettings
-                else "$CjkGapFontFeatureSettings, $authored"
-            GapStyle(offset, end, current, features)
+            GapStyle(offset, end, spacing, features)
         }
+    }
 
     private fun AnnotatedString.withGapSpacing(
         spacing: Float, styles: List<GapStyle>, original: List<TextAnnotationRange>,

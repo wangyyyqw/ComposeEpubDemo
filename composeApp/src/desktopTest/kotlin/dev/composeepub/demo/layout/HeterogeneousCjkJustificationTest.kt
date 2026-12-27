@@ -120,6 +120,33 @@ class HeterogeneousCjkJustificationTest {
         }
     }
 
+    @Test
+    fun `嵌套字距与作者特性在代理对前后分别生成间隙跨度`() {
+        val outer = EpubElement("span", mapOf("style" to "letter-spacing:2px"), listOf(
+            EpubText("乙丙"), span("font-feature-settings:'kern' 0;letter-spacing:3px", "𠮷丁"), EpubText("戊己")))
+        val page = pages(chapter("", listOf(EpubText("甲"), outer, EpubText("庚辛" + prose)))).first()
+        val line = page.lines.first()
+        val text = line.textLayout.layoutInput.text
+        assertTrue(text.text.startsWith("甲乙丙𠮷丁戊己庚辛"))
+        val offsets = assertNotNull(line.spacing).justifyGaps
+        val gaps = text.spanStyles.takeLast(offsets.size)
+        assertEquals(offsets, gaps.map { it.start })
+        assertEquals(listOf(0, 1, 2, 3, 5, 6, 7, 8), gaps.take(8).map { it.start })
+        val extra = gaps.first().item.letterSpacing.value
+        for (gap in gaps) {
+            val inner = gap.start in 3..5
+            val authored = when {
+                inner -> 3f
+                gap.start in 1..7 -> 2f
+                else -> 0f
+            }
+            assertEquals(extra + authored, gap.item.letterSpacing.value, .001f)
+            assertEquals(if (inner) "$CjkGapFontFeatureSettings, kern 0" else CjkGapFontFeatureSettings,
+                gap.item.fontFeatureSettings)
+            assertEquals(gap.start + Character.charCount(text.text.codePointAt(gap.start)), gap.end)
+        }
+    }
+
     private fun mixed() = listOf(span("color:#8b4327;text-decoration:underline;font-family:serif", "普通链接：打开跨文档注释定义页"),
         span("color:black;font-family:sans-serif", "\u3000"),
         span("color:#8b4327;text-decoration:underline;font-family:serif", prose.repeat(3)))
