@@ -108,7 +108,8 @@ internal fun ReaderScrollPaper(
     val windowVersion = reader.navigationVersion
     val palette = preferences.readerPalette(isSystemInDarkTheme())
     val paints = remember(reader, windowVersion, palette) { PaperPaintCache(palette) }
-    val scrollLayout by remember(list) { derivedStateOf { list.layoutInfo } }
+    val scrollLayoutState = remember(list) { derivedStateOf { list.layoutInfo } }
+    val scrollLayout by scrollLayoutState
     val sticky = stickyPlacements(reader, window.pages, scrollLayout, density.density)
     val footnotes = remember(reader, scope) { ScrollFootnoteController(reader, scope) }
     // 允许采样手势结束后的惯性，禁用交互或恢复位置后须等新的用户位移。
@@ -254,9 +255,10 @@ internal fun ReaderScrollPaper(
             userScrollEnabled = interaction.enabled,
             galleries = galleries.takeIf { interaction.enabled },
             list = list,
+            layoutInfo = scrollLayoutState,
             palette = palette,
             originX = geometry.contentOrigin.x,
-            sticky = sticky,
+            sticky = rememberUpdatedState(sticky),
             paints = paints,
             probe = probe,
             modifier = Modifier.fillMaxSize()
@@ -359,16 +361,16 @@ private fun ScrollPaperList(
     userScrollEnabled: Boolean,
     galleries: ReaderGallerySelection?,
     list: LazyListState,
+    layoutInfo: State<LazyListLayoutInfo>,
     palette: ReaderPaintPalette,
     originX: Float,
-    sticky: List<StickyPlacement>,
+    sticky: State<List<StickyPlacement>>,
     paints: PaperPaintCache,
     probe: ReaderScrollPaperProbe?,
     modifier: Modifier,
 ) {
     val pages = window.pages
     val density = LocalDensity.current.density
-    val layoutInfo by remember(list) { derivedStateOf { list.layoutInfo } }
     // 每次仅准备可见范围两侧各一片。窗口或滚动方向改变时，取消已经无关的着色任务。
     LaunchedEffect(list, paints, pages) {
         if (probe != null) probe.prefetchEffectStarts++
@@ -393,18 +395,8 @@ private fun ScrollPaperList(
             Box {
                 val page = pages[index]
                 val source = page.segment.content
-                val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-                val fixedViewport = visible?.let {
-                    Rect(
-                        0f,
-                        (layoutInfo.viewportStartOffset - it.offset) / density,
-                        source.viewportWidth.toFloat(),
-                        (layoutInfo.viewportEndOffset - it.offset) / density,
-                    )
-                }
-                ScrollPaperSegment(reader, page, layers, paints, originX,
-                    galleries?.displayed(source) ?: source, fixedViewport,
-                    sticky.filter { it.page.chapterIndex == page.chapterIndex && it.page.pageIndex == page.pageIndex })
+                ScrollPaperSegment(reader, page, index, layers, paints, originX, density,
+                    galleries?.displayed(source) ?: source, layoutInfo, sticky)
                 galleries?.Controls(source, Offset(originX, 0f))
             }
         }
@@ -423,12 +415,14 @@ internal class ReaderScrollPaperProbe {
 private fun ScrollPaperSegment(
     reader: ReaderSession,
     page: ReaderScrollPage,
+    pageIndex: Int,
     layers: PaperLayers,
     paints: PaperPaintCache,
     originX: Float,
+    density: Float,
     content: ReaderPage,
-    fixedViewport: Rect?,
-    sticky: List<StickyPlacement>,
+    layoutInfo: State<LazyListLayoutInfo>,
+    stickyPlacements: State<List<StickyPlacement>>,
 ) {
     val extent = page.segment.extent.takeIf { it.isFinite() && it > 0f } ?: content.viewportHeight.toFloat()
     remember(reader, content) { reader.retainPresentedPages(listOf(content)) }
@@ -438,6 +432,19 @@ private fun ScrollPaperSegment(
         Modifier.fillMaxWidth().height(extent.dp).graphicsLayer {}
             .semantics { if (description.isNotEmpty()) text = description },
     ) {
+        val currentLayout = layoutInfo.value
+        val visible = currentLayout.visibleItemsInfo.firstOrNull { it.index == pageIndex }
+        val fixedViewport = visible?.let {
+            Rect(
+                0f,
+                (currentLayout.viewportStartOffset - it.offset) / density,
+                content.viewportWidth.toFloat(),
+                (currentLayout.viewportEndOffset - it.offset) / density,
+            )
+        }
+        val sticky = stickyPlacements.value.filter {
+            it.page.chapterIndex == page.chapterIndex && it.page.pageIndex == page.pageIndex
+        }
         val highlights = reader.searchHighlight
             ?.takeIf { it.chapterIndex == page.chapterIndex }
             ?.rectsForPage(page.pageIndex)

@@ -67,7 +67,7 @@ class ReaderScrollPaperTest {
             }
             assertEquals(starts, probe.prefetchEffectStarts, "逐帧偏移不应改变预绘 effect keys")
             assertEquals(stops, probe.prefetchEffectStops, "逐帧偏移不应取消或重启预绘 effect")
-            assertTrue(probe.segmentCommitEffects >= commits, "可见项提交计数应可观测")
+            assertEquals(commits, probe.segmentCommitEffects, "仅改变偏移不应重新提交可见项组合")
             for (index in 1..6) {
                 paper.list.requestScrollToItem(index)
                 paper.frame()

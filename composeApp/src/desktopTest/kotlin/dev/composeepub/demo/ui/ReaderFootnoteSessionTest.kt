@@ -31,6 +31,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -458,6 +459,25 @@ class ReaderFootnoteSessionTest {
         controller.tap(bodyPoint, IntSize((bodyPoint.x * 2).toInt().coerceAtLeast(1), 500), Offset.Zero, 1f,
             fullScreenNext = false, enabled = true, openMenu = { menuOpened = true })
         assertTrue(menuOpened, "普通正文触点仍按菜单热区处理")
+    }
+
+    @Test
+    fun 同一脚注图片流在重排前可读且重排后再次收集为空() = withFootnoteSession { fixture ->
+        val reader = fixture.reader
+        reader.setViewport(IntSize(360, 500), fixture.measurer)
+        val page = awaitCurrentPage(reader)
+        val version = reader.navigationVersion
+        val link = fixture.book.loadChapter(0).links.single { it.href?.endsWith("#fn") == true }
+        val note = assertNotNull(reader.resolveFootnoteFromHit(hitFor(reader, page, link), page, 0, version)?.footnote)
+        val images = reader.footnoteImageUpdates(note, page, 0, version, owner = null)
+        val first = images.toList().single()
+        assertEquals("OPS/note.png", first.path)
+        assertEquals(2, first.bitmap?.width)
+
+        reader.setViewport(IntSize(300, 440), fixture.measurer)
+        awaitCurrentPage(reader)
+        assertTrue(images.toList().isEmpty())
+        assertTrue(reader.loadFootnoteImages(note, page, 0, version).isEmpty())
     }
 
     @Test

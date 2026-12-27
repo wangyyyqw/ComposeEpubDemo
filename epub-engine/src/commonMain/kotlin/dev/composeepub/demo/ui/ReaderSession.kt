@@ -34,7 +34,6 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubDocumentTarget
 import dev.composeepub.demo.epub.EpubFootnote
-import dev.composeepub.demo.epub.EpubExactEntryRead
 import dev.composeepub.demo.epub.EpubLinkKind
 import dev.composeepub.demo.epub.EpubResolvedLink
 import dev.composeepub.demo.epub.EpubTocEntry
@@ -72,9 +71,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -611,25 +608,8 @@ class ReaderSession internal constructor(
         expectedNavigationVersion: Int,
         owner: ReaderImageOwnership.Lease? = null,
     ): List<ReaderFootnoteImage> = withContext(Dispatchers.IO) {
-        val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@withContext emptyList()
-        if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
-            return@withContext emptyList()
-        }
-        val context = currentCoroutineContext()
-        val imageByteLimit = imageResources?.footnoteByteLimit ?: ReaderImagePolicy().maxImageBytes
-        footnote.imagePaths.distinct().map { path ->
-            context.ensureActive()
-            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
-            val bitmap = try {
-                loadFootnoteBitmap(path, imageByteLimit, owner)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                null
-            }
-            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
-            ReaderFootnoteImage(path, bitmap)
-        }
+        footnoteImagesForPage(expectedPage, expectedChapterIndex, expectedNavigationVersion, owner)
+            ?.readAll(footnote.imagePaths).orEmpty()
     }
 
     /** 每个URL独立完成；最终批量接口仍保持原路径顺序与兼容行为。 */
@@ -640,75 +620,17 @@ class ReaderSession internal constructor(
         expectedNavigationVersion: Int,
         owner: ReaderImageOwnership.Lease?,
     ): Flow<ReaderFootnoteImage> = channelFlow {
-        val ready = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return@channelFlow
-        if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) {
-            return@channelFlow
-        }
-        val imageByteLimit = imageResources?.footnoteByteLimit ?: ReaderImagePolicy().maxImageBytes
-        footnote.imagePaths.distinct().map { path -> async {
-            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
-            val bitmap = try {
-                loadFootnoteBitmap(path, imageByteLimit, owner)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                null
-            }
-            ensureFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)
-            send(ReaderFootnoteImage(path, bitmap))
-        } }.awaitAll()
+        footnoteImagesForPage(expectedPage, expectedChapterIndex, expectedNavigationVersion, owner)
+            ?.sendUpdates(footnote.imagePaths, ::send)
     }.flowOn(Dispatchers.IO)
 
-    private suspend fun loadFootnoteBitmap(
-        path: String, byteLimit: Int, owner: ReaderImageOwnership.Lease?,
-    ): ImageBitmap? {
-        val context = currentCoroutineContext()
-        val resources = imageResources
-        if (resources?.allowArchive == false) return null
-        for (candidate in book.footnoteImageCandidates(path)) {
-            context.ensureActive()
-            if (resources != null && owner != null) {
-                val result = loadOwnedFootnoteCandidate(candidate, byteLimit, resources, owner)
-                when (result) {
-                    ReaderImageResult.Unreadable -> continue
-                    is ReaderImageResult.Settled -> return result.bitmap
-                }
-            } else {
-                context.ensureActive()
-                val result = book.readFootnoteImageCandidate(candidate, byteLimit.toLong())
-                when (result) {
-                    EpubExactEntryRead.Unreadable -> continue
-                    EpubExactEntryRead.Rejected -> return null
-                    is EpubExactEntryRead.Bytes -> {
-                        context.ensureActive()
-                        val bytes = result.value
-                        return if (bytes.isNotEmpty() && bytes.size <= byteLimit) {
-                            decodeImage(bytes)?.takeIf { it.width > 0 && it.height > 0 }
-                        } else null
-                    }
-                }
-            }
-        }
-        return null
-    }
-
-    private suspend fun loadOwnedFootnoteCandidate(
-        candidate: String,
-        byteLimit: Int,
-        resources: ReaderImageResources,
-        owner: ReaderImageOwnership.Lease,
-    ): ReaderImageResult {
-        currentCoroutineContext().ensureActive()
-        val metadata = book.footnoteImageMetadata(candidate)
-        return resources.footnoteCandidateImage(candidate, owner, metadata, byteLimit) { source ->
-            // 回调由共享 Task 执行，不捕获某个 popup 的取消或页面代次。
-            currentCoroutineContext().ensureActive()
-            when (val read = book.readFootnoteImageCandidate(source, byteLimit.toLong())) {
-                EpubExactEntryRead.Unreadable -> ReaderImageReadResult.Unreadable
-                EpubExactEntryRead.Rejected -> ReaderImageReadResult.Rejected
-                is EpubExactEntryRead.Bytes -> ReaderImageReadResult.Bytes(read.value)
-            }
-        }
+    private fun footnoteImagesForPage(
+        page: ReaderPage, chapterIndex: Int, version: Int, owner: ReaderImageOwnership.Lease?,
+    ): FootnoteImageRequest? {
+        val ready = chapters[chapterIndex] as? ChapterPages.Ready ?: return null
+        val pageIsCurrent = { isFootnoteRequestCurrent(page, chapterIndex, version, ready) }
+        if (!pageIsCurrent()) return null
+        return FootnoteImageRequest(book, decodeImage, imageResources, owner, pageIsCurrent)
     }
 
     private fun isFootnoteRequestCurrent(
@@ -723,18 +645,6 @@ class ReaderSession internal constructor(
         return if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
             ready.pages.any { it === page }
         } else chapterIndex == expectedChapterIndex && currentPage === page
-    }
-
-    private suspend fun ensureFootnoteRequestCurrent(
-        page: ReaderPage,
-        expectedChapterIndex: Int,
-        expectedNavigationVersion: Int,
-        ready: ChapterPages.Ready,
-    ) {
-        currentCoroutineContext().ensureActive()
-        if (!isFootnoteRequestCurrent(page, expectedChapterIndex, expectedNavigationVersion, ready)) {
-            throw CancellationException("脚注所属页面已改变")
-        }
     }
 
     override suspend fun searchChapter(index: Int, query: String): List<ReaderSearchHit> =

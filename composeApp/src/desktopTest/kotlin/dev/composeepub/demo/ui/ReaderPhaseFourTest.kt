@@ -91,6 +91,17 @@ class ReaderPhaseFourTest {
                         assertEquals(version, reader.navigationVersion)
                         assertSame(page, reader.currentPage)
                     }
+
+                    reader.setEpubContentSize(viewport, activeMeasurer, activeStyle, dpr, paper, dark)
+                    val frozenVersion = reader.navigationVersion
+                    reader.setViewport(viewport, activeMeasurer, activeStyle, dpr)
+                    assertEquals(frozenVersion + 1, reader.navigationVersion, "相同几何但布局合同不同也应失效")
+                    awaitReady(reader, 0)
+                    val rawViewportPage = assertNotNull(reader.currentPage)
+                    val rawViewportVersion = reader.navigationVersion
+                    reader.setViewport(viewport, activeMeasurer, activeStyle, dpr)
+                    assertEquals(rawViewportVersion, reader.navigationVersion)
+                    assertSame(rawViewportPage, reader.currentPage)
                 } finally {
                     job.cancelAndJoin()
                     fonts.close()

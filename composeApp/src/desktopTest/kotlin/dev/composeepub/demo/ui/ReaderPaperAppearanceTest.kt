@@ -1,11 +1,19 @@
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 package dev.composeepub.demo.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
@@ -26,11 +34,63 @@ import javax.imageio.ImageIO
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import kotlinx.coroutines.runBlocking
+import kotlin.coroutines.coroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ReaderPaperAppearanceTest {
+    @Test
+    fun `图层按尺寸和原点分别失效并在场景关闭时归还图片租约`() = withDisplayBoxBook(
+        DisplayBoxBookSpec("<p>图文纸面</p><img src='picture.png' width='80' height='50'/>"),
+    ) { book ->
+        val directory = displayBoxCacheDirectory()
+        val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal)
+        try {
+            withDisplayBoxSession(book, resources) { reader, measurer ->
+                val size = IntSize(200, 180)
+                reader.setEpubContentSize(size, measurer)
+                val page = awaitDisplayBoxChapter(reader).single()
+                assertNotNull(page.images.single().bitmap)
+                val paints = PaperPaintCache(ReaderColorThemes.day.first().palette)
+                val paint = paints.paint(page)
+                val rightInset = mutableStateOf(0f)
+                val origin = mutableStateOf(Offset.Zero)
+                val marks = mutableStateOf(emptyList<Rect>())
+                lateinit var layers: PaperLayers
+                val scene = CanvasLayersComposeScene(size = size, density = Density(1f), coroutineContext = coroutineContext)
+                try {
+                    Surface.makeRasterN32Premul(size.width, size.height).use { surface ->
+                        fun frame() = scene.render(surface.canvas.asComposeCanvas(), System.nanoTime())
+                        scene.setContent {
+                            layers = rememberPaperLayers(reader, paints)
+                            Canvas(Modifier.fillMaxSize()) {
+                                inset(0f, 0f, rightInset.value, 0f) {
+                                    layers.draw(this, page, origin.value, paint, marks.value)
+                                }
+                            }
+                        }
+                        frame()
+                        assertEquals(PaperLayers.Stats(1, 0, 1, 0, 0, 0), layers.stats)
+                        marks.value = listOf(Rect(0f, 0f, 20f, 15f))
+                        frame()
+                        assertEquals(PaperLayers.Stats(1, 1, 1, 0, 0, 0), layers.stats)
+                        rightInset.value = 10f
+                        frame()
+                        assertEquals(PaperLayers.Stats(1, 1, 2, 1, 0, 1), layers.stats)
+                        origin.value = Offset(8f, 6f)
+                        frame()
+                        assertEquals(PaperLayers.Stats(1, 1, 3, 2, 0, 2), layers.stats)
+                        assertEquals(1, reader.imageOwnershipUsage?.owners?.get(ReaderImageOwnerKind.Presenting))
+                    }
+                } finally { scene.close() }
+                assertEquals(PaperLayers.Stats(0, 1, 3, 2, 0, 3), layers.stats)
+                assertEquals(0, assertNotNull(reader.imageOwnershipUsage).owners[ReaderImageOwnerKind.Presenting] ?: 0)
+            }
+        } finally { resources.close(); removeDisplayBoxCache(directory) }
+    }
+
     @Test
     fun 滚动预备邻片不会替换正在显示的纸面() = runBlocking {
         val paints = PaperPaintCache(ReaderColorThemes.day.first().palette)
