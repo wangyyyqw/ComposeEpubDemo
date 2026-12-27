@@ -94,7 +94,6 @@ private data class Pagination(
 )
 private class ChapterReadFailure(cause: okio.IOException) : okio.IOException(cause.message.orEmpty(), cause)
 
-private data class NavigationRequest(val target: ReaderNavigationTarget, val chapterIndex: Int, val ratio: Double? = null)
 private data class ChapterPreparation(
     val chapter: EpubChapter, val styled: StyledChapter,
     val coordinates: ChapterTextCoordinates, val lease: BookFonts.ChapterLease,
@@ -871,7 +870,7 @@ class ReaderSession internal constructor(
         pendingPageHint = null
         advanceNavigation()
         scrollPosition.beginNavigation(navigationVersion)
-        val request = navigationRequest(target)
+        val request = resolveNavigationRequest(book, target)
         navigation = request
         explicitChapter = null
         navigationState = if (request == null) ReaderNavigationState.Failed(target) else ReaderNavigationState.Loading(target)
@@ -918,19 +917,6 @@ class ReaderSession internal constructor(
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) readingCfi?.let {
             setScrollRestoreForCfi(chapterIndex, it)
         }
-    }
-
-    private fun navigationRequest(target: ReaderNavigationTarget): NavigationRequest? {
-        val ratio = (target as? ReaderNavigationTarget.Progress)?.let { book.progressIndex.locate(it.percent) }
-        val index = when (target) {
-            is ReaderNavigationTarget.Chapter -> target.chapterIndex
-            is ReaderNavigationTarget.Cfi -> book.chapterIndexForCfi(target.cfi)
-            is ReaderNavigationTarget.Document -> target.target.chapterIndex.takeIf {
-                book.chapters.getOrNull(it)?.path == target.target.path
-            }
-            is ReaderNavigationTarget.Progress -> ratio?.chapterIndex
-        } ?: return null
-        return NavigationRequest(target, index, ratio?.chapterRatio).takeIf { index in book.chapters.indices }
     }
 
     fun adjacent(direction: Int): PageTarget? {
@@ -1397,14 +1383,7 @@ class ReaderSession internal constructor(
             failNavigation(request)
             return
         }
-        val target = request.target
-        val cfi = when (target) {
-            is ReaderNavigationTarget.Chapter -> result.coordinates.cfiForRatio(0.0) ?: result.index.cfiForPage(0)
-            is ReaderNavigationTarget.Cfi -> target.cfi.takeIf { result.pageForCfi(it) != null }
-                ?.let(result.coordinates::cfiForFragment)
-            is ReaderNavigationTarget.Document -> result.coordinates.cfiForFragment(target.target.fragment)
-            is ReaderNavigationTarget.Progress -> result.coordinates.cfiForRatio(checkNotNull(request.ratio)) ?: result.index.cfiForPage(0)
-        }
+        val cfi = request.resolveCfi(result)
         val page = cfi?.let(result::pageForCfi)
         if (page == null) {
             if (result.complete && !skipEmptyChapter(request, result)) failNavigation(request)
@@ -1431,14 +1410,9 @@ class ReaderSession internal constructor(
 
     /** 只延续相邻切章，保持原请求版本和当前位置，直到找到可定位的章节。 */
     private fun skipEmptyChapter(request: NavigationRequest, result: ChapterPages.Ready): Boolean {
-        val target = request.target as? ReaderNavigationTarget.Chapter ?: return false
-        val direction = target.chapterIndex - chapterIndex
-        if (direction != 1 && direction != -1) return false
         val page = result.pages.singleOrNull() ?: return false
         if (page.preserveScrollViewport || page.hasPageContent()) return false
-        val next = request.chapterIndex + direction
-        if (next !in book.chapters.indices) return false
-        val continued = request.copy(chapterIndex = next)
+        val continued = request.continuationAfterEmptyChapter(chapterIndex, book.chapters.size) ?: return false
         navigation = continued
         retainNearbyChapters()
         prepareNavigation(continued)
