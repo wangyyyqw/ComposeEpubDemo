@@ -1560,7 +1560,7 @@ class ReaderSession internal constructor(
                 val context = currentCoroutineContext()
                 context.ensureActive()
                 book.probeImageResource(path) { context.ensureActive() }
-            }, deferBodyRead = true) { path ->
+            }, deferBodyRead = true, paper = request.paper) { path ->
                 currentCoroutineContext().ensureActive()
                 book.readResource(path, resources.archiveImageByteLimit)
         }

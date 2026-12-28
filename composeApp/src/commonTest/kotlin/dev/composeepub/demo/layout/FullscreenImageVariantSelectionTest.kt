@@ -163,7 +163,7 @@ class FullscreenImageVariantSelectionTest {
     @Test
     fun `只按最后一个点插入且保留大小写和冻结特殊文件名语义`() {
         assertEquals("OEBPS/Images/cover.v2~slim.PNG", assertNotNull(variant(source = "../Images/cover.v2.PNG")).slimPath)
-        assertEquals("OEBPS/Images/cover~SLIM~slim.png", assertNotNull(variant(source = "../Images/cover~SLIM.png")).slimPath)
+        assertNull(variant(source = "../Images/cover~SLIM.png"))
         assertEquals("OEBPS/Images/~slim.cover", assertNotNull(variant(source = "../Images/.cover")).slimPath)
         assertEquals("OEBPS/Images/cover~slim.", assertNotNull(variant(source = "../Images/cover.")).slimPath)
     }

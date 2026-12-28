@@ -55,6 +55,25 @@ class StyleBookTest(unittest.TestCase):
                 self.assertIn(css, items.values())
                 self.assertEqual(f"p {{ color: {color} }}", archive.read(f"EPUB/{css}").decode())
 
+    def test_cover_references_original_and_packages_slim_as_sibling(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            items = list(opf.iterfind(".//{*}item"))
+            covers = [item.get("href") for item in items if item.get("properties") == "cover-image"]
+            self.assertEqual(["005/Images/cover.png"], covers)
+            paths = {item.get("href") for item in items if item.get("media-type") == "image/png"}
+            for name, size in (("cover.png", (700, 960)), ("cover~slim.png", (540, 1200))):
+                href = f"005/Images/{name}"
+                self.assertIn(href, paths)
+                data = archive.read(f"EPUB/{href}")
+                self.assertEqual(size, (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")))
+            chapter = ElementTree.fromstring(archive.read("EPUB/005/chapter.xhtml"))
+            image = chapter.find(".//{*}image")
+            self.assertEqual("Images/cover.png", image.get("{http://www.w3.org/1999/xlink}href"))
+            self.assertEqual("svg", opf.find(".//{*}item[@id='ch005']").get("properties"))
+            self.assertIsNone(opf.find(".//{*}itemref[@idref='ch005']").get("properties"))
+
     def test_invalid_records_do_not_leave_a_partial_book(self):
         html = self.root / "001-正文.html"
         html.write_text("<p>正文</p>", encoding="utf-8")

@@ -3,6 +3,8 @@ package dev.composeepub.demo.layout
 import dev.composeepub.demo.css.CssBackgroundClip
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssOverflow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -14,6 +16,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -459,6 +463,7 @@ internal data class ReaderFullPageImagePaint(
     val contain: Boolean,
     val horizontalAlignment: FullPageImageAlignment,
     val fill: Boolean = false,
+    val floating: Boolean = false,
 )
 
 internal data class ReaderBackground(
@@ -562,8 +567,9 @@ fun DrawScope.drawReaderPage(
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
     for (image in page.images) {
         if (image.fullPagePaint == null) continue
-        if (fullPageBounds != null) {
-            drawReaderFullPageImage(image, fullPageBounds, paint)
+        if (fullPageBounds != null || image.fullPagePaint.floating) {
+            val bounds = fullPageBounds ?: Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+            drawReaderFullPageImage(image, bounds, paint)
         } else {
             clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
                 drawReaderImage(image, paint)
@@ -1277,7 +1283,7 @@ private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Re
     if (fill) return bounds
     val sx = bounds.width.toDouble() / bitmap.width
     val sy = bounds.height.toDouble() / bitmap.height
-    val scale = if (contain) minOf(sx, sy) else maxOf(sx, sy)
+    val scale = if (floating) minOf(sx, sy) * .85 else if (contain) minOf(sx, sy) else maxOf(sx, sy)
     val width = bitmap.width * scale
     val height = bitmap.height * scale
     val left = when (horizontalAlignment) {
@@ -1312,12 +1318,41 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect, 
         if (paint?.decorations?.image?.invoke(this, image, bounds) == true) return@clipRect
         val bitmap = image.bitmap ?: return@clipRect
         val destination = image.bitmapDestination(bitmap, bounds)
-        if (drawFilteredImage(bitmap, destination)) return@clipRect
-        withTransform({
-            translate(destination.left, destination.top)
-            scale(destination.width / bitmap.width, destination.height / bitmap.height, pivot = Offset.Zero)
-        }) { drawImage(bitmap, filterQuality = FilterQuality.Medium) }
+        if (image.fullPagePaint?.floating == true) {
+            drawCoverBackdrop(bitmap, bounds, paint?.palette?.background ?: Color.White)
+            val radius = CornerRadius(8f)
+            drawBlurFilterLayer(this, destination.inflate(20f), 9f) {
+                drawRoundRect(Color(0x66000000), destination.topLeft + Offset(0f, 3f), destination.size, radius)
+            }
+            clipPath(Path().apply { addRoundRect(RoundRect(destination, radius)) }) {
+                drawRect(Color.White, destination.topLeft, destination.size)
+                drawPageBitmap(bitmap, destination)
+            }
+        } else drawPageBitmap(bitmap, destination)
     }
+}
+
+/** 用低分辨率模糊底图衬托完整封面，避免按整屏像素分配模糊图层。 */
+private fun DrawScope.drawCoverBackdrop(bitmap: ImageBitmap, bounds: Rect, background: Color) {
+    val scale = bounds.size.maxDimension / 192f
+    val sample = Rect(Offset.Zero, bounds.size / scale)
+    val crop = ReaderFullPageImagePaint(false, FullPageImageAlignment.Center).destination(bitmap, sample)
+    withTransform({
+        translate(bounds.left, bounds.top)
+        scale(scale, scale, pivot = Offset.Zero)
+    }) {
+        drawBlurFilterLayer(this, sample, sample.size.minDimension * .095f) { drawPageBitmap(bitmap, crop) }
+    }
+    val tint = if (background.luminance() < .35f) Color(0x78000000) else Color(0x26ffffff)
+    drawRect(tint, bounds.topLeft, bounds.size)
+}
+
+private fun DrawScope.drawPageBitmap(bitmap: ImageBitmap, destination: Rect) {
+    if (drawFilteredImage(bitmap, destination)) return
+    withTransform({
+        translate(destination.left, destination.top)
+        scale(destination.width / bitmap.width, destination.height / bitmap.height, pivot = Offset.Zero)
+    }) { drawImage(bitmap, filterQuality = FilterQuality.Medium) }
 }
 
 /** 平台未接管时沿用原有缩放、裁剪和过滤。 */

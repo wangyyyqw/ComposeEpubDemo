@@ -8,6 +8,7 @@ import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssObjectFit
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
@@ -15,6 +16,8 @@ import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubLayoutType
+import dev.composeepub.demo.epub.EpubImageReference
+import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 
 internal data class FullPageImageDecision(
     val image: StyledElement,
@@ -22,7 +25,14 @@ internal data class FullPageImageDecision(
     val horizontalAlignment: FullPageImageAlignment,
     val mode: FullPageImageDecisionMode,
     val fill: Boolean = false,
-)
+    val cover: Boolean = false,
+    val automaticVariant: Boolean = false,
+    val floating: Boolean = false,
+) {
+    /** 普通插图没有选中窄版时，仍按书中的尺寸和位置排版。 */
+    fun needsVariant(width: Float) = automaticVariant && !cover &&
+        (image.hasHtmlDimensions() || image.hasAuthorImageLayout(width))
+}
 
 internal enum class FullPageImageDecisionMode { FixedLayout, ExplicitOpfFlag, AutomaticReflow }
 
@@ -50,7 +60,7 @@ internal data class FullPageImageAnalysis(
 
 /**
  * 对应 full-page 构建的三个分支：固定版、OPF 显式标记、自动单图。
- * 自动分支复用结构首扫的 isFullBleed 门槛，再消费按样式过滤的二次扫描结果。
+ * 先识别独立封面和同名窄版，再用 isFullBleed 筛选普通无尺寸单图。
  */
 internal fun decideFullPageImage(
     chapter: EpubChapter,
@@ -71,6 +81,17 @@ internal fun decideFullPageImage(
     // 固定页和交互图只看可见内容。旧版显式标记和自动单图仍先按文档结构筛选。
     val visibleOnly = fixedLayout || properties.interactiveFullScreen
     val initial = analyzeFullPageImageTree(styledRoot, rendered = visibleOnly, viewportWidth = viewportWidth)
+    // 独立封面可以有 SVG 设计尺寸，不受普通无尺寸单图规则限制。
+    if (layout == EpubLayoutType.Reflow && initial.hasSingleImage && !initial.hasGallery &&
+        !properties.fitWindow && !properties.interactiveFullScreen && !properties.spreadLeft && !properties.spreadRight
+    ) {
+        artworkCandidate(chapter, initial, mode)?.let { candidate ->
+            val declared = candidate.cover && chapter.resourcePaths?.declaredCoverPath != null
+            if (styledRoot.isStandaloneArtwork(candidate.image, viewportWidth, declared)) return candidate
+            // 链接和受限容器中的无尺寸图片也不能再被后面的普通单图分支接管。
+            if (candidate.automaticVariant && candidate.image.style.components.box.objectFit != CssObjectFit.Fill) return null
+        }
+    }
     if (mode == FullPageImageDecisionMode.AutomaticReflow && !initial.isFullBleed) return null
     val analysis = if (!visibleOnly && initial.isFullBleed) {
         analyzeFullPageImageTree(styledRoot, rendered = true, viewportWidth = viewportWidth)
@@ -104,6 +125,88 @@ internal fun decideFullPageImage(
         FullPageImageAlignment.Right
     }
     return FullPageImageDecision(image, contain, alignment, mode)
+}
+
+private val coverName = Regex("""(?:[0-9]+[-_ ]*)?(?:cover(?:page|_page| ?image)?|titlepage|frontcover|封面|内封|卷封|扉页)[0-9]*""",
+    RegexOption.IGNORE_CASE)
+private val artworkTags = setOf("html", "body", "div", "section", "p", "span", "figure", "svg", "image", "img", "object")
+private val artworkActions = setOf("onclick", "usemap", "data-duokan-track", "clip-path", "mask", "transform")
+
+private fun artworkCandidate(
+    chapter: EpubChapter, analysis: FullPageImageAnalysis, mode: FullPageImageDecisionMode,
+): FullPageImageDecision? {
+    val paths = chapter.resourcePaths ?: return null
+    val image = analysis.image ?: return null
+    if (image.isZhangyueNote()) return null
+    val src = analysis.imageSource ?: return null
+    val path = (resolveEpubImageForDisplay(chapter.path, src, paths) as? EpubImageReference.Archive)?.key ?: return null
+    if (!paths.containsExact(path)) return null
+    val stem = path.substringBeforeLast('.')
+    val direct = stem.endsWith("~slim", true)
+    val declared = paths.declaredCoverPath
+    val cover = path == declared || (direct && stem.dropLast(5) == declared?.substringBeforeLast('.')) ||
+        coverName.matches(chapter.path.substringAfterLast('/').substringBeforeLast('.')) ||
+        coverName.matches(image.attributes["alt"].orEmpty().trim()) ||
+        coverName.matches((if (direct) stem.dropLast(5) else stem).substringAfterLast('/'))
+    val automatic = mode == FullPageImageDecisionMode.AutomaticReflow
+    if (!cover && (!automatic || direct || paths.slimSiblings(path).isEmpty())) return null
+    return FullPageImageDecision(image, contain = true, FullPageImageAlignment.Center, mode,
+        cover = cover, automaticVariant = automatic)
+}
+
+/** 只接受单一路径。隐藏目录标题不参与排版，链接、伪元素文字与 SVG 装饰均须留在正文。 */
+private fun StyledElement.isStandaloneArtwork(image: StyledElement, width: Float, declared: Boolean): Boolean {
+    var node = this
+    var reference = width
+    while (true) {
+        if (node.tag !in artworkTags || node.source != StyledElementSource.Document ||
+            node.attributes.keys.any { it in artworkActions } || node.hasCustomArtworkLayout(reference)) return false
+        if (node.tag == "svg") {
+            val viewBox = node.attributes.entries.firstOrNull { it.key.equals("viewBox", true) }?.value
+                ?.trim()?.split(Regex("""[\s,]+"""))?.mapNotNull(String::toFloatOrNull)
+            if (viewBox == null) {
+                if (!declared) return false
+            } else {
+                if (viewBox.size != 4 || viewBox[2] <= 0f || viewBox[3] <= 0f) return false
+                // 内嵌 image 使用 SVG 用户坐标，不能拿设计稿宽度与手机像素比较。
+                reference = viewBox[2]
+            }
+        }
+        var child: StyledElement? = null
+        for (part in node.children) when (part) {
+            is StyledText -> if (part.text.isNotBlank()) return false
+            is StyledElement -> {
+                if (part.tag in FULL_BLEED_NO_DISPLAY_TAGS || part.style.display == CssDisplay.None) continue
+                if (child != null) return false
+                child = part
+            }
+        }
+        if (node === image) return child == null
+        node = child ?: return false
+    }
+}
+
+private fun StyledElement.hasCustomArtworkLayout(width: Float): Boolean {
+    val css = style
+    if (css.display == CssDisplay.None || css.visibility != CssVisibility.Visible || css.opacity < 1f ||
+        css.float != CssFloat.None || css.position != CssPosition.Static || css.transforms.isNotEmpty() ||
+        css.filters.isNotEmpty() || css.clipPath != null || css.hasBorderRadius || css.backgroundImageUrl != null ||
+        css.writingMode != CssWritingMode.HorizontalTb || css.backgroundGradient != null ||
+        css.border.horizontal + css.border.vertical > 0f || css.components.box.objectPosition != null ||
+        css.components.box.objectFit != null) return true
+    if (tag == "html" || tag == "body") return false
+    fun dimension(key: String, size: CssLength?, max: CssLength?): Float {
+        val raw = attributes[key]?.trim().orEmpty()
+        val value = if (raw.endsWith('%')) raw.dropLast(1).toFloatOrNull()?.let { width * it / 100f }
+            else raw.removeSuffix("px").toFloatOrNull()
+        return minOf(size?.resolve(width) ?: value ?: width, max?.resolve(width) ?: width, width)
+    }
+    val displayWidth = dimension("width", css.width, css.maxWidth)
+    if (displayWidth < width * .85f || dimension("height", css.height, css.maxHeight) < displayWidth) return true
+    if (tag != "svg" && tag != "image") return false
+    val fit = attributes.entries.firstOrNull { it.key.equals("preserveAspectRatio", true) }?.value?.trim()?.lowercase()
+    return fit != null && fit != "xmidymid meet" && fit != "xmidymid" ||
+        listOfNotNull(attributes["x"], attributes["y"]).any { it.trim().removeSuffix("px").removeSuffix("%").toFloatOrNull() != 0f }
 }
 
 /** 只有从页面根到单图的每一层都要求铺满时，才让 fill 覆盖阅读器页边距。 */

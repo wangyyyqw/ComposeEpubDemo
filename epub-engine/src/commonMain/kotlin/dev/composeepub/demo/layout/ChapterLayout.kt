@@ -163,7 +163,8 @@ internal suspend fun paginateChapterCooperatively(
     checkCancellation()
     val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth.toFloat())
     if (resume != null && fullPageDecision != null) throw ChapterResumeRejected()
-    val useIntrinsicImageSize = fullPageDecision == null && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
+    val needsVariant = fullPageDecision?.needsVariant(viewportWidth.toFloat()) == true
+    val useIntrinsicImageSize = (fullPageDecision == null || needsVariant) && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
         !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
     // 仅普通正文启用原始尺寸；整页、显式 OPF 及漫画分支保持既有几何。
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor, {
@@ -178,7 +179,7 @@ internal suspend fun paginateChapterCooperatively(
         val originalReference = source?.let { resolveEpubImageForDisplay(chapter.path, it, chapter.resourcePaths) }
         val originalFacts = originalReference?.key?.let(imageMetadataFor)
         val variant = fullscreenVariant?.takeIf {
-            it == fullscreenImageVariant(chapter, fullPageDecision, it.originalPath, IntSize(viewportWidth, viewportHeight))
+            it == fullscreenImageVariant(chapter, fullPageDecision, it.originalPath, IntSize(viewportWidth, viewportHeight), paperBounds)
         }
         val selected = variant?.select { key ->
             checkCancellation()
@@ -190,7 +191,7 @@ internal suspend fun paginateChapterCooperatively(
         // 窄屏图可能只有文件头可读。只回退到已通过资源读取和解码的原图，路径与绘制位图同步切换。
         fun usableBitmap(path: String) = images.load(path)?.takeIf { it.width > 0 && it.height > 0 }
         val primary = preferred?.let(::usableBitmap)
-        val fallback = if (primary == null && variant != null && preferred == variant.slimPath &&
+        val fallback = if (primary == null && variant != null && preferred != variant.originalPath &&
             originalFacts?.entryExists == true
         ) usableBitmap(variant.originalPath) else null
         val resourcePath = if (fallback != null) variant?.originalPath else preferred
@@ -202,11 +203,11 @@ internal suspend fun paginateChapterCooperatively(
                 false -> true
                 null -> bitmap == null
             })
-        if (!fixedImageMissing) {
-            // 原图与窄屏图的宽高比不同，回退时完整展示，避免裁掉书名。
-            val display = if (fallback == null) fullPageDecision else fullPageDecision.copy(
-                contain = true, horizontalAlignment = FullPageImageAlignment.Center,
-            )
+        val selectedVariant = primary != null && variant != null && preferred != variant.originalPath
+        if (!fixedImageMissing && (!needsVariant || selectedVariant)) {
+            val size = originalFacts?.intrinsicSize ?: bitmap?.let { IntSize(it.width, it.height) }
+            val display = fullPageDecision.forArtwork(chapter, resourcePath, size,
+                IntSize(viewportWidth, viewportHeight).pageAspect(paperBounds), fallback != null)
             val geometry = if (bitmap != null) {
                 fullPageImageGeometry(bitmap.width, bitmap.height, viewportWidth, viewportHeight, display)
             } else {
@@ -234,7 +235,7 @@ internal suspend fun paginateChapterCooperatively(
                     bitmap = bitmap,
                     drawRect = geometry.drawRect,
                     drawMissingPlaceholder = false,
-                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill),
+                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill, display.floating),
                 )),
                 backgrounds = emptyList(),
                 textSlices = emptyList(),
@@ -336,6 +337,22 @@ private fun StyledElement.fitPageFrame(viewport: Float, height: Float): StyledEl
     return copy(children = children.map { if (it === body) content else it })
 }
 
+/** 窄版已为整屏重新构图。跨页与交互页仍按作者指定方向裁切。 */
+private fun FullPageImageDecision.forArtwork(
+    chapter: EpubChapter, path: String?, originalSize: IntSize?, pageAspect: Double, fallback: Boolean,
+): FullPageImageDecision {
+    val flags = chapter.spineProperties
+    val slim = path?.substringBeforeLast('.')?.endsWith("~slim", true) == true
+    if (slim && (cover || automaticVariant || flags.fullScreen) && !flags.fitWindow &&
+        !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen
+    ) return copy(contain = false, fill = true)
+    if (cover && originalSize != null) {
+        val floating = retainedFraction(originalSize.width.toDouble() / originalSize.height, pageAspect) < .92
+        return copy(contain = floating || !flags.fullScreen, floating = floating)
+    }
+    return if (fallback) copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center) else this
+}
+
 private fun fullPageImageGeometry(
     imageWidth: Int,
     imageHeight: Int,
@@ -358,7 +375,8 @@ private fun fullPageImageGeometry(
         return FullPageImageGeometry(viewport, Rect(left, top, left + width, top + height))
     }
 
-    val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight)
+    val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight) *
+        if (decision.floating) .85f else 1f
     val width = imageWidth * scale
     val height = imageHeight * scale
     val left = (viewportWidth - width) / 2f

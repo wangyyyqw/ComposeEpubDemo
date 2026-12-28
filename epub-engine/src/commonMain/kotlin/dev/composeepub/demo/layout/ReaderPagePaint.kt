@@ -154,7 +154,7 @@ fun prepareReaderPagePaint(page: ReaderPage, palette: ReaderPaintPalette, safeBo
             result
         }
     }
-    val fullscreen = page.images.singleOrNull()?.fullPagePaint?.contain == false ||
+    val fullscreen = page.images.singleOrNull()?.fullPagePaint?.let { !it.contain || it.floating } == true ||
         page.authorPageBackground != null || page.authorPageBackgroundImage != null || page.authorPageGradient != null || page.hasBleed
     // 负上边距允许装饰进入顶部安全区，仍由盒子的实际范围决定画到哪里。
     val bounds = when {

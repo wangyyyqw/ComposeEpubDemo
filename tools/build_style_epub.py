@@ -41,19 +41,32 @@ def chapters(directory):
                 chapter = xhtml(name, "", stylesheet=True).replace("<body></body>", html)
         except ElementTree.ParseError as exc:
             raise ValueError(f"{name}.html 不是有效的 XHTML 片段，{exc}") from exc
-        yield number, name, chapter, css
+        yield number, name, chapter, css, root.find(".//{http://www.w3.org/2000/svg}svg") is not None
 
 
 def build(path, directory=STYLES):
     files = {"mimetype": "application/epub+zip", "META-INF/container.xml": CONTAINER}
     manifest = ['<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>']
     spine, links = [], []
-    for number, name, chapter, css in chapters(directory):
+    cover = None
+    for number, name, chapter, css, has_svg in chapters(directory):
         href = f"{number}/chapter.xhtml"
         files[f"EPUB/{href}"] = chapter
         files[f"EPUB/{number}/author.css"] = css
-        manifest.append(f'<item id="ch{number}" href="{href}" media-type="application/xhtml+xml"/>')
+        svg = ' properties="svg"' if has_svg else ''
+        manifest.append(f'<item id="ch{number}" href="{href}" media-type="application/xhtml+xml"{svg}/>')
         manifest.append(f'<item id="css{number}" href="{number}/author.css" media-type="text/css"/>')
+        for index, asset in enumerate(sorted((directory / name).glob("*.png"))):
+            path_in_book = f"{number}/Images/{asset.name}"
+            files[f"EPUB/{path_in_book}"] = asset.read_bytes()
+            properties = ""
+            if asset.name == "cover.png":
+                if cover:
+                    raise ValueError(f"{cover} 和 {name} 重复声明封面")
+                cover = name
+                properties = ' properties="cover-image"'
+            manifest.append(f'<item id="img{number}-{index}" href="{escape(path_in_book)}" '
+                            f'media-type="image/png"{properties}/>')
         spine.append(f'<itemref idref="ch{number}"/>')
         links.append(f'<li><a href="{href}">{escape(name)}</a></li>')
     files[NAV] = xhtml("目录", f'<nav epub:type="toc"><ol>{"".join(links)}</ol></nav>')

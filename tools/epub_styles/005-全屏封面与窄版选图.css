@@ -1,0 +1,6 @@
+/* 原书仅用行内样式居中，未声明全屏或裁切。对应声明保留在 HTML 中。 */
+.btt1 > div {
+  text-align: center;
+  padding: 0pt;
+  margin: 0pt;
+}

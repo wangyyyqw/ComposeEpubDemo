@@ -6,6 +6,7 @@ import okio.Buffer
 class EpubResourcePaths internal constructor(
     entryPaths: List<String>,
     private val aliases: Map<String, String> = emptyMap(),
+    internal val declaredCoverPath: String? = null,
 ) {
     private val exact = entryPaths.toSet()
     private val lowercase = exact.groupBy(String::lowercase)
@@ -13,6 +14,17 @@ class EpubResourcePaths internal constructor(
 
     /** 已恢复的资源键读取时按大小写精确匹配，不再次解释 URL 字符。 */
     internal fun containsExact(path: String): Boolean = path in exact
+
+    /** 多看窄版只查同目录同名文件，允许扩展名大小写不同，不按文件名跨目录恢复。 */
+    internal fun slimSiblings(path: String): List<String> {
+        val dot = path.lastIndexOf('.')
+        if (dot <= path.lastIndexOf('/')) return emptyList()
+        val prefix = path.substring(0, dot) + "~slim."
+        return listOf(path.substring(dot + 1), "jpg", "jpeg", "png", "webp", "gif", "bmp").mapNotNull { ext ->
+            val name = prefix + ext
+            if (name in exact) name else lowercase[name.lowercase()]?.singleOrNull()?.takeIf { it.startsWith(prefix) }
+        }.distinct()
+    }
 
     /** [basePath] 是来源文档路径；空值表示从归档根查找。缺失或有歧义时返回空值。 */
     internal fun resolve(basePath: String, href: String): String? {

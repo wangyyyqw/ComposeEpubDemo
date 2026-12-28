@@ -47,6 +47,7 @@ internal class EpubPackage(
     val date: String = "",
     val description: String = "",
     val identifier: String = "",
+    val declaredCoverPath: String? = null,
 )
 
 private class ManifestItem(
@@ -222,7 +223,7 @@ private fun parsePackage(
     return EpubPackage(bookMetadata.title, spine, navigation, targets,
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
         documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases,
-        resourceRepairs.count, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
+        resourceRepairs.count, declaredCoverPath = bookMetadata.declaredCoverPath, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
         missingResourceCount = resourceRepairs.missing,
         publisher = metadata?.childNamed("publisher")?.text().orEmpty(),
         date = metadata?.childNamed("date")?.text().orEmpty(),
@@ -457,7 +458,7 @@ private fun readExtensionDimension(
     return value
 }
 
-private data class BookMetadata(val title: String?, val author: String, val coverPath: String?)
+private data class BookMetadata(val title: String?, val author: String, val coverPath: String?, val declaredCoverPath: String?)
 
 private fun readBookMetadata(
     zip: FileSystem,
@@ -491,8 +492,9 @@ private fun readBookMetadata(
         }
         byId ?: resolveCoverReference(opfPath, reference)?.let { existingCoverPath(zip, it, manifest) }
     }
-    val cover = epub3Cover ?: epub2Cover ?: if (includeSpineCoverFallback) readSpineCover(zip, spine, manifest) else null
-    return BookMetadata(title, author, cover)
+    val declared = epub3Cover ?: epub2Cover
+    val cover = declared ?: if (includeSpineCoverFallback) readSpineCover(zip, spine, manifest) else null
+    return BookMetadata(title, author, cover, declared)
 }
 
 private fun readSpineCover(

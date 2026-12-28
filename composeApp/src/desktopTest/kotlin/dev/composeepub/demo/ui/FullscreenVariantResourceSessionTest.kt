@@ -64,6 +64,124 @@ import org.jetbrains.skia.Surface
 
 class FullscreenVariantResourceSessionTest {
     @Test
+    fun 独立封面即使声明了宽高也优先同目录窄版并保留原图定位() {
+        val entries = coverEntries()
+        entries["OPS/elsewhere/cover~slim.png"] = entries.remove("OPS/cover~slim.png")!!
+        entries["OPS/cover~slim.JPG"] = jpeg(5, 9)
+        entries["OPS/cover~slim.webp"] = byteArrayOf(1, 2, 3)
+        fixture(entries) { book, resources ->
+            val viewport = IntSize(150, 100)
+            val prepared = prepare(book, resources, viewport)
+            assertEquals(setOf("OPS/cover~slim.JPG"), prepared.bitmaps.keys)
+            val page = pages(book, prepared, viewport).single()
+            val image = page.images.single()
+            assertEquals("OPS/cover.png", book.coverPath)
+            assertEquals("OPS/cover~slim.JPG", image.resourcePath)
+            assertTrue(page.fullPageArtwork)
+            assertTrue(assertNotNull(image.fullPagePaint).fill)
+            assertEquals(Size(150f, 100f), image.contentRect.size)
+            assertEquals(image.domPath, ChapterCfiIndex(book.loadChapter(0)).resolve(assertNotNull(image.cfi))?.sourcePath)
+            val raster = paint(page)
+            for (x in listOf(0, 149)) for (y in listOf(0, 99)) assertEquals(0xff000000.toInt(), raster.getRGB(x, y))
+        }
+    }
+
+    @Test
+    fun 封面按整纸比例选窄版且同等条件优先原扩展名() {
+        val entries = coverEntries()
+        entries["OPS/cover~slim.jpg"] = jpeg(8, 8)
+        fixture(entries) { book, resources ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter)
+            val paper = androidx.compose.ui.geometry.Rect(-50f, 0f, 150f, 200f)
+            val prepared = resources.prepareWithMetadata(chapter, styled, IntSize(100, 200),
+                probeArchive = { book.probeImageResource(it) }, paper = paper) { book.readResource(it) }
+            val page = paginateChapterWithImageMetadata(chapter, styled.root, 100, 200, measurer(), checkCancellation = {},
+                imageMetadataFor = prepared.metadata::get, fullscreenVariant = prepared.fullscreenVariant,
+                paperBounds = paper, imageFor = prepared.bitmaps::get).single()
+            assertEquals("OPS/cover~slim.jpg", page.images.single().resourcePath)
+        }
+        entries["OPS/cover~slim.jpg"] = jpeg(4, 8)
+        fixture(entries) { book, resources ->
+            assertEquals("OPS/cover~slim.png", pages(book, prepare(book, resources)).single().images.single().resourcePath)
+        }
+    }
+
+    @Test
+    fun 普通单图按视口比例选图且横屏保留更匹配的原图() {
+        val entries = bookEntries(flags = "").toMutableMap()
+        entries["OPS/chapter.xhtml"] = "<html><body><img src='art.png'/></body></html>".encodeToByteArray()
+        entries["OPS/art.png"] = entries.remove("OPS/cover.png")!!
+        entries["OPS/art~slim.png"] = entries.remove("OPS/cover~slim.png")!!
+        fixture(entries) { book, resources ->
+            val portrait = pages(book, prepare(book, resources)).single().images.single()
+            assertEquals("OPS/art~slim.png", portrait.resourcePath)
+            assertTrue(assertNotNull(portrait.fullPagePaint).fill)
+            val viewport = IntSize(150, 100)
+            val landscape = pages(book, prepare(book, resources, viewport), viewport).single().images.single()
+            assertEquals("OPS/art.png", landscape.resourcePath)
+            assertTrue(assertNotNull(landscape.fullPagePaint).contain)
+        }
+    }
+
+    @Test
+    fun 普通带尺寸插图在原图比例更匹配时按正文排版() {
+        val entries = bookEntries(flags = "").toMutableMap()
+        entries["OPS/chapter.xhtml"] = "<html><body><img width='100%' src='art.png'/></body></html>".encodeToByteArray()
+        entries["OPS/art.png"] = entries.remove("OPS/cover.png")!!
+        entries["OPS/art~slim.png"] = entries.remove("OPS/cover~slim.png")!!
+        fixture(entries) { book, resources ->
+            val viewport = IntSize(150, 100)
+            val pages = pages(book, prepare(book, resources, viewport), viewport)
+            assertTrue(pages.none { it.fullPageArtwork })
+            assertEquals("OPS/art.png", pages.flatMap { it.images }.single().resourcePath)
+        }
+    }
+
+    @Test
+    fun 窄版不可解码时完整显示悬浮原封面() {
+        val entries = coverEntries()
+        entries["OPS/cover~slim.png"] = entries.getValue("OPS/cover~slim.png").copyOf(24)
+        fixture(entries) { book, resources ->
+            val page = pages(book, prepare(book, resources)).single()
+            val image = page.images.single()
+            assertEquals("OPS/cover.png", image.resourcePath)
+            assertTrue(assertNotNull(image.fullPagePaint).floating)
+            assertEquals(85f, image.rect.width, .01f)
+            assertEquals(0xff386641.toInt(), paint(page).getRGB(50, 100))
+        }
+    }
+
+    @Test
+    fun 混排链接缩略图画廊和叠图不自动换封面() {
+        for (html in listOf("<p>说明</p>$svgCover", "<a href='#p'>$svgCover</a>",
+            "<a href='#p'><img src='cover.png'/></a>", "<div style='width:40%'><img src='cover.png'/></div>",
+            "<div style='width:40%'>$svgCover</div>", "<div class='duokan-image-gallery'>$svgCover</div>",
+            "<img src='cover.png' width='32' height='48'/>", svgCover.replace("width=\"1000\"", "width=\"100\""),
+            svgCover.replace("</svg>", "<rect width='40' height='40'/></svg>"))) {
+            fixture(coverEntries(html)) { book, resources ->
+                val prepared = prepare(book, resources)
+                assertNull(prepared.fullscreenVariant, html)
+                assertFalse("OPS/cover~slim.png" in prepared.metadata)
+                assertTrue(pages(book, prepared).none { it.fullPageArtwork }, html)
+            }
+        }
+    }
+
+    @Test
+    fun 窗口适配与直引窄版分别保留原图和铺满() {
+        fixture(coverEntries(flags = "duokan-page-fitwindow duokan-page-fullscreen")) { book, resources ->
+            val image = pages(book, prepare(book, resources)).single().images.single()
+            assertEquals("OPS/cover.png", image.resourcePath)
+            assertTrue(assertNotNull(image.fullPagePaint).contain)
+        }
+        fixture(coverEntries(svgCover.replace("cover.png", "cover~slim.png"))) { book, resources ->
+            val image = pages(book, prepare(book, resources)).single().images.single()
+            assertTrue(assertNotNull(image.fullPagePaint).fill)
+        }
+    }
+
+    @Test
     fun `真实Session选slim并保持图片叶CFI原文offset及实际紫色绘图`() = fixture(bookEntries()) { book, resources ->
         val chapter = book.loadChapter(0)
         val resolver = createFontFamilyResolver()
@@ -652,6 +770,14 @@ private suspend fun awaitPage(reader: ReaderSession): ReaderPage = withTimeout(3
     checkNotNull(reader.currentPage)
 }
 
+private const val svgCover = """<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 1000 1333" preserveAspectRatio="xMidYMid meet"><image width="1000" height="1333" href="cover.png"/></svg>"""
+
+private fun coverEntries(html: String = svgCover, flags: String = "") = bookEntries(flags = flags).toMutableMap().apply {
+    put("OPS/book.opf", getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+        """<item id="art" href="cover.png" media-type="image/png" properties="cover-image"/></manifest>""").encodeToByteArray())
+    put("OPS/chapter.xhtml", "<html><body><div>$html</div></body></html>".encodeToByteArray())
+}
+
 private fun bookEntries(
     flags: String = "duokan-page-fullscreen",
     layout: String? = null,
@@ -671,6 +797,10 @@ private fun png(width: Int, height: Int, color: Int): ByteArray = ByteArrayOutpu
     val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
     for (y in 0 until height) for (x in 0 until width) image.setRGB(x, y, color)
     check(ImageIO.write(image, "png", output))
+}.toByteArray()
+
+private fun jpeg(width: Int, height: Int): ByteArray = ByteArrayOutputStream().also { output ->
+    check(ImageIO.write(BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "jpg", output))
 }.toByteArray()
 
 private fun decode(bytes: ByteArray): ImageBitmap? = runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()

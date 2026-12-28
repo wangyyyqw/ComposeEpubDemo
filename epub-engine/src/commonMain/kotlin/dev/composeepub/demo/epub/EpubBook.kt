@@ -200,7 +200,7 @@ class EpubBook private constructor(
     companion object {
         fun open(file: Path): EpubBook = open(file, includeSpineCoverFallback = true)
 
-        /** ReaderSession 不消费封面，避免开书时扫描并解码整个书脊。 */
+        /** 阅读时只用书目声明的封面，避免扫描书脊提取书架候选。 */
         internal fun openForReading(file: Path): EpubBook = open(file, includeSpineCoverFallback = false)
 
         private fun open(file: Path, includeSpineCoverFallback: Boolean): EpubBook {
@@ -220,7 +220,8 @@ class EpubBook private constructor(
                     zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
                 }.filter { zip.metadataOrNull("/$it".toPath())?.isRegularFile == true }
                 val title = publication.title ?: file.name.substringBeforeLast('.').ifEmpty { "未命名书籍" }
-                return EpubBook(zip, title, publication, EpubResourcePaths(resourceNames, publication.resourceAliases))
+                return EpubBook(zip, title, publication, EpubResourcePaths(resourceNames, publication.resourceAliases,
+                    publication.declaredCoverPath))
             } catch (error: Throwable) {
                 zip.close()
                 throw error

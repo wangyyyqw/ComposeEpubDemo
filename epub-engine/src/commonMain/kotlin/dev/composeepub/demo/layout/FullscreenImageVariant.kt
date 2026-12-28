@@ -1,67 +1,70 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.epub.EpubChapter
 import kotlin.math.abs
 
-/**
- * 最终来源键的全屏变体请求，供资源准备收集候选、分页按原始尺寸选择。
- * 不持有字节或位图，不改变整页资格、CFI、contain 或跨页对齐。
- *
- * 冻结依据：Spectacular@9da4dc26870cc849df83b3e770aa829e7a96ba65，
- * packages/reader_core/lib/epub/chapter/full_page_layout.dart:213–232。
- */
+/** 资源准备与分页共用同一组归档键，只比较原始图片头，不使用下采样位图。 */
 internal data class FullscreenImageVariant(
     val originalPath: String,
     val slimPath: String,
     val targetAspectRatio: Double,
+    val alternatives: List<String> = emptyList(),
+    val preferSlim: Boolean = false,
 ) {
-    /**
-     * 回调读取原始资源尺寸，不能把下采样后的位图尺寸冒充原始尺寸。
-     * 先探测 slim；缺候选不读取原图，两者等距保留原图。
-     * 原图无尺寸而 slim 有尺寸时选 slim；固定页原条目存在性仍由分页入口先行核验。
-     */
+    val candidates get() = listOf(slimPath) + alternatives
+
     fun select(intrinsicSizeOf: (String) -> IntSize?): String {
-        val slimSize = intrinsicSizeOf(slimPath) ?: return originalPath
-        val originalSize = intrinsicSizeOf(originalPath) ?: return slimPath
-        val originalAspect = originalSize.width.toDouble() / maxOf(1.0, originalSize.height.toDouble())
-        val slimAspect = slimSize.width.toDouble() / maxOf(1.0, slimSize.height.toDouble())
-        return if (abs(slimAspect - targetAspectRatio) < abs(originalAspect - targetAspectRatio)) {
-            slimPath
-        } else {
-            originalPath
+        var best = originalPath
+        var distance = Double.POSITIVE_INFINITY
+        for (path in candidates) {
+            val size = intrinsicSizeOf(path) ?: continue
+            val ratio = size.width.toDouble() / size.height
+            val delta = if (preferSlim) 1 - retainedFraction(ratio, targetAspectRatio) else abs(ratio - targetAspectRatio)
+            // 同等匹配优先原扩展名。独立封面只在窄版之间比较，普通整页图还要和原图比较。
+            if (delta < distance) {
+                best = path
+                distance = delta
+            }
         }
+        if (preferSlim || best == originalPath) return best
+        val original = intrinsicSizeOf(originalPath) ?: return best
+        return if (distance < abs(original.width.toDouble() / original.height - targetAspectRatio)) best else originalPath
     }
 }
 
-/**
- * 复用既有决策生成候选，不重新决定固定页、显式 OPF、自动单图或 vertical-comic 回退。
- * originalPath 对应冻结 imageUrl 的返回值：解析成功的资源键，或解析失败时的原 src。
- * 此处不再次归一化来源；资源准备只能按来源类别读取归档／已有元数据，不能为候选另发网络请求。
- */
+internal fun retainedFraction(image: Double, page: Double) = minOf(image / page, page / image)
+
+internal fun IntSize.pageAspect(paper: Rect?) = if (paper != null && !paper.isEmpty) {
+    paper.width.toDouble() / paper.height
+} else width.toDouble() / height.coerceAtLeast(1)
+
 internal fun fullscreenImageVariant(
     chapter: EpubChapter,
     decision: FullPageImageDecision,
     originalPath: String,
     viewport: IntSize,
+    paper: Rect? = null,
 ): FullscreenImageVariant? {
     val properties = chapter.spineProperties
-    if (!properties.fullScreen || properties.fitWindow ||
-        decision.mode == FullPageImageDecisionMode.AutomaticReflow
+    if (properties.fitWindow || !decision.automaticVariant &&
+        (!properties.fullScreen || decision.mode == FullPageImageDecisionMode.AutomaticReflow)
     ) return null
-
-    val original = originalPath
-    val dot = original.lastIndexOf('.')
-    if (dot <= original.lastIndexOf('/') || original.substring(0, dot).endsWith("~slim")) return null
-    val slim = original.substring(0, dot) + "~slim" + original.substring(dot)
-    val targetAspect = if (decision.mode == FullPageImageDecisionMode.FixedLayout) {
-        chapter.layoutExtension.aspectRatio
-    } else {
-        null
+    val dot = originalPath.lastIndexOf('.')
+    if (dot <= originalPath.lastIndexOf('/') || originalPath.substring(0, dot).endsWith("~slim", true)) return null
+    val siblings = chapter.resourcePaths?.slimSiblings(originalPath).orEmpty()
+    if (decision.automaticVariant && siblings.isEmpty()) return null
+    val target = when {
+        decision.cover -> viewport.pageAspect(paper)
+        decision.mode == FullPageImageDecisionMode.FixedLayout -> chapter.layoutExtension.aspectRatio
+        else -> null
     }
     return FullscreenImageVariant(
-        originalPath = original,
-        slimPath = slim,
-        targetAspectRatio = targetAspect ?: (viewport.width.toDouble() / maxOf(1.0, viewport.height.toDouble())),
+        originalPath,
+        siblings.firstOrNull() ?: originalPath.substring(0, dot) + "~slim" + originalPath.substring(dot),
+        target ?: viewport.pageAspect(null),
+        siblings.drop(1),
+        decision.cover,
     )
 }
