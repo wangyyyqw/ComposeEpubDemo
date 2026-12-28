@@ -400,7 +400,8 @@ private fun ScrollPaperList(
                 // 切片随列表平移时不重绘，按真实可见键刷新已有图层的使用顺序。
                 evictOffscreenPaperLayers(window, range, galleries, layers)
                 suspend fun prefetch(index: Int) {
-                    val page = pages.getOrNull(index)?.segment?.content ?: return
+                    val source = pages.getOrNull(index)?.segment?.content ?: return
+                    val page = galleries?.displayed(source) ?: source
                     probe?.prefetchGate?.invoke(page)
                     paints.prefetch(page)
                 }

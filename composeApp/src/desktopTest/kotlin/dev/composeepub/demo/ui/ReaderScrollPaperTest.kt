@@ -318,6 +318,44 @@ class ReaderScrollPaperTest {
     }
 
     @Test
+    fun 画廊切换第二帧后离屏预绘保留选帧() = withScrollSession(
+        listOf(
+            "<p style='height:240px;margin:0'>首片</p>" +
+                "<div class='duokan-image-gallery' style='break-before:page;height:240px'>" +
+                "<div class='duokan-image-gallery-cell'><p>第一帧正文</p></div>" +
+                "<div class='duokan-image-gallery-cell'><p>第二帧正文</p></div></div>" +
+                (1..5).joinToString("") { "<p style='break-before:page;height:240px;margin:0'>后续页 $it</p>" },
+        ),
+    ) { reader, _, _, _ ->
+        val probe = ReaderScrollPaperProbe()
+        withPaperScene(reader, cssSize = IntSize(240, 280), probe = probe) { paper ->
+            paper.settle()
+            val galleryIndex = reader.scrollPages.indexOfFirst { it.segment.content.galleries.isNotEmpty() }
+            assertTrue(galleryIndex > 0)
+            val source = reader.scrollPages[galleryIndex].segment.content
+            val gallery = source.galleries.single()
+            assertEquals(2, gallery.frames.size)
+            paper.list.requestScrollToItem(galleryIndex)
+            paper.settle()
+            val item = paper.list.layoutInfo.visibleItemsInfo.first { it.index == galleryIndex }
+            val geometry = readerPaperGeometry(paper.size, paper.density, paperPreferences().margins,
+                paperPreferences().cornerInfo, showDeviceStatus = false)
+            val controlWidth = minOf(132f, gallery.rect.width)
+            val nextButton = Offset(
+                geometry.contentOrigin.x + (gallery.rect.center.x + controlWidth / 3f) * paper.density,
+                geometry.contentOrigin.y + item.offset + (gallery.rect.bottom - gallery.indicatorExtent / 2f) * paper.density,
+            )
+            paper.tap(nextButton)
+            paper.settle()
+            var prefetched: ReaderPage? = null
+            probe.prefetchGate = { if (it.galleries.isNotEmpty()) prefetched = it }
+            paper.list.requestScrollToItem(galleryIndex + 1)
+            paper.until { prefetched != null }
+            assertEquals(1, assertNotNull(prefetched).galleries.single().selectedFrameIndex)
+        }
+    }
+
+    @Test
     fun 连续纸面卸载时取消邻页预绘effect() = withScrollSession(
         listOf((1..8).joinToString("") { "<p style='break-before:page'>Section $it ${"文字".repeat(36)}</p>" }),
     ) { reader, _, _, _ ->
