@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""把使用说明和全部成对的 CSS、HTML 记录合成一本样式回归 EPUB。"""
+
+import argparse
+from html import escape
+from pathlib import Path
+import re
+from xml.etree import ElementTree
+from zipfile import ZipFile, ZipInfo
+
+from css_compatibility import CONTAINER, NAV, OPF, ROOT, xhtml
+
+
+STYLES = Path(__file__).with_name("epub_styles")
+GUIDE = "000-使用说明"
+
+
+def chapters(directory):
+    names = {path.stem for path in directory.iterdir() if path.suffix in (".css", ".html")}
+    if GUIDE not in names:
+        raise ValueError(f"{directory} 缺少 {GUIDE}")
+    seen = set()
+    for name in sorted(names):
+        if not re.fullmatch(r"[0-9]{3}-.+", name):
+            raise ValueError(f"{name} 应使用三位编号和标题，如 001-标题")
+        number = name[:3]
+        if number in seen:
+            raise ValueError(f"{name} 编号重复")
+        seen.add(number)
+        css = (directory / f"{name}.css").read_text(encoding="utf-8")
+        html = (directory / f"{name}.html").read_text(encoding="utf-8")
+        if not css.strip() or not html.strip():
+            raise ValueError(f"{name} 的 CSS 和 HTML 均不能为空")
+        chapter = xhtml(name, html, stylesheet=True)
+        try:
+            ElementTree.fromstring(chapter)
+        except ElementTree.ParseError as exc:
+            raise ValueError(f"{name}.html 不是有效的 XHTML 片段，{exc}") from exc
+        yield number, name, chapter, css
+
+
+def build(path, directory=STYLES):
+    files = {"mimetype": "application/epub+zip", "META-INF/container.xml": CONTAINER}
+    manifest = ['<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>']
+    spine, links = [], []
+    for number, name, chapter, css in chapters(directory):
+        href = f"{number}/chapter.xhtml"
+        files[f"EPUB/{href}"] = chapter
+        files[f"EPUB/{number}/author.css"] = css
+        manifest.append(f'<item id="ch{number}" href="{href}" media-type="application/xhtml+xml"/>')
+        manifest.append(f'<item id="css{number}" href="{number}/author.css" media-type="text/css"/>')
+        spine.append(f'<itemref idref="ch{number}"/>')
+        links.append(f'<li><a href="{href}">{escape(name)}</a></li>')
+    files[NAV] = xhtml("目录", f'<nav epub:type="toc"><ol>{"".join(links)}</ol></nav>')
+    files[OPF] = (
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:identifier id="id">urn:compose-epub:style-regression</dc:identifier>'
+        '<dc:title>EPUB 样式适配回归</dc:title><dc:language>zh-CN</dc:language>'
+        '<meta property="dcterms:modified">2026-12-28T00:00:00Z</meta></metadata>'
+        f'<manifest>{"".join(manifest)}</manifest><spine>{"".join(spine)}</spine></package>'
+    )
+    with ZipFile(path, "x") as archive:
+        for entry, content in files.items():
+            archive.writestr(ZipInfo(entry), content)
+    return len(spine) - 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path, help="仓外尚不存在的 .epub 文件")
+    path = parser.parse_args().out.resolve()
+    if path.suffix.lower() != ".epub" or path.is_relative_to(ROOT):
+        parser.error("--out 须为仓外的 .epub 路径")
+    try:
+        count = build(path)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    print(f"已生成 {path}，含使用说明和 {count} 条样式记录")
+
+
+if __name__ == "__main__":
+    main()

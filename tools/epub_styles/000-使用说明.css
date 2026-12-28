@@ -1,0 +1,6 @@
+body { margin: 1em; line-height: 1.7; }
+.label { color: #26766b; font-weight: bold; letter-spacing: .08em; }
+h1 { margin: .25em 0 1em; font-size: 1.65em; }
+h2 { margin-top: 1.5em; font-size: 1.15em; }
+li { margin-bottom: .6em; }
+.note { margin-top: 2em; padding-left: 1em; border-left: .2em solid #26766b; font-size: .9em; }

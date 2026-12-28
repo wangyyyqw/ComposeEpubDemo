@@ -161,6 +161,22 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 
 ## 验证与复现
 
+### EPUB 样式适配记录与测试书
+
+从现在起，每次适配 EPUB 样式，都要在同一次变更中记录对应的 CSS 和 HTML，重新生成《EPUB 样式适配回归》并复查新增章节。以前的适配不回填。
+
+1. 在 [tools/epub_styles](tools/epub_styles) 中按顺序新增一对同名文件，例如 `001-标题居中.css` 和 `001-标题居中.html`。从 `001` 开始，每种独立场景一个三位编号。`000` 是使用说明，不计入适配记录。
+2. CSS 保留复现所需的选择器、声明顺序和媒体条件。HTML 写符合 XHTML 语法的正文片段，保留必要的祖先结构、类名和行内样式，用原创短文替换原书内容。在片段开头用 HTML 注释写明复现条件和预期效果。
+3. 在仓库根目录运行以下命令。[生成脚本](tools/build_style_epub.py) 按编号把全部记录合入一本 EPUB，每条记录有独立的章节、样式表和目录入口。缺少配对文件、内容为空或编号重复时生成失败。
+
+```sh
+python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date +%Y%m%d-%H%M%S).epub"
+```
+
+将新书导入 Demo，按编号打开对应章节，对照 HTML 注释复查。仅提交记录源文件，生成的 EPUB 保留在仓外。输出路径须为已有目录下的新文件。
+
+### 回归与对照采集
+
 当前 EPUB 引擎复刻以 macOS 为验收平台，分段进度与保留差异见 [实施与验收台账](docs/实施与验收台账.md)。复杂容器分页、阅读样式和维护风险见[EPUB 引擎排版问题清单](docs/EPUB引擎排版问题清单.md)。桌面测试、Flutter 对照采集及本地 `.app` 启动分别提供引擎、排版一致性和正式宿主证据；每项只按实际结果记录。
 
 - 日常回归运行 `./gradlew --offline -PportableDesktopTests=true :epub-engine:desktopTest :composeApp:desktopTest`。与 Windows 工作流一样，显式排除依赖 macOS 系统字体、固定外部字体或 EPUB 样本的指定套件。测试范围见 [构建配置](composeApp/build.gradle.kts)。macOS 仍须配置上面的应用字体。
