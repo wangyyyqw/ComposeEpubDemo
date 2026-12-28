@@ -173,7 +173,11 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date +%Y%m%d-%H%M%S).epub"
 ```
 
-将新书导入 Demo，按编号打开对应章节，对照 HTML 注释复查。仅提交记录源文件，生成的 EPUB 保留在仓外。输出路径须为已有目录下的新文件。
+修复后打包新 APK，在真机上用原书、原页和原阅读设置对照修复前后的截图。测试 EPUB 用于后续回归，按编号打开对应章节，对照 HTML 注释复查。仅提交记录源文件，生成的 EPUB 保留在仓外。输出路径须为已有目录下的新文件。
+
+| 编号 | 样式记录 | 复查要点 |
+| --- | --- | --- |
+| 001 | 表格图文换行 · [CSS](tools/epub_styles/001-表格图文换行.css) · [HTML](tools/epub_styles/001-表格图文换行.html) | 图片换行后说明只出现一次，图片按列宽等比缩放，同行小图两侧的文字都保留。 |
 
 ### 回归与对照采集
 

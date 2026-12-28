@@ -8,9 +8,11 @@ import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.progressBookEntries
+import dev.composeepub.demo.ui.paintDisplayBoxPage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class TableMergedContentParityTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
@@ -49,6 +51,26 @@ class TableMergedContentParityTest {
         }
         assertEquals("AB", page.sourceText)
         assertEquals(listOf(0, 1), page.images.map { it.anchorOffset })
+    }
+
+    @Test
+    fun 图文换行后纯图片行不重绘上一行文字且保留图片锚点() {
+        val page = render("<tr><td>ABC <img src='a.png'/></td></tr>", "table{width:100px}img{width:100%}")
+        val image = page.images.single()
+        assertEquals(100f, image.rect.width, .01f)
+        assertEquals(50f, image.rect.height, .01f)
+        val picture = page.textSlices.single { slice ->
+            slice.tableSources.any { line -> line.sourceMarkers.any { it.domPath == image.domPath } }
+        }
+        // 模拟平台按高图片重新定位整段基线，令前行文字进入图片裁剪区。
+        val shifted = picture.copy(origin = picture.origin.copy(y = image.rect.top))
+        val replay = ReaderPage(page.spineIndex, page.chapterPath, page.viewportWidth, page.viewportHeight,
+            page.firstOffset, page.endOffset, page.sourceText, page.firstCfi, page.endCfi, page.lines,
+            page.images, page.backgrounds, page.textSlices.map { if (it === picture) shifted else it })
+        val pixels = paintDisplayBoxPage(replay)
+        fun hasInk(y: Int) = (0 until 100).any { x -> pixels.getRGB(x, y) != -1 }
+        assertTrue((0 until image.rect.top.toInt()).any(::hasInk))
+        assertTrue((image.rect.top.toInt() + 1 until image.rect.bottom.toInt()).none(::hasInk))
     }
 
     private fun render(rows: String, extra: String): ReaderPage {

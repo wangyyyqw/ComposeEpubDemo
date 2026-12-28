@@ -1,0 +1,33 @@
+body {
+  margin: 0 1%;
+  padding: 0;
+  line-height: 130%;
+  text-align: justify;
+}
+.stitle {
+  font-family: "syhh", sans-serif;
+  font-size: 75%;
+  line-height: 1.5;
+  text-indent: 0;
+  text-align: center;
+  margin-bottom: 1em;
+}
+table.all-line-table {
+  margin: 0.875em auto;
+  width: 90%;
+  border: 2px solid #333;
+  border-collapse: collapse;
+  font-family: "fzfs", sans-serif;
+  font-size: 0.7em;
+  font-weight: bold;
+}
+table.all-line-table td {
+  padding: 0.3em;
+  text-align: left;
+  vertical-align: middle;
+  border-top: 1px solid #444;
+  border-left: 1px solid #444;
+}
+table.all-line-table td.first {
+  text-align: center;
+}

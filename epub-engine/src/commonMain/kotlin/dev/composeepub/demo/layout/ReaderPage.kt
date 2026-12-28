@@ -994,10 +994,20 @@ private fun DrawScope.drawReaderTextSlice(
     }
 }
 
+// 格内图片另行绘制。保留来源行供命中和定位，避免高占位行平移整段时重画邻行文字。
+private fun ReaderTextSlice.isTableObjectOnly(): Boolean {
+    if (tableSources.isEmpty() || layout.layoutInput.placeholders.isEmpty()) return false
+    val text = layout.layoutInput.text.text
+    return tableSources.all { line ->
+        (line.layoutStart until line.layoutEnd).all { text[it] == '\uFFFC' || text[it].isWhitespace() }
+    }
+}
+
 /** 在调用方完成裁剪与坐标变换后，绘制同一文字带的字形、阴影和装饰线。 */
 internal fun DrawScope.drawReaderTextInk(
     slice: ReaderTextSlice, paint: ReaderPagePaint?, inkBlend: BlendMode, clipped: Boolean, opaqueBase: Boolean = false,
 ) {
+    if (slice.isTableObjectOnly()) return
     val layout = paint?.layoutFor(slice.layout) ?: slice.layout
     // 未准备配色的旧绘制入口使用原生布局坐标，保留与直接 drawText 相同的行带。
     val shift = if (paint == null) slice.paintShiftY else slice.paintShiftYAt(density)
