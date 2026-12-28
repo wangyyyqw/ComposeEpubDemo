@@ -42,7 +42,7 @@ internal class FlexLayout(
     private val images: ChapterImages,
     private val checkCancellation: () -> Unit,
     private val viewportHeight: Int,
-    private val nestedContent: (suspend (StyledElement, FlowBox, Int, Int) -> List<ReaderPage>)? = null,
+    private val nestedContent: (suspend (StyledElement, FlowBox, Int, Int, BoxInsets?) -> List<ReaderPage>)? = null,
 ) {
     suspend fun measure(
         element: StyledElement, box: FlowBox, startOffset: Int, containingWidth: Float = box.width,
@@ -327,7 +327,7 @@ internal class FlexLayout(
         val line = if (nested == null) measured?.lines?.firstOrNull()?.line else
             listOfNotNull(nested.lines.firstOrNull(), nested.tableLines.firstOrNull()).minByOrNull { it.rect.top }
         // 无文字行的替换盒以底部边框合成基线。
-        return if (line == null) outer - marginBottom else marginTop + inset.top + line.baseline
+        return if (line == null) outer - marginBottom else marginTop + topInset + line.baseline
     }
 
     private fun positionRows(style: CssStyle, bands: List<MeasuredTableRow>, free: Float, gap: Float): List<MeasuredTableRow> {
@@ -362,7 +362,7 @@ internal class FlexLayout(
         val available = band.height - item.marginTop - item.marginBottom
         var height = outer - item.marginTop - item.marginBottom
         if (align == CssAlignItems.Stretch && css.height == null && item.autoVerticalSides == 0) {
-            val inset = item.inset.top + item.inset.bottom
+            val inset = item.topInset + item.bottomInset
             val stretched = css.resolveBoxHeight(item.containerWidth, available - inset, item.containerHeight)
             height = maxOf(height, stretched + inset)
         }
@@ -576,21 +576,29 @@ internal class FlexLayout(
         val measured = measureItem(item, width).height
         val resolved = item.element.style.resolveBoxHeight(item.containerWidth, measured, item.containerHeight)
         return maxOf(resolved, item.content.readerMinHeight(measured)) +
-            item.inset.top + item.inset.bottom + item.marginTop + item.marginBottom
+            item.verticalExtras
     }
 
     /** 嵌套排版使用独立页面，只有原文边界一致时才接入父流。 */
     private suspend fun prepareNested(item: FlexItem, width: Float) {
         if (width <= 0) return
-        val available = (viewportHeight - item.container.pageInsets - item.verticalExtras).toInt()
+        val room = viewportHeight - item.container.pageInsets - item.marginTop - item.marginBottom
+        val inner = room - item.inset.top - item.inset.bottom
         // 与嵌套格同行时不能再从整行中间切字，只把确实超页的普通长文也交给局部分页器。
-        if (!item.needsPages && measureItem(item, width).height <= available) return
+        if (!item.needsPages && measureItem(item, width).height <= inner) return
         val content = item.content
         val box = item.contentBox(width)
-        val pages = if (available > 0) nestedContent?.invoke(item.element, box, content.startOffset, available).orEmpty()
-            else emptyList()
         val style = item.element.style
         val fixed = style.height != null || style.maxHeight != null || style.overflow.clipsY || style.clipPath != null
+        var available = inner.toInt()
+        var pages = if (available > 0) nestedContent?.invoke(item.element, box, content.startOffset, available, null).orEmpty()
+            else emptyList()
+        // 单页保留伸缩和百分比高度的原始计算。跨页时只在首片和末片计入非克隆留白。
+        item.sliced = pages.size > 1 && !fixed && room > inner && !style.clonesDecoration()
+        if (item.sliced) {
+            available = room.toInt()
+            pages = checkNotNull(nestedContent)(item.element, box, content.startOffset, available, item.inset)
+        }
         if (pages.lastOrNull()?.endOffset != content.endOffset || pages.size > 1 && fixed ||
             pages.any { it.flowExtent > available + .01f }
         ) {
@@ -680,7 +688,7 @@ internal class FlexLayout(
     }
 
     private fun measuredCell(item: FlexItem, rect: Rect, row: Int, column: Int, width: Float): MeasuredTableCell {
-        val origin = rect.topLeft + Offset(item.inset.left, item.inset.top)
+        val origin = rect.topLeft + Offset(item.inset.left, item.topInset)
         val lines = measureItem(item, width).lines.map { it.translated(origin) }
         return MeasuredTableCell(
             row, column, 1, 1, rect, item.element.style, lines, item.content.startOffset, item.content.endOffset,
@@ -839,9 +847,9 @@ private fun FlexItem.continuedCell(
     if (page == null && !stretch) return null
     val top = band.top + marginTop
     val bottom = if (stretch) band.top + band.height - marginBottom
-        else top + inset.top + checkNotNull(page).flowExtent + inset.bottom
+        else top + topInset + checkNotNull(page).flowExtent + bottomInset
     val rect = cell.rect.copy(top = top, bottom = bottom)
-    val nested = page?.let { NestedFlex(it, rect.topLeft + Offset(inset.left, inset.top)) }
+    val nested = page?.let { NestedFlex(it, rect.topLeft + Offset(inset.left, topInset)) }
     return cell.copy(row = row, rect = rect, lines = emptyList(), nestedFlex = nested)
 }
 
@@ -861,7 +869,10 @@ private data class FlexItem(
     var needsPages = false
     var pages: List<ReaderPage> = emptyList()
     val page get() = pages.firstOrNull()
-    val verticalExtras get() = inset.top + inset.bottom + marginTop + marginBottom
+    var sliced = false
+    val topInset get() = if (sliced) 0f else inset.top
+    val bottomInset get() = if (sliced) 0f else inset.bottom
+    val verticalExtras get() = topInset + bottomInset + marginTop + marginBottom
     var nestedUnsupported = false
     var baseline: Float? = null
     var allocatedHeight: Float? = null
@@ -881,7 +892,7 @@ private data class FlexItem(
 /** 主轴只伸缩内容，内边距、边框和外边距始终按原尺寸占位。 */
 private class FlexSize(val item: FlexItem, vertical: Boolean) {
     val style = item.element.style
-    val fixed = if (vertical) item.inset.top + item.inset.bottom + item.marginTop + item.marginBottom
+    val fixed = if (vertical) item.verticalExtras
         else item.horizontalExtras
     val base: Float
     val minimum: Float
@@ -893,7 +904,7 @@ private class FlexSize(val item: FlexItem, vertical: Boolean) {
 
     init {
         val reference = if (vertical) item.containerHeight else item.containerWidth
-        val inset = if (vertical) item.inset.top + item.inset.bottom else item.inset.left + item.inset.right
+        val inset = if (vertical) item.topInset + item.bottomInset else item.inset.left + item.inset.right
         val axis = CssBoxAxis(reference, inset, style.boxSizing)
         val intrinsic = if (vertical) checkNotNull(item.measured).height else item.maxWidth
         val declared = (if (vertical) style.height else style.width)?.let(axis::bound)

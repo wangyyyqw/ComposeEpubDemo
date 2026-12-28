@@ -6,6 +6,14 @@ import kotlin.test.assertNull
 
 class FrozenFontRequestTest {
     @Test
+    fun 具体宋体名不能抢占后续黑体且独立别名仍有效() {
+        val names = listOf("Songti", "PingFang SC", "sans-serif")
+        assertEquals(listOf("Songti", "builtin_hei", "builtin_hei"), FrozenFontRequest(names).sequence.take(3))
+        assertEquals("builtin_song", FrozenFontRequest(listOf("Songti")).primary)
+        assertEquals("Songti", FrozenFontRequest(names, setOf("songti")).primary)
+    }
+
+    @Test
     fun 多看字体优先保留已注册的书内族() {
         val families = listOf("DK-SONGTI", "DK-FANGSONG", "DK-XIAOBIAOSONG", "DK-SERIF",
             "DK-HEITI", "DK-XIHEITI", "DK-KAITI", "DK-CODE", "DK-SYMBOL")

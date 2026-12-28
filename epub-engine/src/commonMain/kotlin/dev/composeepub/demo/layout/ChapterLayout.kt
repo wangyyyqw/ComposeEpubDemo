@@ -404,11 +404,11 @@ private class ChapterFlow(
 ) {
     private var decorations = inheritedTextDecorations
     private val tables = TableLayout(paragraphs, images, checkCancellation, viewportHeight)
-    private val flexes = FlexLayout(paragraphs, images, checkCancellation, viewportHeight) { node, box, offset, height ->
-        nestedPages(node, box, offset, includeRoot = false, strictHeight = height)
+    private val flexes = FlexLayout(paragraphs, images, checkCancellation, viewportHeight) { node, box, offset, height, insets ->
+        nestedPages(node, box, offset, height, insets)
     }
     private val multicols = MulticolLayout(paragraphs, images, checkCancellation) { node, box, offset ->
-        nestedPages(node, box, offset, includeRoot = true)
+        nestedPages(node, box, offset)
     }
     private val lists = mutableListOf<ListMarkerContext>()
     private var pendingMarker: PendingMarker? = null
@@ -1009,13 +1009,14 @@ private class ChapterFlow(
     private suspend fun measureFloatBlocks(node: StyledElement, box: FlowBox, limit: Int? = null): List<ReaderPage>? {
         val height = limit ?: viewportHeight
         if (height < 1) return null
-        val pages = nestedPages(node, box, prepared.offset, includeRoot = false, strictHeight = limit)
+        val pages = nestedPages(node, box, prepared.offset, strictHeight = limit)
         return pages.takeIf { it.fitsFloatBox(box.width, height, limit != null, checkCancellation) }
     }
 
     /** 栏内块自行消费外框；浮动和弹性格已处理外框，只在局部内容坐标复用真实构流。 */
     private suspend fun nestedPages(
-        node: StyledElement, box: FlowBox, offset: Int, includeRoot: Boolean, strictHeight: Int? = null,
+        node: StyledElement, box: FlowBox, offset: Int, strictHeight: Int? = null,
+        insets: BoxInsets? = null,
     ): List<ReaderPage> {
         val pageHeight = strictHeight ?: viewportHeight
         val pages = PageComposer(
@@ -1029,18 +1030,8 @@ private class ChapterFlow(
             val child = ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
                 viewportWidth, pageHeight, false, decorations, layoutContract,
                 nestedCheckpoint = nestedCheckpoint)
-            when {
-                includeRoot -> child.block(node, box)
-                node.style.display == CssDisplay.Flex -> {
-                    val table = child.flexes.measure(node, box, offset) ?: return emptyList()
-                    flow.table(table, box)
-                }
-                node.style.columnCount != null || node.style.columnWidth != null -> {
-                    val columns = child.multicols.measure(node, box, offset) ?: return emptyList()
-                    flow.multicol(columns, box)
-                }
-                else -> child.content(node, box)
-            }
+            if (strictHeight == null) child.block(node, box)
+            else if (!child.nestedContent(node, box, offset, insets)) return emptyList()
             flow.finish()
             // 局部容器结束时计入尚未绕完的浮图，避免短段落让外框提前收口。
             pages.clearFloat(CssClear.Both)
@@ -1048,6 +1039,27 @@ private class ChapterFlow(
         } finally {
             flow.clear()
         }
+    }
+
+    private suspend fun nestedContent(node: StyledElement, box: FlowBox, offset: Int, insets: BoxInsets?): Boolean {
+        val emit: suspend () -> Unit = when {
+            node.style.display == CssDisplay.Flex -> {
+                val table = flexes.measure(node, box, offset) ?: return false
+                suspend { prepared.table(table, box) }
+            }
+            node.style.columnCount != null || node.style.columnWidth != null -> {
+                val columns = multicols.measure(node, box, offset) ?: return false
+                suspend { prepared.multicol(columns, box) }
+            }
+            else -> suspend { content(node, box) }
+        }
+        if (insets == null) emit() else {
+            // 只传递首尾留白，外层格位负责绘制背景和边框。
+            val band = PageBand(null, null, null, 0f, box.width, null)
+            val frame = PreparedBox(node, band, insets.top, insets.bottom, { h, _ -> h }, false, 0f, 0f)
+            prepared.block(frame, emit)
+        }
+        return true
     }
 
     private inner class BlockContent(private val block: StyledElement, private val box: FlowBox,

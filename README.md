@@ -166,7 +166,7 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 从现在起，每次适配 EPUB 样式，都要在同一次变更中记录对应的 CSS 和 HTML，重新生成《EPUB 样式适配回归》并复查新增章节。以前的适配不回填。
 
 1. 在 [tools/epub_styles](tools/epub_styles) 中按顺序新增一对同名文件，例如 `001-标题居中.css` 和 `001-标题居中.html`。从 `001` 开始，每种独立场景一个三位编号。`000` 是使用说明，不计入适配记录。
-2. CSS 保留复现所需的选择器、声明顺序和媒体条件。HTML 写符合 XHTML 语法的正文片段，保留必要的祖先结构、类名和行内样式，用原创短文替换原书内容。在片段开头用 HTML 注释写明复现条件和预期效果。
+2. CSS 保留复现所需的选择器、声明顺序和媒体条件。HTML 写符合 XHTML 语法的正文片段，保留必要的祖先结构、类名和行内样式，用原创短文替换原书内容。涉及整页选择器时可保留完整的 `<body>` 元素。在片段开头用 HTML 注释写明复现条件和预期效果。
 3. 在仓库根目录运行以下命令。[生成脚本](tools/build_style_epub.py) 按编号把全部记录合入一本 EPUB，每条记录有独立的章节、样式表和目录入口。缺少配对文件、内容为空或编号重复时生成失败。
 
 ```sh
@@ -179,6 +179,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | --- | --- | --- |
 | 001 | 表格图文换行 · [CSS](tools/epub_styles/001-表格图文换行.css) · [HTML](tools/epub_styles/001-表格图文换行.html) | 图片换行后说明只出现一次，图片按列宽等比缩放，同行小图两侧的文字都保留。 |
 | 002 | 图文表格自动列宽与分页 · [CSS](tools/epub_styles/002-图文表格自动列宽与分页.css) · [HTML](tools/epub_styles/002-图文表格自动列宽与分页.html) | 按图片原宽参与自动分列，图像等比缩放。能在新页放下的图文行整体换页，图框完整。 |
+| 003 | 制作信息跨页与字体回退 · [CSS](tools/epub_styles/003-制作信息跨页与字体回退.css) · [HTML](tools/epub_styles/003-制作信息跨页与字体回退.html) | 封面等比铺满内容宽，跨页时上下内边距只留在首尾，作者完整留在第一页。缺少 Songti 时正文按字体栈回退到无衬线。 |
 
 ### 回归与对照采集
 

@@ -28,6 +28,14 @@ class StyleBookTest(unittest.TestCase):
             self.assertEqual(0, archive.getinfo("mimetype").compress_type)
             self.assertIn(GUIDE, archive.read(NAV).decode())
 
+    def test_preserve_body_class(self):
+        self.record("001-整页", "black")
+        (self.root / "001-整页.html").write_text('<!-- 整页 --><body class="card"><p>甲</p></body>', encoding="utf-8")
+        build(self.book, self.root)
+        with ZipFile(self.book) as archive:
+            root = ElementTree.fromstring(archive.read("EPUB/001/chapter.xhtml"))
+            self.assertEqual(["card"], [node.get("class") for node in root.iterfind(".//{*}body")])
+
     def test_every_pair_has_its_own_stylesheet_and_ordered_navigation(self):
         self.record("002-蓝色", "blue")
         self.record("001-红色", "red")

@@ -1,0 +1,69 @@
+body.COPYRIGHT {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "Songti", "PingFang SC", sans-serif;
+}
+body.COPYRIGHT .part {
+    width: 92%;
+    max-width: 420px;
+    border-radius: 4px;
+    padding: 48px 32px 40px;
+    box-sizing: border-box;
+}
+body.COPYRIGHT .cover-wrap img {
+    display: block;
+    width: 100%;
+}
+body.COPYRIGHT .title {
+    font-family: "Songti-Heavy", "Songti", serif;
+    font-size: 28px;
+    font-weight: 900;
+    text-align: center;
+    letter-spacing: 0.35em;
+    margin: 0 0 8px 0;
+    line-height: 1.3;
+    text-indent: 0;
+    duokan-text-indent: 0em;
+}
+body.COPYRIGHT .copyright {
+    font-size: 10px;
+    font-weight: 300;
+    text-align: center;
+    letter-spacing: 0.5em;
+    text-transform: uppercase;
+    margin: 0 0 28px 0;
+    text-indent: 0;
+    duokan-text-indent: 0em;
+}
+body.COPYRIGHT .bookname,
+body.COPYRIGHT .author,
+body.COPYRIGHT .press,
+body.COPYRIGHT .producer {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 10px 0;
+    font-size: 13px;
+    text-indent: 0;
+    duokan-text-indent: 0em;
+}
+body.COPYRIGHT .bookname::before { content: "书　名"; font-weight: 400; letter-spacing: 0.08em; }
+body.COPYRIGHT .author::before { content: "作　者"; }
+body.COPYRIGHT .press::before { content: "出版社"; }
+body.COPYRIGHT .producer::before { content: "制　作"; }
+body.COPYRIGHT .comment {
+    font-size: 11px;
+    text-align: center;
+    line-height: 1.8;
+    margin: 28px 0 0 0;
+    letter-spacing: 0.05em;
+    text-indent: 0;
+    duokan-text-indent: 0em;
+}
+body.COPYRIGHT .orange-text {
+    font-weight: 600;
+}

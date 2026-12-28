@@ -283,6 +283,19 @@ class FlexPaginationTest {
         assertTrue(page.backgrounds.any { it.color == Color.Yellow })
     }
 
+    @Test
+    fun 跨页弹性子项仅首尾保留内边距且显式克隆仍逐页保留() {
+        val rows = List(6) { EpubElement("div", mapOf("class" to "line"), listOf(EpubText("$it"))) }
+        val item = EpubElement("div", mapOf("class" to "item"), rows)
+        for ((rule, expected) in listOf("" to listOf("01234", "5"), "box-decoration-break:clone" to listOf("0123", "45"))) {
+            val css = ".row{display:flex}.item{width:100%;padding:30px 0 50px;$rule}" +
+                ".line{display:flex;line-height:50px}"
+            val result = pages(chapterWithItems(css, item))
+            assertEquals(expected, result.map { it.sourceText }, rule)
+            assertEquals(if (rule.isEmpty()) 0f else 30f, result.last().tableLines.first().rect.top)
+        }
+    }
+
     private fun pages(chapter: EpubChapter): List<ReaderPage> =
         paginateChapter(chapter, styleChapter(chapter), 320, 300, measurer, trimTextEdges = false)
 

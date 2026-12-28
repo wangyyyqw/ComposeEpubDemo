@@ -33,7 +33,12 @@ def chapters(directory):
             raise ValueError(f"{name} 的 CSS 和 HTML 均不能为空")
         chapter = xhtml(name, html, stylesheet=True)
         try:
-            ElementTree.fromstring(chapter)
+            root = ElementTree.fromstring(chapter)
+            body = root.find("{*}body")
+            if body.find("{*}body") is not None:
+                if len(body) != 1 or (body.text or "").strip() or (body[0].tail or "").strip():
+                    raise ValueError(f"{name}.html 的 body 必须独占正文")
+                chapter = xhtml(name, "", stylesheet=True).replace("<body></body>", html)
         except ElementTree.ParseError as exc:
             raise ValueError(f"{name}.html 不是有效的 XHTML 片段，{exc}") from exc
         yield number, name, chapter, css

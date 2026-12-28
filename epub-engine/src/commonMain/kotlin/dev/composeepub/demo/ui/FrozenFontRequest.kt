@@ -5,11 +5,15 @@ internal class FrozenFontRequest(
     names: List<String>, private val bookFamilies: Set<String> = emptySet(), localPrimary: String? = null,
 ) {
     private fun mapped(name: String) = if (name.lowercase() in bookFamilies) name else mappedFamily(name)
-    val primary = names.firstOrNull()?.let(::mapped)
+    // Songti 是具体字体名。有后续候选时保留原名，避免用内置宋体抢在作者指定的后备族之前。
+    private val declared = names.mapIndexed { index, name ->
+        if (index < names.lastIndex && name.equals("Songti", true)) name else mapped(name)
+    }
+    val primary = declared.firstOrNull()
     private val bookPrimary = names.firstOrNull()?.lowercase() in bookFamilies
-    val fallback = names.drop(1).map(::mapped).toMutableList().apply {
+    val fallback = declared.drop(1).toMutableList().apply {
         // 书内 face 对应独立 native 族，即使 CSS 名与 builtin 相同也不能去掉应用默认项。
-        val existing = names.drop(1).filterNot { it.lowercase() in bookFamilies }.map(::mapped).toMutableSet()
+        val existing = declared.filterIndexed { i, _ -> i > 0 && names[i].lowercase() !in bookFamilies }.toMutableSet()
         (if (localPrimary == "builtin_hei" || primary == "builtin_hei" && !bookPrimary) sansChain else defaultChain).forEach { family ->
             if ((family != primary || bookPrimary) && existing.add(family)) add(family)
         }
