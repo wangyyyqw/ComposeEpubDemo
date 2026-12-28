@@ -198,13 +198,19 @@ class EpubBook private constructor(
     }
 
     companion object {
-        fun open(file: Path): EpubBook {
+        fun open(file: Path): EpubBook = open(file, includeSpineCoverFallback = true)
+
+        /** ReaderSession 不消费封面，避免开书时扫描并解码整个书脊。 */
+        internal fun openForReading(file: Path): EpubBook = open(file, includeSpineCoverFallback = false)
+
+        private fun open(file: Path, includeSpineCoverFallback: Boolean): EpubBook {
             val zip = CheckedArchive(openEpubArchive(file))
             try {
                 val archiveNames = readEpubArchiveEntryNames(file, zip.checksums)
                 zip.checkContainer()
                 val publication = try {
-                    readEpubPackage(zip, archiveEntryNames = archiveNames)
+                    readEpubPackage(zip, archiveEntryNames = archiveNames,
+                        includeSpineCoverFallback = includeSpineCoverFallback)
                 } catch (error: IOException) {
                     if (error is EpubOpenFailure) throw error
                     throw EpubOpenFailure("E_PACKAGE", error.message.orEmpty(), error)

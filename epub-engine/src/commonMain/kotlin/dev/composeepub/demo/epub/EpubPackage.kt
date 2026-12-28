@@ -65,6 +65,7 @@ private class ManifestItem(
 internal fun readEpubPackage(
     zip: FileSystem,
     archiveEntryNames: List<String> = emptyList(),
+    includeSpineCoverFallback: Boolean = true,
 ): EpubPackage {
     val container = zip.readEpubXml(CONTAINER_PATH, requireClosedTree = true)
     val rootfiles = container?.childNamed("container")?.childNamed("rootfiles")
@@ -78,7 +79,7 @@ internal fun readEpubPackage(
             return fallbackPackage(zip)
                 ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件")
         }
-        return parsePackage(zip, declared, archiveEntryNames)
+        return parsePackage(zip, declared, archiveEntryNames, includeSpineCoverFallback)
             ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件：$declared")
     }
 
@@ -91,7 +92,7 @@ internal fun readEpubPackage(
         }
     if (opfPath != null) {
         (zip as? CheckedArchive)?.record("E_CONTAINER_RECOVERED", opfPath, "扫描归档定位 OPF", EpubReadability.L3)
-        return parsePackage(zip, opfPath, candidates)
+        return parsePackage(zip, opfPath, candidates, includeSpineCoverFallback)
             ?: throw IOException("EPUB 中找不到包含可读章节的 OPF 文件：$opfPath")
     }
     return fallbackPackage(zip)
@@ -155,7 +156,9 @@ private fun FileSystem.readOpfRoot(path: String): Element? {
     return opf
 }
 
-private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<String>): EpubPackage? {
+private fun parsePackage(
+    zip: FileSystem, path: String, archiveEntryNames: List<String>, includeSpineCoverFallback: Boolean,
+): EpubPackage? {
     val opf = zip.readOpfRoot(path)
         ?: return if (zip is CheckedArchive && zip.damaged(path)) fallbackPackage(zip) else null
     val manifest = readManifest(opf, path)
@@ -172,7 +175,8 @@ private fun parsePackage(zip: FileSystem, path: String, archiveEntryNames: List<
     val resourceRepairs = sniffManifestResourceAliases(zip, path, manifest, archiveEntryNames)
     val resourceAliases = resourceRepairs.aliases
     val metadata = opf.childNamed("metadata")
-    val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine, resourceAliases)
+    val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine, resourceAliases,
+        includeSpineCoverFallback)
     val layoutExtension = readEpubLayoutExtension(zip)
     val nav = manifest.values.firstOrNull { it.hasNavigationProperty }?.path
         ?: manifest.values.firstOrNull { it.isNavigation }?.path
@@ -462,6 +466,7 @@ private fun readBookMetadata(
     opfPath: String,
     spine: List<EpubSpineItem>,
     aliases: Map<String, String> = emptyMap(),
+    includeSpineCoverFallback: Boolean = true,
 ): BookMetadata {
     val title = metadata?.children()?.firstNotNullOfOrNull {
         it.takeIf { it.localName() == "title" }?.text()?.takeIf(String::isNotBlank)
@@ -486,7 +491,7 @@ private fun readBookMetadata(
         }
         byId ?: resolveCoverReference(opfPath, reference)?.let { existingCoverPath(zip, it, manifest) }
     }
-    val cover = epub3Cover ?: epub2Cover ?: readSpineCover(zip, spine, manifest)
+    val cover = epub3Cover ?: epub2Cover ?: if (includeSpineCoverFallback) readSpineCover(zip, spine, manifest) else null
     return BookMetadata(title, author, cover)
 }
 

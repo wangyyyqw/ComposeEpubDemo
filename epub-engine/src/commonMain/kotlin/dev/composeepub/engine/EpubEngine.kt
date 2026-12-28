@@ -81,7 +81,7 @@ class EpubEngine(
         var opened: EpubBook? = null
         var session: ReaderSession? = null
         try {
-            val book = withContext(Dispatchers.IO) { EpubBook.open(file).also { opened = it } }
+            val book = withContext(Dispatchers.IO) { EpubBook.openForReading(file).also { opened = it } }
             check(book.chapters.isNotEmpty()) { "书中没有可阅读的章节" }
             return coroutineScope {
                 val reader = ReaderSession(book, imageOptions?.decoder?.decode ?: decodeImage, bookFonts, resolver, this,
