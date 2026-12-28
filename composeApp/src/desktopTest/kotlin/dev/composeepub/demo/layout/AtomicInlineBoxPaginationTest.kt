@@ -27,6 +27,18 @@ import okio.ByteString.Companion.toByteString
 
 class AtomicInlineBoxPaginationTest {
     @Test
+    fun 不换行空格保留原文但不撑高定高脚注图标() {
+        render("<p>甲<span class='atom'>&#160;</span>乙</p>") { _, pages, source ->
+            val page = pages.single()
+            val rect = page.backgrounds.single { it.color == Color.Red }.rect
+            assertEquals(19f, rect.width, .01f)
+            assertEquals(19f, rect.height, .01f)
+            assertEquals("甲\u00a0乙", source)
+            assertEquals(source, page.sourceText)
+        }
+    }
+
+    @Test
     fun `真实空盒宽19及缩放后双侧外边距参与TLR和绘制命中`() {
         for (margin in listOf(0f, 4.5f)) {
             render("<p>甲 <span class='atom'></span> 乙</p>", margin = margin) { chapter, pages, source ->

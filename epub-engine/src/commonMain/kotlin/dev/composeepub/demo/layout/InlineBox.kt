@@ -100,8 +100,9 @@ internal fun StyledElement.measureEmptyInlineBox(
         marginLeft, marginRight, marginTop, marginBottom, alignment)
 }
 
+// 占位空格保留原文坐标，但不因存在来源记录就按正文撑高定高盒。
 internal fun InlineParagraph.hasTextContent(): Boolean =
-    sourceRuns.isNotEmpty() || text.any { it != '\uFFFC' && !it.isWhitespace() } ||
+    text.any { it != '\uFFFC' && !it.isWhitespace() } ||
         boxes.any { it.content?.paragraph?.hasTextContent() == true }
 
 /** 正文与表格复用同一套行内盒宽高、基线和裁剪计算，只有内容收集方式不同。 */

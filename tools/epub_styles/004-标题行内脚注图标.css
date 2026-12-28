@@ -1,0 +1,58 @@
+body { margin: 0; }
+body.story p,
+body.preface p {
+  text-indent: 2em;
+  text-align: justify;
+  orphans: 2;
+  widows: 2;
+}
+
+.secondTitle {
+  position: relative;
+  margin: 3.8em 0 2.5em;
+  padding: 0.9em 1em 0.95em 1.1em;
+  border-top: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  border-left: 0.24em solid #1598cf;
+  border-radius: 3px;
+  font-family: "金桥简宋体", "Songti SC", "STSong", serif;
+  font-size: 1.35em;
+  font-weight: normal;
+  line-height: 1.55;
+  letter-spacing: 0.1em;
+  text-align: left;
+  text-indent: 0;
+  overflow-wrap: break-word;
+  page-break-after: avoid;
+  break-after: avoid;
+}
+
+.secondTitle::before {
+  content: "ISAAC ASIMOV · COMPLETE STORIES";
+  display: block;
+  margin: 0 0 0.9em;
+  font-family: "Crystal-Light", sans-serif;
+  font-size: 0.46em;
+  line-height: 1.2;
+  letter-spacing: 0.16em;
+  color: #1598cf;
+}
+
+.secondTitle::after {
+  content: "";
+  display: block;
+  width: 3.2em;
+  margin: 0.85em 0 0;
+  border-top: 0.18em solid #d8a21b;
+}
+
+.reader {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAzElEQVR42u3byw3DIBAEUJpI7+kqJU0KyMWR+CzwDnNGPNuSbWbb6/1pN6cBmLtgHuYYgHTKVgAZnLIAmZwyAFmcpQApkukAKZopACmeoQDZJEMAslm6AmTTdAHI5ikHUGq9FVe/1Jorbv1VjxyAfwByIEAAPATIwQABUACg1IvRbZv/QQAAAMD0zVf5+gQAAAAAAAAAAAAwe/EKAA0AAAD+CQIA4GAEgMNRAAoSOkIA1OQUJVVllaXV5Q1MGJkxNGVszuCk0VnD07flC9Zz09RPny2zAAAAAElFTkSuQmCC");
+    background-size: 100%;
+    background-repeat: no-repeat;
+    vertical-align: middle;
+    cursor: pointer;
+}
