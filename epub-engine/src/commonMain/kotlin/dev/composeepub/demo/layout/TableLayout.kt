@@ -120,13 +120,14 @@ internal class TableLayout(
                 val inset = cellInsets(style, table.style.borderCollapse == CssBorderCollapse.Collapse, box.width)
                 val refit = imageLayout(content, rowBox)
                 val intrinsic = cellIntrinsicWidths(content)
+                val natural = content.imageNaturalWidth() ?: intrinsic.maximum
                 // 仅百分比图片需要窄宽探测。探测不能把同格定宽图或自然尺寸图的最小宽也压成 8px。
                 val minimum = if (content.relativeImages && refit != null && table.style.tableLayout != CssTableLayout.Fixed)
                     max(content.fixedImageWidth, cellIntrinsicWidths(refit(8f)).minimum) else intrinsic.minimum
                 val declared = style.minWidth?.takeUnless { table.style.tableLayout == CssTableLayout.Fixed }
                     ?.let { CssBoxAxis(box.width, inset.horizontal, style.boxSizing).bound(it) } ?: 0f
                 cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
-                    content, max(intrinsic.maximum, declared) + inset.horizontal, max(minimum, declared) + inset.horizontal,
+                    content, max(natural, declared) + inset.horizontal, max(minimum, declared) + inset.horizontal,
                     inset.horizontal, inset.vertical, inset.left, inset.top, inset.paintVertical, refit,
                     viewportHeight - inset.vertical - 2 * table.spacingY(box.width), images,
                 )
@@ -255,6 +256,16 @@ internal class TableLayout(
             val fitted = builder.build(content.cell, box.copy(left = 0f, width = width), fitImageBlocks = true)
             fitted.takeIf { it.endOffset == content.endOffset } ?: content
         }
+    }
+
+    // 百分比图独占单元格时，预排宽度来自整表，不能用它反推列宽。分列后仍按实际格宽等比排图。
+    private fun TableCellContent.imageNaturalWidth(): Float? {
+        if (!relativeImages) return null
+        val paragraph = paragraphs.singleOrNull()?.paragraph ?: return null
+        val item = paragraph.images.singleOrNull() ?: return null
+        if (paragraph.text.text.any { it != '\uFFFC' && !it.isWhitespace() } || paragraph.boxes.isNotEmpty()) return null
+        val width = item.image.intrinsicSize?.width ?: return null
+        return width + item.margins.left + item.margins.right
     }
 
     private fun cellIntrinsicWidths(content: TableCellContent): IntrinsicWidths {

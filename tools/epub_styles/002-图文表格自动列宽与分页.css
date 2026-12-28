@@ -1,0 +1,19 @@
+body { margin: 0 1%; padding: 0; line-height: 130%; text-align: justify; }
+p { font-size: 90%; text-indent: 2em; line-height: 1.5; margin-bottom: 1em; }
+table.no-line-table {
+  margin: 0.875em auto;
+  width: 90%;
+  border: 0 solid #333;
+  border-collapse: collapse;
+  font-family: "fzfs", sans-serif;
+  font-size: 0.7em;
+  font-weight: bold;
+}
+table.no-line-table td {
+  padding: 0.3em;
+  text-align: center;
+  vertical-align: middle;
+  border-top: 0 solid #444;
+  border-left: 0 solid #444;
+}
+div.zhong { width: auto; margin: 1em auto; text-align: center; }

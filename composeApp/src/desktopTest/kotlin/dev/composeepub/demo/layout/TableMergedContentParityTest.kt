@@ -73,6 +73,28 @@ class TableMergedContentParityTest {
         assertTrue((image.rect.top.toInt() + 1 until image.rect.bottom.toInt()).none(::hasInk))
     }
 
+    @Test
+    fun 百分比图片按原宽参与自动分列且整行能放下时图文一起换页() {
+        val css = "*{margin:0;padding:0;font-size:14px;line-height:20px}table{width:300px;border-collapse:collapse}img{width:100%}"
+        val rows = "<tr><td><div><img src='a.png'/></div></td><td>第一行说明文字可以换行</td></tr>" +
+            "<tr><td>第二行说明文字也会换行</td><td><div><img src='b.png'/></div></td></tr>"
+        withEpubBook(progressBookEntries(listOf("<table>$rows</table>"), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val root = styleChapter(chapter, book::readResource)
+            val pages = paginateChapterWithImageMetadata(chapter, root, 320, 240, measurer, trimTextEdges = false,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication,
+                imageFor = { if (it.endsWith("a.png")) ImageBitmap(600, 540) else ImageBitmap(700, 630) })
+            assertEquals(2, pages.size)
+            assertEquals(listOf(1, 1), pages.map { it.images.size })
+            val images = pages.map { it.images.single() }
+            assertEquals(139f, images.first().rect.width, 2f)
+            assertEquals(161f, images.last().rect.width, 2f)
+            for (image in images) assertEquals(image.rect.width * .9f, image.rect.height, .1f)
+            assertTrue(pages.last().sourceText.contains("第二行"))
+            assertEquals(ChapterTextCoordinates(chapter, root).text, pages.joinToString("") { it.sourceText })
+        }
+    }
+
     private fun render(rows: String, extra: String): ReaderPage {
         val css = "*{padding:0;margin:0;border:0;text-indent:0;text-align:left;font-size:10px;line-height:10px}" +
             "table{width:300px;border-collapse:separate;border-spacing:0}img{width:50%}$extra"

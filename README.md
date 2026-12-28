@@ -178,6 +178,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 编号 | 样式记录 | 复查要点 |
 | --- | --- | --- |
 | 001 | 表格图文换行 · [CSS](tools/epub_styles/001-表格图文换行.css) · [HTML](tools/epub_styles/001-表格图文换行.html) | 图片换行后说明只出现一次，图片按列宽等比缩放，同行小图两侧的文字都保留。 |
+| 002 | 图文表格自动列宽与分页 · [CSS](tools/epub_styles/002-图文表格自动列宽与分页.css) · [HTML](tools/epub_styles/002-图文表格自动列宽与分页.html) | 按图片原宽参与自动分列，图像等比缩放。能在新页放下的图文行整体换页，图框完整。 |
 
 ### 回归与对照采集
 
