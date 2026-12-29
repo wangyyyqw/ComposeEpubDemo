@@ -863,7 +863,9 @@ internal class ParagraphLayout(
     }
 
     /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */
-    fun intrinsicWidths(input: InlineParagraph, css: CssStyle, table: Boolean = false): IntrinsicWidths {
+    fun intrinsicWidths(
+        input: InlineParagraph, css: CssStyle, table: Boolean = false, firstLineIndent: Float = 0f,
+    ): IntrinsicWidths {
         val paragraph = measurementText(input, css)
         val family = family(css)
         fun spaced(source: InlineParagraph): AnnotatedString {
@@ -888,7 +890,11 @@ internal class ParagraphLayout(
             skipCache = true,
         ) }
         checkCancellation()
-        val maximum = natural.size.width.toFloat()
+        // 硬换行后的最长行可能比首行更宽。只给首行的文字宽度加缩进，排除居中偏移。
+        val unindented = natural.size.width.toFloat()
+        val maximum = if (firstLineIndent > 0f && naturalText.isNotEmpty()) {
+            maxOf(unindented, ceil(natural.getLineRight(0) - natural.getLineLeft(0) + firstLineIndent))
+        } else unindented
         if (css.whiteSpace == CssWhiteSpace.Pre || css.whiteSpace == CssWhiteSpace.NoWrap) {
             return IntrinsicWidths(maximum, maximum)
         }

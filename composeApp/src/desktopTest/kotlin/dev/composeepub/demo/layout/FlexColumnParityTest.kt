@@ -22,6 +22,21 @@ class FlexColumnParityTest {
     private val image = ImageBitmap(64, 32)
 
     @Test
+    fun 弹性项自动宽度只对首行计入固定缩进() {
+        val css = "div{display:flex;flex-direction:column;align-items:center}" +
+            "p{text-indent:2em;text-align:center;background:red}"
+        fun paragraph(text: String, extra: String = "") =
+            render("<div><p>$text</p></div>", css + extra).single()
+        val auto = paragraph("春风拂面")
+        assertEquals(1, auto.tableLines.size)
+        val width = auto.backgrounds.single().rect.width
+        assertEquals(auto.tableLines.single().rect.width + 20f, width, 1f)
+        assertEquals(width - 20f, paragraph("春风拂面", "p{text-indent:20%}").backgrounds.single().rect.width, .01f)
+        assertEquals(width, paragraph("春<br/>春风吹拂湖面").backgrounds.single().rect.width, .01f)
+        assertEquals(30f, paragraph("春风拂面", "p{width:30px}").backgrounds.single().rect.width, .01f)
+    }
+
+    @Test
     fun 各弹性行独立对齐首行基线并留足上下内外边距() {
         val css = ".row{display:flex;flex-wrap:wrap;align-items:baseline;row-gap:4px}" +
             ".row>span{width:100px;background:red}.big{font-size:20px;line-height:24px;padding-top:4px}" +

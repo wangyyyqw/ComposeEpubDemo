@@ -375,6 +375,20 @@ class ApplicationBookFontsTest {
     }
 
     @Test
+    fun 旗黑缺失时使用系统黑体并保留书内同名字体优先级() {
+        val names = listOf("汉仪旗黑50S", "HYQiHei-50s")
+        val fixture = ApplicationFontTracker()
+        val lease = fixture.fonts.chapterLease(applicationChapter()) { null }
+        try {
+            for (name in names) assertSame(FontFamily.SansSerif, lease.resolve(listOf(name)))
+            assertSame(FontFamily.SansSerif, lease.resolve(names))
+            assertEquals(0, fixture.loads)
+            assertEquals(names.first(), FrozenFontRequest(names, setOf("汉仪旗黑50s")).primary)
+            assertNull(FrozenFontRequest.localAlias(names.first()))
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
     fun `黑体不误加载宋体而未知名称如实记录并使用默认回退`() {
         val fixture = ApplicationFontTracker()
         val lease = fixture.fonts.chapterLease(applicationChapter()) { null }

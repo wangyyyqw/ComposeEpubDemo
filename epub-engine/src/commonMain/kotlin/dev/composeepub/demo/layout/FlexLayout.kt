@@ -92,7 +92,7 @@ internal class FlexLayout(
             val parts = blocks.subList(first, end)
             val content = TableCellContent(child, parts, parts.first().paragraph.firstOffset,
                 blocks.getOrNull(end)?.paragraph?.firstOffset ?: limit, 0f, false)
-            val intrinsic = parts.maxOf { paragraphs.intrinsicWidths(it.paragraph, it.style).maximum }
+            val intrinsic = parts.maxOf { it.flexContentWidth() }
             FlexItem(content, intrinsic, BoxInsets(child.style, box.width), box, child.style)
         }
         return when (element.style.flexDirection) {
@@ -215,9 +215,7 @@ internal class FlexLayout(
             val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation, blockAtRoot = false)
                 .build(item, box, measuredBoxes = inline?.boxes.orEmpty())
             offset = content.endOffset
-            val width = content.paragraphs.maxOfOrNull {
-                paragraphs.intrinsicWidths(it.paragraph, it.style).maximum
-            } ?: 0f
+            val width = content.paragraphs.maxOfOrNull { it.flexContentWidth() } ?: 0f
             val imageWidth = if (item.style.width == null) item.blockImageWidth(box) else 0f
             FlexItem(content, maxOf(width, imageWidth), BoxInsets(item.style, box.width), box,
                 (child as? StyledElement)?.style ?: item.style)
@@ -454,6 +452,13 @@ internal class FlexLayout(
     }
 
     private fun CssLength?.isPercentBased() = this?.unit == CssLengthUnit.Percent || this?.calculation?.hasPercent == true
+
+    /** 百分比缩进依赖分配后的宽度，不参与弹性项的自然宽计算。 */
+    private fun TableCellParagraph.flexContentWidth(): Float {
+        val indent = style.textIndentLength
+        val fixed = if (indent.isPercentBased()) 0f else indent.resolve(0f)
+        return paragraphs.intrinsicWidths(paragraph, style, firstLineIndent = fixed).maximum
+    }
 
     /** 显式高度已扣除内边距。未定高的页面根允许长正文自然跨页。 */
     private fun StyledElement.columnHeight(box: FlowBox, containingWidth: Float, natural: Float): Float = when {

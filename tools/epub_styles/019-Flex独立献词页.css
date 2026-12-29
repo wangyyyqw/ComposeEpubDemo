@@ -1,0 +1,33 @@
+/* 原书外部样式 */
+.content {
+  font-family: "汉仪旗黑50S", "HYQiHei-50s";
+  font-size: 1em;
+  text-indent: 2em;
+  text-align: justify;
+}
+
+/* 章节内样式覆盖对齐方式，保留外部声明的首行缩进。 */
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+h1:before {
+  content: attr(title);
+  font-size: 2em;
+  display: none;
+  margin-bottom: 1rem;
+}
+
+.content {
+  text-align: center;
+  margin: 0.5em 0;
+}

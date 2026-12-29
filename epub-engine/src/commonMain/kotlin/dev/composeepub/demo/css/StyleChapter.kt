@@ -13,15 +13,33 @@ internal fun StyledElement.documentBody(): StyledElement? = if (tag == "body") t
     it is StyledElement && it.tag == "body"
 } as? StyledElement
 
-/** 独立制作信息页由封面、标题和左右浮动的字段组成，透明卡片也可使用整纸。 */
-internal fun StyledElement.standaloneCreditsBody(): StyledElement? {
+/** 独立献词和制作信息页共用整纸排版，仅根字号跟随阅读设置。 */
+internal fun StyledElement.standaloneOpeningBody(): StyledElement? {
     val body = documentBody() ?: return null
+    if (body.style.isCenteredColumn()) {
+        val full = CssLength(100f, CssLengthUnit.Percent)
+        return body.takeIf { style.height == full && body.style.height == full && body.isShortDedication() }
+    }
     if (body.style.display != CssDisplay.Block || body.style.textAlign != CssTextAlign.Center) return null
     val frame = body.children.singleOrNull { it.hasContent() } as? StyledElement ?: return null
     return body.takeIf {
         frame.tag in DESCRIPTION_CONTAINERS && frame.style.isCenteredFrame() &&
             frame.style.writingMode == CssWritingMode.HorizontalTb && frame.hasShortDescription(singleImage = true) &&
             frame.hasCreditsLayout()
+    }
+}
+
+/** 允许空标题参与居中，排除带章节标题、长正文、图片或其他组件的页面。 */
+private fun StyledElement.isShortDedication(): Boolean {
+    if (style.writingMode != CssWritingMode.HorizontalTb) return false
+    val blocks = children.filter { it.hasContent() }
+    val heading = blocks.firstOrNull() as? StyledElement ?: return false
+    val start = if (heading.tag in DESCRIPTION_HEADINGS && heading.children.none { it.hasContent() }) 1 else 0
+    if (blocks.size - start !in 1..4) return false
+    return blocks.drop(start).all { block ->
+        block is StyledElement && block.tag == "p" && block.style.textAlign == CssTextAlign.Center &&
+            block.style.position == CssPosition.Static && block.style.float == CssFloat.None &&
+            (block.children.singleOrNull() as? StyledText)?.text?.trim()?.length in 1..40
     }
 }
 
@@ -63,9 +81,12 @@ internal fun StyledElement.isFullscreenDescription(viewportHeight: Float): Boole
     return frame.tag in DESCRIPTION_CONTAINERS && frame.style.isDescriptionBox() && frame.hasShortDescription()
 }
 
-private fun CssStyle.isFullscreenFlex(viewportHeight: Float) =
+private fun CssStyle.isCenteredColumn() =
     display == CssDisplay.Flex && flexDirection == CssFlexDirection.Column &&
-        justifyContent == CssJustifyContent.Center && alignItems == CssAlignItems.Center &&
+        justifyContent == CssJustifyContent.Center && alignItems == CssAlignItems.Center
+
+private fun CssStyle.isFullscreenFlex(viewportHeight: Float) =
+    isCenteredColumn() &&
         backgroundImageUrl != null && backgroundSize == CssBackgroundSize.Cover &&
         backgroundAttachment == CssBackgroundAttachment.Fixed && minHeight?.resolve(viewportHeight) == viewportHeight
 
@@ -465,7 +486,7 @@ private class ChapterStyler(
         counters.clear()
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
         if (readerStyle != null && popupContext == null && definitionPath == null &&
-            !index.chapter.layoutExtension.isFixedLike && (styled.standaloneCreditsBody() != null ||
+            !index.chapter.layoutExtension.isFixedLike && (styled.standaloneOpeningBody() != null ||
                 viewport != null && styled.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl)) {
             // 只替换根字号，复用已解析的规则重新级联，保留作者字体、固定长度和自然行高。
             val initial = defaults.copy(style = defaults.style.copy(lineHeight = null), lineHeight = null)

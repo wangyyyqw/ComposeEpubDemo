@@ -33,7 +33,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.isFullscreenDescription
-import dev.composeepub.demo.css.standaloneCreditsBody
+import dev.composeepub.demo.css.standaloneOpeningBody
 import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBlockMargins
@@ -238,12 +238,12 @@ internal suspend fun paginateChapterCooperatively(
             return listOf(page)
         }
     }
-    val credits = if (chapter.layoutExtension.isFixedLike) null else styledRoot.standaloneCreditsBody()
-    val styledFlow = if (credits == null && layoutContract == ChapterLayoutContract.FrozenPublication) {
+    val standalone = if (chapter.layoutExtension.isFixedLike) null else styledRoot.standaloneOpeningBody()
+    val styledFlow = if (standalone == null && layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
     val background = styledFlow.authorPageBackgroundRoot(checkCancellation)
-    val openingBody = credits ?: background?.takeIf {
+    val openingBody = standalone ?: background?.takeIf {
         !chapter.layoutExtension.isFixedLike && it.isFullscreenDescription(viewportHeight.toFloat())
     }
     val openingPaper = paperBounds?.takeIf {

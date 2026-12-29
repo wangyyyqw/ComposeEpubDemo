@@ -594,7 +594,7 @@ internal fun measureTableCellContent(
         val topMargin = block.marginTop.resolve(width)
         y += if (index == 0) topMargin else maxOf(previousBottomMargin, topMargin)
         y += block.insetTop
-        val measured = content.measureBlock(index, width, paragraphs, nativeWidth)
+        val measured = content.measureBlock(index, width, paragraphs, nativeWidth, maxLineHeight.takeUnless { blockAtRoot })
         measured.forEachIndexed { lineIndex, measuredLine ->
             checkCancellation()
             val trimTop = if (lineIndex == 0) measuredLine.box.trimTop else 0f
@@ -646,7 +646,7 @@ internal fun StyledElement.scaleCellText(scale: Float): StyledElement = copy(
 
 /** 格内块保留行内样式，根 strut 与下一块分隔的字体盒共同决定真实行框。 */
 private fun TableCellContent.measureBlock(
-    index: Int, width: Float, layout: ParagraphLayout, nativeWidth: Int?,
+    index: Int, width: Float, layout: ParagraphLayout, nativeWidth: Int?, flexHeight: Float?,
 ): List<MeasuredLine> {
     val block = paragraphs[index]
     val cellFlow = cell.tag in setOf("td", "th", "caption") ||
@@ -654,7 +654,10 @@ private fun TableCellContent.measureBlock(
     // 固定行高相同的格内文字共享格根基线。倍数行高和独立行高用子块自身的字体盒。
     val sharedHeight = block.style.unitlessLineHeight == null && block.style.lineHeight == cell.style.lineHeight
     val style = if (cellFlow && block.frame == null && sharedHeight) cell.style else block.style
-    val box = FlowBox(0f, block.frame?.width ?: width, Float.MAX_VALUE, trimTextEdges = false)
+    // 纯文字 Flex 项按实际可用区对齐缩进后的首行，表格和图文占位仍使用格内坐标。
+    val height = flexHeight?.takeIf { block.paragraph.images.isEmpty() && block.paragraph.boxes.isEmpty() &&
+        style.textIndentLength.resolve(width) != 0f } ?: Float.MAX_VALUE
+    val box = FlowBox(0f, block.frame?.width ?: width, height, trimTextEdges = false)
     val constraint = nativeWidth.takeIf { block.frame == null }
     val measured = layout.measure(block.paragraph, style, box, constraint).closeCellBreak(block.paragraph)
     val boundaryStyle = block.paragraph.styles.lastOrNull()?.takeIf { range ->

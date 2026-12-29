@@ -91,6 +91,37 @@ class PageBleedTest {
     }
 
     @Test
+    fun 独立献词按整纸居中且保留首行缩进和段落外边距() {
+        val css = """
+            html,body{height:100%}
+            body{display:flex;flex-direction:column;justify-content:center;align-items:center}
+            h1{margin:.67em 0;font-size:2em}h1:before{content:attr(title);display:none}
+            p{font-size:1em;text-indent:2em;text-align:justify}
+            .content{text-align:center;margin:.5em 0}
+        """
+        val text = "<p class='content'>谨献给守灯人，</p><p class='content'>是你让我看见远方的星光</p>"
+        val html = "<h1 title='献词'></h1>$text"
+        val sheet = Rect(-10f, -83.2f, 374f, 770.13f)
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f, paragraphSpacing = 32f)
+        for (font in listOf(16f, 20f, 24f)) {
+            val page = pages(html, css, sheet, reader.copy(fontSize = font)).single()
+            assertTrue(page.fullPageArtwork)
+            assertEquals(sheet, page.contentBounds)
+            val lines = page.tableLines
+            assertEquals(2, lines.size)
+            for (line in lines) assertEquals(sheet.center.x + font, line.rect.center.x, .6f)
+            assertEquals(font, lines.last().rect.top - lines.first().rect.bottom, .1f)
+            // 空标题的上下外边距仍参与整个 Flex 组的居中。
+            assertEquals(sheet.center.y + 1.34f * font, (lines.first().rect.top + lines.last().rect.bottom) / 2, .1f)
+            assertEquals("谨献给守灯人，是你让我看见远方的星光", page.sourceText)
+        }
+        assertFalse(pages(html, css.replace("height:100%", "height:auto"), sheet, reader).first().fullPageArtwork)
+        assertFalse(pages(html + "<p>后续正文</p>", css, sheet, reader).first().fullPageArtwork)
+        assertFalse(pages(html + banner, css, sheet, reader).first().fullPageArtwork)
+        assertFalse(pages(html.replace("谨献给守灯人，", "甲".repeat(160)), css, sheet, reader).first().fullPageArtwork)
+    }
+
+    @Test
     fun 独立制作信息页仅根字号随阅读设置变化且整纸显示浮动书名() {
         val css = """
             body{text-align:center;padding:1em .5em}
