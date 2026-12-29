@@ -274,7 +274,7 @@ class GradientBackgroundLayerTest {
             "explicit-default" to "background-size:auto;background-repeat:repeat;background-position:0% 0%",
         )
         val bodies = styles.map { (id, style) -> ChapterSpec(id,
-            "body{background-color:white;background-image:$gradient;$style}", "<p id='source'>ABCD</p>") }
+            "html{height:100%}body{background-color:white;background-image:$gradient;$style}", "<p id='source'>ABCD</p>") }
         val blocks = "body{background:white}.box{margin:0;padding:0;border:0;width:100px;height:60px;background-image:$gradient;" +
             "background-size:20px 20px;background-position:6px 8px}.n{background-repeat:no-repeat}.x{background-repeat:repeat-x}" +
             ".y{background-repeat:repeat-y}.r{background-repeat:repeat}.w{background-size:40% auto;background-repeat:no-repeat;background-position:right bottom}"

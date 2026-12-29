@@ -43,6 +43,9 @@ import dev.composeepub.demo.css.CssRadialRadii
 import dev.composeepub.demo.css.CssRadialShape
 import dev.composeepub.demo.css.CssRadialSize
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.resolveBlockMargins
+import dev.composeepub.demo.css.resolveBoxHeight
+import dev.composeepub.demo.css.resolveBoxWidth
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ceil
@@ -112,11 +115,11 @@ internal data class ReaderBackgroundBox(
         rect.right - border.right.effectiveWidth, rect.bottom - border.bottom.effectiveWidth,
     )
 
-    private fun contentBox(rect: Rect): Rect {
+    private fun contentBox(rect: Rect, referenceWidth: Float = rect.width): Rect {
         val inner = paddingBox(rect)
         return Rect(
-            inner.left + padding.left.resolve(rect.width), inner.top + padding.top.resolve(rect.width),
-            inner.right - padding.right.resolve(rect.width), inner.bottom - padding.bottom.resolve(rect.width),
+            inner.left + padding.left.resolve(referenceWidth), inner.top + padding.top.resolve(referenceWidth),
+            inner.right - padding.right.resolve(referenceWidth), inner.bottom - padding.bottom.resolve(referenceWidth),
         )
     }
 
@@ -126,9 +129,9 @@ internal data class ReaderBackgroundBox(
         CssBackgroundClip.Text, CssBackgroundClip.PaddingBox -> paddingBox(rect)
     }
 
-    fun origin(rect: Rect, mode: CssBackgroundOrigin): Rect = when (mode) {
+    fun origin(rect: Rect, mode: CssBackgroundOrigin, referenceWidth: Float = rect.width): Rect = when (mode) {
         CssBackgroundOrigin.BorderBox -> rect
-        CssBackgroundOrigin.ContentBox -> contentBox(rect)
+        CssBackgroundOrigin.ContentBox -> contentBox(rect, referenceWidth)
         CssBackgroundOrigin.PaddingBox -> paddingBox(rect)
     }
 }
@@ -162,63 +165,86 @@ internal object BackgroundTileDiagnostics {
     }
 }
 
-/** 用作者整页背景覆盖指定范围；默认覆盖当前画布，无作者背景时什么都不画。 */
-internal fun DrawScope.drawAuthorPageBackground(
-    color: Color?,
-    gradient: ReaderBackgroundGradient?,
-    image: ReaderBackgroundImage? = null,
-    opacity: Float = 1f,
-    bounds: Rect = Rect(Offset.Zero, size),
-    fixedViewport: Rect? = null,
+/** 画布承接 html 或 body 的背景，定位仍用根元素的盒。自动高度包含收尾时的折叠段距。 */
+internal class ReaderCanvasBackground(
+    private val style: CssStyle, layoutWidth: Float, extent: Float, private val first: Boolean, private val last: Boolean,
 ) {
-    if (opacity <= 0f) return
-    val full = bounds
-    if (opacity >= 1f) {
-        drawAuthorPageBackground(full, color, gradient, image, fixedViewport)
-        return
+    val box = ReaderBackgroundBox(style.border, style.padding, CssBackgroundClip.BorderBox, null)
+
+    private val measuredHeight: Float
+
+    init {
+        // 从版心流高还原内容高。根盒的百分比内边距在绘制时再按实际纸宽计算。
+        val top = if (first) style.margin.top.resolve(layoutWidth) else 0f
+        val bottom = if (last) style.margin.bottom.resolve(layoutWidth) else 0f
+        val insets = if (first && last) BoxInsets(style, layoutWidth) else null
+        val edges = if (insets != null) insets.top + insets.bottom else 0f
+        measuredHeight = (extent - top - bottom - edges).coerceAtLeast(0f)
     }
-    drawIntoCanvas { canvas -> canvas.saveLayer(full, Paint().apply { alpha = opacity }) }
-    try {
-        drawAuthorPageBackground(full, color, gradient, image, fixedViewport)
-    } finally {
-        drawIntoCanvas { it.restore() }
+
+    fun borderBox(canvas: Rect): Rect {
+        val insets = BoxInsets(style, canvas.width)
+        val width = style.resolveBoxWidth(canvas.width) + insets.left + insets.right
+        val margin = style.resolveBlockMargins(canvas.width, width, replaced = false)
+        val x = canvas.left + margin.left.resolve(canvas.width)
+        val y = canvas.top + if (first) margin.top.resolve(canvas.width) else 0f
+        val height = if (first && last) {
+            style.resolveBoxHeight(canvas.width, measuredHeight, canvas.height) + insets.top + insets.bottom
+        } else measuredHeight
+        return Rect(x, y, x + width, y + height)
     }
 }
 
-private fun DrawScope.drawAuthorPageBackground(
-    full: Rect,
-    color: Color?,
-    gradient: ReaderBackgroundGradient?,
-    image: ReaderBackgroundImage?,
-    fixedViewport: Rect?,
+internal fun DrawScope.drawAuthorPageBackground(
+    page: ReaderPage, bounds: Rect = Rect(Offset.Zero, size), fixedViewport: Rect? = null,
 ) {
-    color?.let { drawRect(it, full.topLeft, full.size) }
-    drawBackgroundLayers(full, image, gradient, fixedViewport = fixedViewport)
+    val opacity = page.authorPageOpacity
+    if (opacity <= 0f) return
+    if (opacity < 1f) drawIntoCanvas { it.saveLayer(bounds, Paint().apply { alpha = opacity }) }
+    try {
+        page.authorPageBackground?.let { drawRect(it, bounds.topLeft, bounds.size) }
+        val root = page.canvasBackground
+        if (page.authorPageBackgroundImage != null || page.authorPageGradient != null) {
+            val area = BackgroundArea(root?.borderBox(bounds) ?: bounds, root?.box, bounds, fixedViewport ?: bounds)
+            drawBackgroundLayers(area, page.authorPageBackgroundImage, page.authorPageGradient)
+        }
+    } finally {
+        if (opacity < 1f) drawIntoCanvas { it.restore() }
+    }
+}
+
+/** 普通块逐层应用 background-clip。画布和表格行则有独立的绘制边界。 */
+internal class BackgroundArea(
+    private val rect: Rect, private val box: ReaderBackgroundBox?, private val painting: Rect?, private val viewport: Rect?,
+) {
+    fun origin(spec: CssBackgroundLayer?): Rect = when {
+        spec?.attachment == CssBackgroundAttachment.Fixed && viewport != null -> viewport
+        box != null && spec != null -> box.origin(rect, spec.origin, painting?.width ?: rect.width)
+        else -> rect
+    }
+
+    fun clip(spec: CssBackgroundLayer?): Rect =
+        painting ?: if (box != null && spec != null) box.clip(rect, spec.clip) else rect
 }
 
 /** 首项在最上层。图片全部缺失时仍可绘制独立的渐变层。 */
 internal fun DrawScope.drawBackgroundLayers(
-    rect: Rect, image: ReaderBackgroundImage?, gradient: ReaderBackgroundGradient?, box: ReaderBackgroundBox? = null,
-    rowClip: Rect? = null, fixedViewport: Rect? = null,
+    area: BackgroundArea, image: ReaderBackgroundImage?, gradient: ReaderBackgroundGradient?,
 ) {
     val layers = image?.layers ?: gradient?.layers ?: return
     if (layers.isEmpty()) {
-        image?.let { drawBackgroundLayer(it, rect, box, rowClip, fixedViewport) }
-        gradient?.let { drawBackgroundLayer(it, rect, box, rowClip, fixedViewport) }
+        image?.let { drawBackgroundLayer(it, area) }
+        gradient?.let { drawBackgroundLayer(it, area) }
     } else {
-        for (i in layers.indices.reversed()) drawBackgroundLayer(layers[i], rect, box, rowClip, fixedViewport)
+        for (i in layers.indices.reversed()) drawBackgroundLayer(layers[i], area)
     }
 }
 
-private fun DrawScope.drawBackgroundLayer(
-    layer: ReaderBackgroundLayer, rect: Rect, box: ReaderBackgroundBox?, rowClip: Rect?, viewport: Rect?,
-) {
-    val spec = layer.spec.takeIf { rowClip == null }
-    val origin = if (viewport != null && layer.spec?.attachment == CssBackgroundAttachment.Fixed) viewport
-        else if (box != null && spec != null) box.origin(rect, spec.origin) else rect
-    // 定位盒决定瓦片尺寸和起点，平铺和负偏移都可以延伸到定位盒外。
-    val painting = rowClip ?: if (box != null && spec != null) box.clip(rect, spec.clip) else rect
-    if (origin.isEmpty || painting.isEmpty) return
+private fun DrawScope.drawBackgroundLayer(layer: ReaderBackgroundLayer, area: BackgroundArea) {
+    val origin = area.origin(layer.spec)
+    val painting = area.clip(layer.spec)
+    // 空根盒仍可定位有固有尺寸的图片，例如只有背景的空文档。
+    if (painting.isEmpty) return
     when (layer) {
         is ReaderBackgroundImage -> drawReaderBackgroundImage(layer, origin, painting)
         is ReaderBackgroundGradient -> drawReaderBackgroundGradient(layer, origin, painting)
@@ -264,7 +290,8 @@ private fun roundTiles(tile: Size, area: Size, repeat: CssBackgroundRepeat, imag
 private fun backgroundTileGrid(
     rect: Rect, painting: Rect, tile: Size, repeat: CssBackgroundRepeat, position: CssBackgroundPosition,
 ): BackgroundTileGrid? {
-    if (!rect.isFinite || !validBackgroundSize(rect.size) || !validBackgroundSize(tile)) return null
+    if (!rect.isFinite || rect.width !in 0f..Float.MAX_VALUE || rect.height !in 0f..Float.MAX_VALUE ||
+        !validBackgroundSize(painting.size) || !validBackgroundSize(tile)) return null
     val x = TileRegion(rect.left, rect.width, painting.left, painting.right)
         .tiles(tile.width, repeat.x, position.x.resolve(rect.width - tile.width)) ?: return null
     val y = TileRegion(rect.top, rect.height, painting.top, painting.bottom)

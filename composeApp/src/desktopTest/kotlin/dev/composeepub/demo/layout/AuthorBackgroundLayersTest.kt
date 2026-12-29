@@ -56,9 +56,9 @@ class AuthorBackgroundLayersTest {
     }
 
     @Test
-    fun `空正文整纸图层覆盖阅读边距并在滚动时保留视口`() {
+    fun `空正文固定背景覆盖阅读边距并在滚动时保留视口`() {
         for (body in listOf("", "<p>&#160;</p>")) {
-            val page = page("body{background:url(blue.png) center / cover no-repeat}", body)
+            val page = page("body{background:url(blue.png) center / cover no-repeat fixed}", body)
             assertNotNull(page.authorPageBackgroundImage)
             pixels(page) { color ->
                 for (x in listOf(0, 60, 139)) for (y in listOf(0, 90, 159)) assertEquals(Color.Blue, color(x, y))
@@ -69,8 +69,61 @@ class AuthorBackgroundLayersTest {
     }
 
     @Test
+    fun 正文背景按根盒居中且空段落上下段距参与自动高度() {
+        val css = "body{background:url(portrait.png) center / 100% no-repeat}" +
+            "p{margin:10px 0;font-size:20px;line-height:32px}"
+        val page = page(css, "<p>&#160;</p>")
+        val scroll = ScrollChapterLayout.fromPages(0, listOf(page)).segments.single().content
+        for (content in listOf(page, scroll)) {
+            for (width in listOf(108, 135)) pixels(content, paperWidth = width) { color ->
+                // 根高 52，原图 9:16。图片从负坐标开始，越过根盒后仍绘制到画布上。
+                val bottom = 26 + width * 8 / 9
+                assertEquals(Color.Blue, color(0, 0))
+                assertEquals(Color.Blue, color(width - 1, bottom - 1))
+                assertEquals(Color.White, color(width / 2, bottom))
+            }
+        }
+    }
+
+    @Test
+    fun 根盒高度为零也可绘制有固有比例的图片() {
+        val page = page("body{background:url(red.png) center / 100% no-repeat}")
+        pixels(page) { color ->
+            assertEquals(Color.Red, color(40, 69))
+            assertEquals(Color.White, color(40, 70))
+        }
+    }
+
+    @Test
+    fun 根背景各层分别按内容盒和固定视口定位且底色延伸到整纸() {
+        val page = page("""html{margin:10px auto;width:60px;height:40px;padding:10px;border:2px solid transparent}
+            body{background-color:blue;background-image:url(red.png),linear-gradient(lime,lime);
+            background-origin:content-box;background-clip:content-box;background-attachment:scroll,fixed;
+            background-position:right bottom;background-size:12px 12px;background-repeat:no-repeat}""")
+        pixels(page) { color ->
+            assertEquals(Color.Blue, color(1, 1))
+            assertEquals(Color.Red, color(99, 61))
+            assertEquals(Color.Blue, color(100, 62))
+            assertEquals(Color.Green, color(139, 159))
+        }
+    }
+
+    @Test
+    fun 根背景的百分比内边距根据纸宽计算且不改变子块高度() {
+        val page = page("""html{width:50%;padding:10%}
+            body{background:url(red.png) right bottom / 10px 10px no-repeat content-box}
+            div{height:40px}""", "<div></div>")
+        pixels(page) { color ->
+            // 纸宽 140，内容盒为 (14,14) 至 (84,54)。
+            assertEquals(Color.Red, color(74, 44))
+            assertEquals(Color.Red, color(83, 53))
+            assertEquals(Color.White, color(84, 54))
+        }
+    }
+
+    @Test
     fun `整纸图片与渐变独立定位并且多层位图均预取和计量`() {
-        val css = """html{
+        val css = """html{height:100%;
             background-image:url(red.png),linear-gradient(#00ff00,#00ff00),url(blue.png);
             background-position:right 20px center,left top,center;
             background-size:20px 30px,50% 100%,cover;
@@ -224,7 +277,7 @@ class AuthorBackgroundLayersTest {
 
     @Test
     fun `无位图渐变逆序叠加并沿两个方向独立平铺`() {
-        val page = page("""body{
+        val page = page("""html{height:100%}body{
             background-image:linear-gradient(red,red),linear-gradient(blue,blue);
             background-size:40px 60px,100% 100%;background-repeat:space round,no-repeat;}""")
         pixels(page) { color ->
@@ -346,6 +399,7 @@ class AuthorBackgroundLayersTest {
             val pages = paginateChapterWithImageMetadata(chapter, styled.root, 100, 120, measurer,
                 checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication) { path ->
                 when (path.substringAfterLast('/')) {
+                    "portrait.png" -> tile(Color.Blue, 9, 16)
                     "red.png" -> red
                     "blue.png" -> blue
                     else -> null
@@ -357,19 +411,19 @@ class AuthorBackgroundLayersTest {
         return result
     }
 
-    private fun tile(color: Color): ImageBitmap = Surface.makeRasterN32Premul(8, 8).use { surface ->
+    private fun tile(color: Color, width: Int = 8, height: Int = 8): ImageBitmap = Surface.makeRasterN32Premul(width, height).use { surface ->
         surface.canvas.clear(color.toArgb())
         surface.makeImageSnapshot().toComposeImageBitmap()
     }
 
     private fun pixels(
-        page: ReaderPage, shift: Float = 0f, fixedViewport: Rect? = null,
+        page: ReaderPage, shift: Float = 0f, fixedViewport: Rect? = null, paperWidth: Int = 140,
         verify: ((Int, Int) -> Color) -> Unit,
     ) {
-        Surface.makeRasterN32Premul(140, 160).use { surface ->
+        Surface.makeRasterN32Premul(paperWidth, 160).use { surface ->
             val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
             val paint = fixedViewport?.let(prepared::withFixedBackgroundViewport) ?: prepared
-            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(140f, 160f)) {
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(paperWidth.toFloat(), 160f)) {
                 drawPaperPage(page, shift, Offset(20f, 20f), paint)
             }
             Bitmap().use { pixels ->

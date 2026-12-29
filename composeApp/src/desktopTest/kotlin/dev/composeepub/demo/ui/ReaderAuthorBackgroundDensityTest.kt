@@ -63,7 +63,7 @@ class ReaderAuthorBackgroundDensityTest {
             ImageCase("center / cover", Rect(-438f, 0f, 828f, 844f)),
             ImageCase("center / contain", Rect(0f, 292f, 390f, 552f)),
         )
-        for (case in cases) withBackground("background:url(picture.png) no-repeat ${case.css}") { book ->
+        for (case in cases) withBackground("background:url(picture.png) fixed no-repeat ${case.css}") { book ->
             val page = page(book)
             val bitmap = assertNotNull(page.authorPageBackgroundImage).bitmap
             assertTrue(page.lines.isEmpty())
@@ -118,7 +118,7 @@ class ReaderAuthorBackgroundDensityTest {
             "linear-gradient(90deg, red 0%, red 20%, blue 20%, blue 100%)" to 78,
             "repeating-linear-gradient(90deg, red 0px, red 10px, blue 10px, blue 20px)" to null,
         )
-        for ((css, boundary) in cases) withBackground("background-image:$css") { book ->
+        for ((css, boundary) in cases) withBackground("background-attachment:fixed;background-image:$css") { book ->
             val page = page(book)
             assertNotNull(page.authorPageGradient)
             for (density in densities) {
@@ -136,7 +136,7 @@ class ReaderAuthorBackgroundDensityTest {
     @Test
     fun `真实ZIP径向px中心与px色标缩放且百分比中心仍按逻辑整纸定位`() {
         for ((position, center) in listOf("20px 30px" to IntOffset(20, 30), "50% 50%" to IntOffset(195, 422))) {
-            withBackground("background-image:radial-gradient(circle at $position, red 0px, red 10px, blue 10px, blue 100%)") { book ->
+            withBackground("background-attachment:fixed;background-image:radial-gradient(circle at $position, red 0px, red 10px, blue 10px, blue 100%)") { book ->
                 val page = page(book)
                 assertNotNull(page.authorPageGradient)
                 for (density in densities) {

@@ -238,19 +238,21 @@ internal suspend fun paginateChapterCooperatively(
     val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let(images::pageBackgroundImage)
+    val backgroundGradient = backgroundRoot?.style?.readerBackgroundGradient()
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
     val trimFlowTextEdges = trimTextEdges && !hasFloatFlow && layoutContract == ChapterLayoutContract.RawViewport
     val pageWidth = viewportWidth
     val pageHeight = viewportHeight
     val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
-        backgroundRoot?.style?.readerBackgroundGradient(), backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
+        backgroundGradient, backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
         checkCancellation, onStablePages, backgroundImageFor = images::backgroundImage,
         borderImageFor = images::borderImage,
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
         initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths,
+        canvasStyle = flowRoot.style.takeIf { backgroundImage != null || backgroundGradient != null },
     )
     val height = pageHeight.toFloat()
     val rootBox = FlowBox(0f, pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
@@ -1570,6 +1572,7 @@ private fun ReaderPage.withViewportHeight(value: Int): ReaderPage = ReaderPage(
     borders = borders,
     authorPageBackground = authorPageBackground,
     authorPageGradient = authorPageGradient,
+    canvasBackground = canvasBackground,
     authorPageBackgroundImage = authorPageBackgroundImage,
     rubies = rubies,
     tableLines = tableLines,

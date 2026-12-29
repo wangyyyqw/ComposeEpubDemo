@@ -81,6 +81,7 @@ class ReaderPage internal constructor(
     internal val preserveScrollViewport: Boolean = false,
     internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
     internal val verticalFlow: Boolean = false,
+    internal val canvasBackground: ReaderCanvasBackground? = null,
 ) {
     /** 仅包含可由连续滚动宿主动态定位的 CSS sticky 组。 */
     val stickyGroups: List<ReaderStickyGroup> = paintGroups.mapNotNull { group ->
@@ -142,6 +143,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>, galleries: List<Re
     firstCfi = firstCfi, endCfi = endCfi, lines = lines, images = images,
     backgrounds = backgrounds, textSlices = textSlices, borders = borders,
     authorPageBackground = authorPageBackground, authorPageGradient = authorPageGradient,
+    canvasBackground = canvasBackground,
     authorPageBackgroundImage = authorPageBackgroundImage, rubies = rubies, tableLines = tableLines,
     paintGroups = paintGroups, authorPageOpacity = authorPageOpacity, galleries = galleries,
     flowExtent = flowExtent,
@@ -545,9 +547,7 @@ fun DrawScope.drawReaderPage(
     val bounds = paper ?: page.contentBounds
     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
         if (paintAuthorBackground) {
-            drawAuthorPageBackground(
-                page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
-            )
+            drawAuthorPageBackground(page, fixedViewport = fixedViewport)
         }
         // 仅整纸入口已铺满不透明底色。保持目标 alpha，避免彩色字形在快速混合时逐通道截断。
         val opaquePaper = fullPageBounds != null && paint?.palette?.background?.alpha == 1f
@@ -664,9 +664,14 @@ internal fun DrawScope.drawReaderBackground(background: ReaderBackground, prepar
 private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: Rect, fixedViewport: Rect?) {
     val rowClip = background.decorationClip.takeIf { background.tableRow }
     val blend = background.mixBlendMode.toPaintBlendMode()
-    if (blend == BlendMode.SrcOver || background.image == null && background.gradient == null) {
+    if (background.image == null && background.gradient == null) {
         drawBackgroundFill(background, rect, rowClip, blend)
-        drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip, fixedViewport)
+        return
+    }
+    val area = BackgroundArea(rect, background.backgroundBox.takeIf { rowClip == null }, rowClip, fixedViewport)
+    if (blend == BlendMode.SrcOver) {
+        drawBackgroundFill(background, rect, rowClip, blend)
+        drawBackgroundLayers(area, background.image, background.gradient)
         return
     }
     // 先在透明层内叠加底色与所有背景图，再将结果与背板混合一次。
@@ -674,7 +679,7 @@ private fun DrawScope.drawBackgroundContent(background: ReaderBackground, rect: 
     canvas.saveLayer(rowClip ?: rect, Paint().apply { blendMode = blend })
     try {
         drawBackgroundFill(background, rect, rowClip, BlendMode.SrcOver)
-        drawBackgroundLayers(rect, background.image, background.gradient, background.backgroundBox, rowClip, fixedViewport)
+        drawBackgroundLayers(area, background.image, background.gradient)
     } finally {
         canvas.restore()
     }
@@ -1196,8 +1201,7 @@ private fun DrawScope.drawBackdropPrefix(
         if (parent == null) {
             val rect = Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
             paint?.let { scope.drawRect(it.palette.background, rect.topLeft, rect.size) }
-            scope.drawAuthorPageBackground(page.authorPageBackground, page.authorPageGradient,
-                page.authorPageBackgroundImage, page.authorPageOpacity, rect, paint?.fixedBackgroundViewport)
+            scope.drawAuthorPageBackground(page, rect, paint?.fixedBackgroundViewport)
         } else if (owner != null && owner.opacity >= 1f && owner.filters.isEmpty() &&
             owner.backdropFilters.isEmpty() && owner.clipPath == null
         ) {

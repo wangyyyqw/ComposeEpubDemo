@@ -1,0 +1,14 @@
+/* 原书引用 ../Images/4.jpg。样书复用 011 的自制竖图。 */
+.background-image1 {
+  background-image: url("../011/Images/night.png");
+  background-size: 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+p {
+  font-size: 20px;
+  line-height: 32px;
+  margin: 10px 0;
+  text-indent: 2em;
+}

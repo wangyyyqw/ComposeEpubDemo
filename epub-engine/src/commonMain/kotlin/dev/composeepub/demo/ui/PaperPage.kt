@@ -31,10 +31,7 @@ internal fun DrawScope.drawPaperContent(
     val fixedPaperViewport = paint.fixedBackgroundViewport?.translate(-fullPageBounds.left, -fullPageBounds.top)
     translate(bounds.left, bounds.top) {
         scale(density, pivot = Offset.Zero) {
-            drawAuthorPageBackground(
-                page.authorPageBackground, page.authorPageGradient, page.authorPageBackgroundImage, page.authorPageOpacity,
-                bounds = authorBounds, fixedViewport = fixedPaperViewport,
-            )
+            drawAuthorPageBackground(page, authorBounds, fixedPaperViewport)
         }
     }
     translate(inset.x, inset.y) {

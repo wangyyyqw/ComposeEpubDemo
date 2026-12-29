@@ -225,7 +225,7 @@ class BackgroundImagePaintTest {
     }
 
     @Test
-    fun `body 背景图作为整页作者背景`() {
+    fun `body 的 cover 以根盒尺寸等比缩放并允许画到根盒外`() {
         val chapter = chapter(
             "body { margin: 0; background-color: #ffffff; background-image: url(tile.png); " +
                 "background-size: cover; background-repeat: no-repeat }",
@@ -238,7 +238,8 @@ class BackgroundImagePaintTest {
         assertNotNull(page.authorPageBackgroundImage)
         val image = paint(page)
         assertEquals(Color.Red.toArgb(), image.getRGB(4, 4))
-        assertEquals(Color.Red.toArgb(), image.getRGB(235, 315))
+        assertEquals(Color.Red.toArgb(), image.getRGB(235, 239))
+        assertEquals(Color.White.toArgb(), image.getRGB(235, 240))
     }
 
     @Test

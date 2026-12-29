@@ -210,7 +210,7 @@ class GradientPaintTest {
     }
 
     @Test
-    fun `body 渐变作为整页作者背景`() {
+    fun `body 自动渐变以根盒高度为周期沿整纸重复`() {
         val chapter = chapter(
             "body { margin: 0; background-image: linear-gradient(to bottom, #ff0000, #0000ff) }",
             EpubElement("p", emptyMap(), listOf(EpubText("正文"))),
@@ -218,10 +218,12 @@ class GradientPaintTest {
         val page = paginateChapter(chapter, styleChapter(chapter), 240, 320, measurer, trimTextEdges = false).single()
         assertNotNull(page.authorPageGradient?.gradient as? CssLinearGradient)
         val image = paint(page)
-        val top = Color(image.getRGB(120, 4))
-        val bottom = Color(image.getRGB(120, 316))
-        assertTrue(top.red > .9f && top.blue < .1f, "顶部应接近红色：$top")
-        assertTrue(bottom.blue > .9f && bottom.red < .1f, "底部应接近蓝色：$bottom")
+        for (offset in listOf(0, 28, 280)) {
+            val top = Color(image.getRGB(120, offset + 1))
+            val bottom = Color(image.getRGB(120, offset + 26))
+            assertTrue(top.red > .9f && top.blue < .1f, "瓦片顶部应接近红色，实际为 $top")
+            assertTrue(bottom.blue > .9f && bottom.red < .1f, "瓦片底部应接近蓝色，实际为 $bottom")
+        }
     }
 
     @Test
