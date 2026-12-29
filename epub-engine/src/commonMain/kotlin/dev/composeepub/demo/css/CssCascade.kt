@@ -165,10 +165,21 @@ internal class CssCascade(
         uaWinners = null
     }
 
+    private var preserveCardLengths = false
+
+    /** 居中 Flex 卡片保留作者的绝对长度，相对单位仍按父级和根字号计算。 */
+    fun resolveCardScope(parentCard: Boolean): Boolean {
+        preserveCardLengths = parentCard || reading != null &&
+            unscaledWinner(Display)?.value == CssDisplay.Flex &&
+            unscaledWinner(JustifyContent)?.value == CssJustifyContent.Center &&
+            unscaledWinner(AlignItems)?.value == CssAlignItems.Center
+        return preserveCardLengths
+    }
+
     fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
         val candidate = winningCandidate(property, logical) ?: return null
         val declaration = candidate.declaration
-        if (reading == null || candidate.origin == CssOrigin.UserAgent) return declaration
+        if (reading == null || preserveCardLengths || candidate.origin == CssOrigin.UserAgent) return declaration
         // 读取高度时，元素上下文和圆角的级联值已经求出。
         val fixedBox = declaration.property == Height && reading.scalesFixedBox(tag, this, logical)
         return reading.apply(declaration, fixedBox)
@@ -265,6 +276,7 @@ internal data class ComputedCss(
     val prefersDark: Boolean = false,
     val documentDark: Boolean = false,
     val dark: Boolean = documentDark,
+    val inFlexCard: Boolean = false,
 )
 
 internal class CssStyleComputer(
@@ -275,6 +287,7 @@ internal class CssStyleComputer(
     checkCancellation: () -> Unit = {},
 ) {
     private val customProperties = cascade.resolveVariables(parent.customProperties, checkCancellation)
+    private val inFlexCard = cascade.resolveCardScope(parent.inFlexCard)
     private val inherited = parent.style
     private var backgroundLists: MutableMap<CssProperty, List<*>>? = null
     // 字号自身先以父字号求值，随后本元素长度统一使用已确定的字号和根字号。
@@ -510,6 +523,7 @@ internal class CssStyleComputer(
             prefersDark = parent.prefersDark,
             documentDark = parent.documentDark,
             dark = dark,
+            inFlexCard = inFlexCard,
         )
     }
 

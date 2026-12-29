@@ -4,6 +4,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -293,6 +296,39 @@ class FlexPaginationTest {
             val result = pages(chapterWithItems(css, item))
             assertEquals(expected, result.map { it.sourceText }, rule)
             assertEquals(if (rule.isEmpty()) 0f else 30f, result.last().tableLines.first().rect.top)
+        }
+    }
+
+    @Test
+    fun 居中卡片保留固定字号和内边距且真正超高时续页() {
+        val css = ".row{display:flex;justify-content:center;align-items:center;min-height:300px;padding:20px;box-sizing:border-box}" +
+            ".item{width:95%;padding:20px;box-sizing:border-box;background:red;overflow:hidden}" +
+            ".line{font-size:16px;line-height:1.5}"
+        val rows = List(8) { EpubElement("div", mapOf("class" to "line"), listOf(EpubText("$it"))) }
+        val chapter = chapterWithItems(css, EpubElement("div", mapOf("class" to "item"), rows))
+        for (size in listOf(16f, 20f, 21f)) {
+            val reader = CssReaderStyle(fontSize = size, paragraphSpacing = 10f)
+            val root = prepareChapterStyles(chapter, readerStyle = reader).root
+            val page = paginateChapter(chapter, root, 320, 300, measurer, trimTextEdges = false).single()
+            val card = page.backgrounds.single { it.color == Color.Red }.rect
+            assertEquals(266f, card.width, .1f)
+            assertEquals(160f, card.center.x, .1f)
+            assertEquals("01234567", page.sourceText)
+            val short = paginateChapter(chapter, root, 320, 180, measurer, trimTextEdges = false)
+            assertEquals(2, short.size)
+            assertEquals(page.sourceText, short.joinToString("") { it.sourceText })
+        }
+    }
+
+    @Test
+    fun 居中卡片保留相对字号计算且普通弹性行仍随阅读字号缩放() {
+        for ((align, fixed) in listOf("center" to 16f, "flex-start" to 20f)) {
+            val css = ".row{display:flex;justify-content:center;align-items:$align}" +
+                ".item{font-size:16px}.item:last-child{font-size:1.5em}"
+            val root = prepareChapterStyles(chapter(css, "甲", "乙"), readerStyle = CssReaderStyle(fontSize = 20f)).root
+            val body = root.children.single() as StyledElement
+            val row = body.children.single() as StyledElement
+            assertEquals(listOf(fixed, 30f), row.children.map { (it as StyledElement).style.fontSize })
         }
     }
 

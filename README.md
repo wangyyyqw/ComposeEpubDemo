@@ -183,7 +183,8 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 003 | 制作信息跨页与字体回退 · [CSS](tools/epub_styles/003-制作信息跨页与字体回退.css) · [HTML](tools/epub_styles/003-制作信息跨页与字体回退.html) | 封面等比铺满内容宽，跨页时上下内边距只留在首尾，作者完整留在第一页。缺少 Songti 时正文按字体栈回退到无衬线。 |
 | 004 | 标题行内脚注图标 · [CSS](tools/epub_styles/004-标题行内脚注图标.css) · [HTML](tools/epub_styles/004-标题行内脚注图标.html) | 图标内的不换行空格保留原文位置，不撑高 1em 图标。与空标签对照，标题框等高。 |
 | 005 | 全屏封面与窄版选图 · [CSS](tools/epub_styles/005-全屏封面与窄版选图.css) · [HTML](tools/epub_styles/005-全屏封面与窄版选图.html) | 书架显示蓝色原图。无全屏标记的独立 SVG 封面自动选中橙色窄版，铺满整屏，四角标记完整。 |
-| 006 | 跨页书籍卡片 · [CSS](tools/epub_styles/006-跨页书籍卡片.css) · [HTML](tools/epub_styles/006-跨页书籍卡片.html) | 卡片两页水平居中，侧影连续且页缝无暗边。封面宽度为内容区的 40%，等比缩放并保留圆角。手写字体缺失时汉字回退到应用宋体。 |
+| 006 | 跨页书籍卡片 · [CSS](tools/epub_styles/006-跨页书籍卡片.css) · [HTML](tools/epub_styles/006-跨页书籍卡片.html) | 364 × 500，字号 20。卡片两页水平居中，侧影连续且页缝无暗边。封面宽度为内容区的 40%，等比缩放并保留圆角。手写字体缺失时汉字回退到应用宋体。 |
+| 007 | Flex 单页书籍卡片 · [CSS](tools/epub_styles/007-Flex单页书籍卡片.css) · [HTML](tools/epub_styles/007-Flex单页书籍卡片.html) | 364 × 715，阅读字号 16、20、21。双轴居中的 Flex 容器及后代保留作者的固定像素值，标题 24px、内边距 20px，标签同行，简介和页脚在同一页。封面宽 40%，高度按原图比例计算。 |
 
 ### 回归与对照采集
 

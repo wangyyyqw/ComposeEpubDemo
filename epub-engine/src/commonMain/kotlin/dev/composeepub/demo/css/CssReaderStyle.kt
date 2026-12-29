@@ -5,7 +5,7 @@ data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
     val justifyUnspecifiedProse: Boolean = true,
-    /** 阅读基础字号，单位为 CSS px。作者固定字号和排版间距按此值除以 16 缩放，null 保留原值。 */
+    /** 阅读基础字号，单位为 CSS px。作者固定字号和排版间距按此值除以 16 缩放，双轴居中的 Flex 子树或 null 设置保留原值。 */
     val fontSize: Float? = null,
     /** 普通完整正文块的上下段距，单位为 CSS px；null 保留作者值，局部作者胜出侧保持不变。 */
     val paragraphSpacing: Float? = null,
