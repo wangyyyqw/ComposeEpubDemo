@@ -91,6 +91,49 @@ class PageBleedTest {
     }
 
     @Test
+    fun 独立制作信息页仅根字号随阅读设置变化且整纸显示浮动书名() {
+        val css = """
+            body{text-align:center;padding:1em .5em}
+            section{width:92%;margin:0 auto;padding:2em 1.5em;box-sizing:border-box;text-align:left}
+            div{width:65%;margin:0 auto 1.5em}img{display:block;width:100%}
+            h1{font-size:28px;line-height:1.3;text-align:center;margin-bottom:8px}
+            p{font-size:13px;line-height:1.6;overflow:hidden;margin:0 0 1em;padding:10px 0}
+            .subtitle{font-size:10px;line-height:normal;text-align:center;margin:0 0 28px;padding:0}
+            b{float:left;letter-spacing:.08em}span{float:right}
+            .note{font-size:11px;text-align:center;line-height:1.8;margin:28px 0 0;padding:0}
+        """
+        val name = "沿海灯塔观察手记（全五册）"
+        val fields = listOf("书　名" to name, "作　者" to "沈清和", "出版社" to "海风出版社",
+            "制　作" to "潮声书房", "卷　数" to "五卷", "版　本" to "初版")
+        val rows = fields.joinToString("") { (key, value) -> "<p><b>$key</b><span>$value</span></p>" }
+        val html = "<section>$banner<h1>制作信息</h1><p class='subtitle'>COPYRIGHT</p>" +
+            "$rows<p class='note'>附灯塔分布图</p></section>"
+        val sheet = Rect(-10f, -83.2f, 374f, 770.13f)
+        val size = IntSize(428, 616)
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.9f, paragraphSpacing = 16f)
+        for (font in listOf(16f, 20f, 24f)) {
+            val page = pages(html, css, sheet, reader.copy(fontSize = font), size).single()
+            assertTrue(page.fullPageArtwork)
+            val image = page.images.single().contentRect
+            assertEquals(sheet.top + font * 3, image.top, .1f)
+            assertEquals(((sheet.width - font) * .92f - font * 3) * .65f, image.width, .1f)
+            assertEquals(616f / 428f, image.height / image.width, .001f)
+            val lines = page.lines + page.tableLines
+            fun line(text: String) = lines.single { it.textLayout.layoutInput.text.text == text }
+            assertEquals(28f, line("制作信息").textLayout.layoutInput.style.fontSize.value)
+            assertEquals(13f, line(name).textLayout.layoutInput.style.fontSize.value)
+            assertEquals(line("书　名").rect.top, line(name).rect.top, .01f)
+            assertTrue(line("附灯塔分布图").rect.bottom <= sheet.bottom)
+        }
+        assertFalse(pages(html + "<p>正文</p>", css, sheet, reader, size).first().fullPageArtwork)
+        assertFalse(pages(html, "$css span{float:none}", sheet, reader, size).first().fullPageArtwork)
+        val album = html.replace("附灯塔分布图", "<img src='map.png'/>")
+        assertFalse(pages(album, css, sheet, reader, size).first().fullPageArtwork)
+        val long = html.replace("附灯塔分布图", "文".repeat(601))
+        assertFalse(pages(long, css, sheet, reader, size).first().fullPageArtwork)
+    }
+
+    @Test
     fun 全屏简介遮罩与卡片共用整纸且保留作者行高和封面比例() {
         val styles = """
             body{background:url(page.png) fixed center/cover;position:relative;overflow:hidden;

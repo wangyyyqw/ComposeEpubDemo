@@ -9,6 +9,45 @@ import dev.composeepub.demo.epub.ChapterDocumentIndex
 private val DESCRIPTION_CONTAINERS = setOf("div", "section", "article", "aside")
 private val DESCRIPTION_HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 
+/** 独立制作信息页由封面、标题和左右浮动的字段组成，透明卡片也可使用整纸。 */
+internal fun StyledElement.standaloneCreditsBody(): StyledElement? {
+    val body = if (tag == "body") this else children.firstOrNull {
+        it is StyledElement && it.tag == "body"
+    } as? StyledElement ?: return null
+    if (body.style.display != CssDisplay.Block || body.style.textAlign != CssTextAlign.Center) return null
+    val frame = body.children.singleOrNull { it.hasContent() } as? StyledElement ?: return null
+    return body.takeIf {
+        frame.tag in DESCRIPTION_CONTAINERS && frame.style.isCenteredFrame() &&
+            frame.style.writingMode == CssWritingMode.HorizontalTb && frame.hasShortDescription(singleImage = true) &&
+            frame.hasCreditsLayout()
+    }
+}
+
+private fun StyledElement.hasCreditsLayout(): Boolean {
+    val blocks = children.filter { it.hasContent() }
+    val cover = blocks.firstOrNull() as? StyledElement ?: return false
+    val image = if (cover.tag == "img") cover else cover.children.singleOrNull { it.hasContent() } as? StyledElement
+    if (image?.tag != "img" || (blocks.getOrNull(1) as? StyledElement)?.tag !in DESCRIPTION_HEADINGS) return false
+    var rows = 0
+    for (block in blocks.drop(2)) {
+        if (block !is StyledElement || block.tag != "p") return false
+        if (block.isCreditRow()) rows++
+        else if (block.style.textAlign != CssTextAlign.Center) return false
+    }
+    return rows >= 2
+}
+
+private fun StyledElement.isCreditRow(): Boolean {
+    val cells = children.filter { it.hasContent() }
+    return cells.size == 2 && (cells.first() as? StyledElement)?.style?.float == CssFloat.Left &&
+        (cells.last() as? StyledElement)?.style?.float == CssFloat.Right
+}
+
+private fun StyledNode.hasContent() = when (this) {
+    is StyledText -> text.isNotBlank()
+    is StyledElement -> style.display != CssDisplay.None
+}
+
 /** 固定底图上的单张简介卡片。定位遮罩不占文流，封面和信息表可与短简介共存。 */
 internal fun StyledElement.isFullscreenDescription(viewportHeight: Float): Boolean {
     if (tag != "body" || !style.isFullscreenFlex(viewportHeight)) return false
@@ -28,19 +67,25 @@ private fun CssStyle.isFullscreenFlex(viewportHeight: Float) =
         backgroundImageUrl != null && backgroundSize == CssBackgroundSize.Cover &&
         backgroundAttachment == CssBackgroundAttachment.Fixed && minHeight?.resolve(viewportHeight) == viewportHeight
 
-private fun CssStyle.isDescriptionBox() =
+private fun CssStyle.isCenteredFrame() =
     display == CssDisplay.Block && width?.unit == CssLengthUnit.Percent &&
-        margin.left == autoMargin && margin.right == autoMargin && (backgroundColor?.shr(24) ?: 0u) != 0u &&
+        margin.left == autoMargin && margin.right == autoMargin &&
         padding.left.value + padding.right.value > 0f && padding.top.value + padding.bottom.value > 0f
 
-private fun StyledElement.hasShortDescription(): Boolean {
+private fun CssStyle.isDescriptionBox() = isCenteredFrame() && (backgroundColor?.shr(24) ?: 0u) != 0u
+
+private fun StyledElement.hasShortDescription(singleImage: Boolean = false): Boolean {
     var length = 0
+    var images = 0
     fun fits(node: StyledNode): Boolean = when (node) {
         is StyledText -> {
             length += node.text.trim().length
             length <= 600
         }
-        is StyledElement -> node.children.all(::fits)
+        is StyledElement -> {
+            if (singleImage && node.tag == "img") images++
+            images <= 1 && node.children.all(::fits)
+        }
     }
     return children.any { it is StyledElement && it.tag in DESCRIPTION_HEADINGS } &&
         children.any { it is StyledElement && it.tag == "p" } && fits(this)
@@ -392,7 +437,7 @@ private class ChapterStyler(
     private val rules: List<CssRule>,
     private val baseFontSize: Float,
     private val readerStyle: CssReaderStyle?,
-    index: ChapterDocumentIndex,
+    private val index: ChapterDocumentIndex,
     private val popupContext: CssElementContext?,
     private val checkCancellation: () -> Unit,
     private val viewport: CssViewport? = null,
@@ -417,6 +462,13 @@ private class ChapterStyler(
         checkCancellation()
         counters.clear()
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
+        if (readerStyle != null && popupContext == null && definitionPath == null &&
+            !index.chapter.layoutExtension.isFixedLike && styled.standaloneCreditsBody() != null) {
+            // 只替换根字号，复用已解析的规则重新级联，保留作者字体、固定长度和自然行高。
+            val initial = defaults.copy(style = defaults.style.copy(lineHeight = null), lineHeight = null)
+            return ChapterStyler(rules, baseFontSize, null, index, null, checkCancellation, viewport,
+                diagnostics = diagnostics).styleRoot(root, initial)
+        }
         return finishReaderStyle(styled, defaults).also {
             if (excludedPointerPaths.isNotEmpty()) it.excludedPointerPaths = excludedPointerPaths
         }
@@ -691,12 +743,7 @@ private class ChapterStyler(
     }
 
     private fun isDescriptionPage(children: List<StyledNode>): Boolean {
-        val only = children.singleOrNull {
-            when (it) {
-                is StyledText -> it.text.isNotBlank()
-                is StyledElement -> it.style.display != CssDisplay.None
-            }
-        } as? StyledElement ?: return false
+        val only = children.singleOrNull { it.hasContent() } as? StyledElement ?: return false
         val path = only.sourcePath ?: return false
         return readerStyles[path to only.source]?.computed?.descriptionFrame == true
     }

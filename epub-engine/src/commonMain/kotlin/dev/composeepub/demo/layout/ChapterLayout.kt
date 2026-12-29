@@ -33,6 +33,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.isFullscreenDescription
+import dev.composeepub.demo.css.standaloneCreditsBody
 import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBlockMargins
@@ -238,16 +239,19 @@ internal suspend fun paginateChapterCooperatively(
             return listOf(page)
         }
     }
-    val styledFlow = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
+    val credits = if (chapter.layoutExtension.isFixedLike) null else styledRoot.standaloneCreditsBody()
+    val styledFlow = if (credits == null && layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
     val background = styledFlow.authorPageBackgroundRoot(checkCancellation)
-    val description = background?.takeIf {
+    val openingBody = credits ?: background?.takeIf {
         !chapter.layoutExtension.isFixedLike && it.isFullscreenDescription(viewportHeight.toFloat())
     }
-    val openingPaper = paperBounds?.takeIf { !it.isEmpty && (description != null || background?.isVolumeOpening() == true) }
+    val openingPaper = paperBounds?.takeIf {
+        !it.isEmpty && (openingBody != null || background?.isVolumeOpening() == true)
+    }
     val flowRoot = when {
-        description != null && openingPaper != null -> styledFlow.fitDescriptionHeight(description)
+        openingBody != null && openingPaper != null -> styledFlow.fitOpeningBody(openingBody)
         chapter.layoutExtension.isFixedLike -> styledFlow
         else -> styledFlow.fitPageFrame(viewportWidth.toFloat(), viewportHeight.toFloat())
     }
@@ -271,7 +275,7 @@ internal suspend fun paginateChapterCooperatively(
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
         initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths, openingPaper = openingPaper)
     // 非整数密度下保留整纸的亚像素尺寸，避免遮罩在屏幕末行露底。
-    val canvas = openingPaper.takeIf { description != null }
+    val canvas = openingPaper.takeIf { openingBody != null }
     val height = canvas?.height ?: pageHeight.toFloat()
     val rootBox = FlowBox(0f, canvas?.width ?: pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
@@ -347,9 +351,15 @@ private fun EpubChapter.artworkPage(root: StyledElement, viewport: IntSize, imag
     backgrounds = emptyList(), textSlices = emptyList(),
 ).withPointerExclusions(root.excludedPointerPaths)
 
-// 100vh 已按版心换算为像素。改用整纸作为高度基准，让 Flex 居中和百分比遮罩共用同一包含块。
-private fun StyledElement.fitDescriptionHeight(body: StyledElement): StyledElement {
-    val resized = body.copy(style = body.style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
+private fun StyledElement.fitOpeningBody(body: StyledElement): StyledElement {
+    val style = body.style
+    val resized = if (style.display == CssDisplay.Flex) {
+        // 100vh 已按版心换算为像素。让居中简介和百分比遮罩改用整纸高度。
+        body.copy(style = style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
+    } else {
+        // 制作信息卡片已有底部内边距，外层页尾空白不足时不能把末行挤到下一页。
+        body.copy(style = style.copy(padding = style.padding.copy(bottom = CssLength(0f))))
+    }
     return if (this === body) resized else copy(children = children.map { if (it === body) resized else it })
 }
 
