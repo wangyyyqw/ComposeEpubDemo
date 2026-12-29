@@ -219,7 +219,7 @@ class EpubBook private constructor(
     /** 缺失、不可读、空字节或保护无法还原时返回空值；非空损坏字体保留字节且媒体类型为空。 */
     fun readFont(path: String): EpubFont? = lock.withLock {
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
-        val entry = normalizeEpubPath(path) ?: return@withLock null
+        val entry = normalizeEpubPath(path)?.let(resourcePaths::matchPathCase) ?: return@withLock null
         embeddedFonts.read(zip, entry)
     }
 

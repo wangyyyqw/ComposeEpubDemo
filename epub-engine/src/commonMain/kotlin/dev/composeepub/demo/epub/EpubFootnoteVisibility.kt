@@ -96,9 +96,7 @@ private fun localNoteTargets(
     val targets = mutableSetOf<String>()
     for (link in links) {
         checkCancellation()
-        if (link.kind != EpubLinkKind.Footnote && link.kind != EpubLinkKind.Endnote) continue
-        val target = link.href?.let { resolveEpubDocumentReference(chapter.path, it) }
-        if (target?.path == chapter.path) target.fragment?.let(targets::add)
+        link.localNoteTarget(chapter.path)?.let(targets::add)
     }
     return targets
 }

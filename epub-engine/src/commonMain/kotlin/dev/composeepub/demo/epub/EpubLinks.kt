@@ -64,15 +64,25 @@ data class EpubResolvedLink(
 internal fun readEpubLinks(chapter: EpubChapter, checkCancellation: () -> Unit = {}): List<EpubLink> =
     collectLinks(chapter, null, checkCancellation)
 
+internal fun EpubLink.localNoteTarget(chapterPath: String): String? {
+    if (kind != EpubLinkKind.Footnote && kind != EpubLinkKind.Endnote) return null
+    val target = href?.let { resolveEpubDocumentReference(chapterPath, it) } ?: return null
+    return target.fragment.takeIf { target.path == chapterPath }
+}
+
 private fun collectLinks(
     chapter: EpubChapter, localFragments: MutableSet<String>?, checkCancellation: () -> Unit,
 ): List<EpubLink> = buildList {
     val ids = mutableMapOf<String, EpubLinkKind?>()
+    val definitionTargets = mutableMapOf<Int, String>()
     val path = mutableListOf<Int>()
     fun visit(element: EpubElement, insideDefinition: Boolean) {
         checkCancellation()
         if (localFragments != null && element.tag == "a") element.attributes["name"]?.let(localFragments::add)
-        element.noteLink(path, insideDefinition, checkCancellation)?.let(::add)
+        element.noteLink(path, insideDefinition, checkCancellation)?.let { link ->
+            if (insideDefinition) link.localNoteTarget(chapter.path)?.let { definitionTargets[size] = it }
+            add(link)
+        }
         val ignored = element.tag in ignoredNoteTags
         val id = element.attributes["id"]
         val xmlId = element.attributes["xml:id"]
@@ -95,6 +105,20 @@ private fun collectLinks(
     }
     visit(chapter.root, false)
     localFragments?.addAll(ids.keys)
+    resolveNoteKinds(chapter, ids, definitionTargets, checkCancellation)
+}
+
+private fun MutableList<EpubLink>.resolveNoteKinds(
+    chapter: EpubChapter, ids: Map<String, EpubLinkKind?>, definitionTargets: Map<Int, String>,
+    checkCancellation: () -> Unit,
+) {
+    // 有些书把返回正文的链接也标成 noteref。收齐 ID 后再判断，保留指向另一条注文的引用。
+    for ((index, target) in definitionTargets) {
+        checkCancellation()
+        if (target in ids && ids[target] == null) {
+            this[index] = this[index].copy(kind = EpubLinkKind.Backlink, inlineNote = null)
+        }
+    }
     for (index in indices) {
         checkCancellation()
         val link = this[index]

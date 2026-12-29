@@ -12,6 +12,22 @@ import okio.ByteString.Companion.decodeHex
 
 class EpubFontTest {
     @Test
+    fun 字体完整路径优先精确匹配且仅在大小写唯一时恢复() {
+        val entries = fontBook(listOf(
+            FontEntry("正文.ttf", "font/ttf", syntheticTrueTypeFont()),
+            FontEntry("Same.ttf", "font/ttf", syntheticTrueTypeFont()),
+            FontEntry("same.ttf", "font/ttf", syntheticTrueTypeFont()),
+        ))
+        withEpubBook(entries) { book ->
+            assertEquals("OPS/Fonts/正文.ttf", book.readFont("OPS/fonts/正文.TTF")?.path)
+            assertEquals("OPS/Fonts/Same.ttf", book.readFont("OPS/Fonts/Same.ttf")?.path)
+            assertEquals("OPS/Fonts/same.ttf", book.readFont("OPS/Fonts/same.ttf")?.path)
+            assertNull(book.readFont("OPS/fonts/SAME.ttf"))
+            assertNull(book.readFont("OPS/other/正文.ttf"))
+        }
+    }
+
+    @Test
     fun restoresPlainIdpfAndAdobeFontsThroughBookEntryPoint() {
         val original = syntheticTrueTypeFont()
         val idpf = original.masked("91f2c13d3df7ccfc9163241cd626b90dfe81b5d6", 1040)

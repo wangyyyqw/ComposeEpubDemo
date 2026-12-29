@@ -72,7 +72,7 @@ def build(path, directory=STYLES):
         manifest.append(f'<item id="ch{number}" href="{href}" media-type="application/xhtml+xml"{svg}/>')
         manifest.append(f'<item id="css{number}" href="{number}/author.css" media-type="text/css"/>')
         for font, prefix in ((LARGE_FONT, "font"), (PROBE_FONT, "probe"), (UPPER_FONT, "upper")):
-            if font in css:
+            if font.lower() in css.lower():
                 files[f"EPUB/{number}/{font}"] = probe_font(font)
                 manifest.append(f'<item id="{prefix}{number}" href="{number}/{font}" media-type="font/ttf"/>')
         for index, asset in enumerate(sorted((directory / name).glob("*.m4a"))):

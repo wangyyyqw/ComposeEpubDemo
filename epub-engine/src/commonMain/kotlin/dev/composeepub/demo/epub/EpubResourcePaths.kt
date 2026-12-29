@@ -15,6 +15,10 @@ class EpubResourcePaths internal constructor(
     /** 已恢复的资源键读取时按大小写精确匹配，不再次解释 URL 字符。 */
     internal fun containsExact(path: String): Boolean = path in exact
 
+    /** 已规范化的完整路径只校正大小写，重名时不按文件名猜测。 */
+    internal fun matchPathCase(path: String): String? =
+        if (path in exact) path else lowercase[path.lowercase()]?.singleOrNull()
+
     /** 封面必须指向声明的归档文件，不能用跨目录的同名插图代替。 */
     internal fun matchesDeclaredCover(basePath: String, href: String): Boolean {
         val cover = declaredCoverPath ?: return false

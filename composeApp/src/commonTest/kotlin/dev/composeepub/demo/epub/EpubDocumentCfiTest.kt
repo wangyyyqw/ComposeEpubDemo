@@ -167,6 +167,49 @@ class EpubDocumentCfiTest {
     }
 
     @Test
+    fun 定义内误标为注号的回链保留引用段落和目标位置() {
+        val body = """<p>开头<sup><a id="a" epub:type="noteref" href="#first">[1]</a></sup></p>
+            <p>中间</p><p>结尾<sup><a id="b" role="doc-noteref" href="#last">[2]</a></sup></p>
+            <section epub:type="footnotes">
+              <aside id="first" epub:type="footnote"><p><a epub:type="noteref" href="#a">[1]</a>前注</p></aside>
+              <aside id="last" epub:type="footnote"><p><a role="doc-noteref" href="chapter.xhtml#b">[2]</a>后注</p></aside>
+            </section>"""
+        withEpubBook(linkCancellationBookEntries(body)) { book ->
+            val chapter = book.loadChapter(0)
+            val text = ChapterTextCoordinates(chapter, styleChapter(chapter)).text
+            assertEquals("开头[1]中间结尾[2]", text.trim())
+            val links = chapter.links
+            for ((index, note) in listOf("前注", "后注").withIndex()) {
+                val reference = links[index]
+                val back = links[index + 2]
+                assertEquals(EpubLinkKind.Footnote, reference.kind)
+                assertEquals(note, book.resolveLink(chapter, reference.sourcePath)?.footnote?.text)
+                assertEquals(EpubLinkKind.Backlink, back.kind)
+                val target = assertNotNull(book.resolveLink(chapter, back.sourcePath))
+                assertNull(target.footnote)
+                assertNotNull(target.destination?.cfi)
+            }
+        }
+    }
+
+    @Test
+    fun 注释定义先于正文时区分回链和指向另一条注文的链接() {
+        val body = """<aside id="one" epub:type="footnote">
+              <a epub:type="noteref" href="#ref">[1]</a>参见<a epub:type="noteref" href="#two">[2]</a>
+            </aside>
+            <aside id="two" epub:type="footnote">第二条</aside>
+            <p>正文<a id="ref" epub:type="noteref" href="#one">[1]</a></p>"""
+        withEpubBook(linkCancellationBookEntries(body)) { book ->
+            val chapter = book.loadChapter(0)
+            assertEquals(EpubLinkKind.Backlink, chapter.links.first().kind)
+            val nested = chapter.links.single { it.href == "#two" }
+            assertEquals(EpubLinkKind.Footnote, nested.kind)
+            assertEquals("第二条", book.resolveLink(chapter, nested.sourcePath)?.footnote?.text)
+            assertEquals("正文[1]", ChapterTextCoordinates(chapter, styleChapter(chapter)).text.trim())
+        }
+    }
+
+    @Test
     fun `脚注定义内带摘录title的回链不隐藏正文段`() {
         val markup = """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
             <p class="fw">首段<sup><a class="duokan-footnote" href="#notef1" id="note1" title="注文摘录">图标</a></sup>继续。</p>
