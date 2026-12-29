@@ -85,8 +85,7 @@ internal fun decideFullPageImage(
     if (layout == EpubLayoutType.Reflow && initial.hasSingleImage && !initial.hasGallery &&
         !properties.fitWindow && !properties.interactiveFullScreen && !properties.spreadLeft && !properties.spreadRight
     ) {
-        artworkCandidate(chapter, initial, mode)?.let { candidate ->
-            val declared = candidate.cover && chapter.resourcePaths?.declaredCoverPath != null
+        artworkCandidate(chapter, initial, mode)?.let { (candidate, declared) ->
             if (styledRoot.isStandaloneArtwork(candidate.image, viewportWidth, declared)) return candidate
             // 链接和受限容器中的无尺寸图片也不能再被后面的普通单图分支接管。
             if (candidate.automaticVariant && candidate.image.style.components.box.objectFit != CssObjectFit.Fill) return null
@@ -134,7 +133,7 @@ private val artworkActions = setOf("onclick", "usemap", "data-duokan-track", "cl
 
 private fun artworkCandidate(
     chapter: EpubChapter, analysis: FullPageImageAnalysis, mode: FullPageImageDecisionMode,
-): FullPageImageDecision? {
+): Pair<FullPageImageDecision, Boolean>? {
     val paths = chapter.resourcePaths ?: return null
     val image = analysis.image ?: return null
     if (image.isZhangyueNote()) return null
@@ -151,7 +150,7 @@ private fun artworkCandidate(
     val automatic = mode == FullPageImageDecisionMode.AutomaticReflow
     if (!cover && (!automatic || direct || paths.slimSiblings(path).isEmpty())) return null
     return FullPageImageDecision(image, contain = true, FullPageImageAlignment.Center, mode,
-        cover = cover, automaticVariant = automatic)
+        cover = cover, automaticVariant = automatic) to (path == declared)
 }
 
 /** 只接受单一路径。隐藏目录标题不参与排版，链接、伪元素文字与 SVG 装饰均须留在正文。 */
@@ -160,7 +159,7 @@ private fun StyledElement.isStandaloneArtwork(image: StyledElement, width: Float
     var reference = width
     while (true) {
         if (node.tag !in artworkTags || node.source != StyledElementSource.Document ||
-            node.attributes.keys.any { it in artworkActions } || node.hasCustomArtworkLayout(reference)) return false
+            node.attributes.keys.any { it in artworkActions } || node.hasCustomArtworkLayout(reference, declared)) return false
         if (node.tag == "svg") {
             val viewBox = node.attributes.entries.firstOrNull { it.key.equals("viewBox", true) }?.value
                 ?.trim()?.split(Regex("""[\s,]+"""))?.mapNotNull(String::toFloatOrNull)
@@ -186,7 +185,7 @@ private fun StyledElement.isStandaloneArtwork(image: StyledElement, width: Float
     }
 }
 
-private fun StyledElement.hasCustomArtworkLayout(width: Float): Boolean {
+private fun StyledElement.hasCustomArtworkLayout(width: Float, declared: Boolean): Boolean {
     val css = style
     if (css.display == CssDisplay.None || css.visibility != CssVisibility.Visible || css.opacity < 1f ||
         css.float != CssFloat.None || css.position != CssPosition.Static || css.transforms.isNotEmpty() ||
@@ -205,7 +204,9 @@ private fun StyledElement.hasCustomArtworkLayout(width: Float): Boolean {
     if (displayWidth < width * .85f || dimension("height", css.height, css.maxHeight) < displayWidth) return true
     if (tag != "svg" && tag != "image") return false
     val fit = attributes.entries.firstOrNull { it.key.equals("preserveAspectRatio", true) }?.value?.trim()?.lowercase()
-    return fit != null && fit != "xmidymid meet" && fit != "xmidymid" ||
+    // Calibre 用 none 包裹 OPF 指定的封面。只放行外层 SVG，内部图片仍须保持默认布局。
+    val coverWrapper = declared && tag == "svg" && fit == "none"
+    return !coverWrapper && fit != null && fit != "xmidymid meet" && fit != "xmidymid" ||
         listOfNotNull(attributes["x"], attributes["y"]).any { it.trim().removeSuffix("px").removeSuffix("%").toFloatOrNull() != 0f }
 }
 

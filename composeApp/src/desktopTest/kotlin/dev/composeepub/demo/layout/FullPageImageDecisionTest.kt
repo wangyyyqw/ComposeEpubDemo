@@ -16,6 +16,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubLayoutExtension
 import dev.composeepub.demo.epub.EpubLayoutType
+import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.EpubSpineProperties
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,6 +24,25 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class FullPageImageDecisionTest {
+    @Test
+    fun 仅声明封面的单图外层允许关闭视框比例约束() {
+        val path = "EPUB/cover.jpg"
+        fun book(cover: String) = chapter(EpubLayoutType.Reflow).copy(
+            resourcePaths = EpubResourcePaths(listOf(path, "EPUB/other.jpg"), declaredCoverPath = cover),
+        )
+        val attrs = mapOf("width" to "875", "height" to "1263", "xlink:href" to "cover.jpg")
+        val image = element("image", attributes = attrs)
+        fun svg(child: StyledElement) = element("svg", listOf(child), attributes = mapOf(
+            "width" to "100%", "height" to "100%", "viewBox" to "0 0 875 1263", "preserveAspectRatio" to "none",
+        ))
+        val page = root(svg(image))
+        assertEquals(true, decision(book(path), page)?.cover)
+        assertNull(decision(book("EPUB/other.jpg"), page))
+        for (change in listOf("x" to "12", "preserveAspectRatio" to "none")) {
+            assertNull(decision(book(path), root(svg(image.copy(attributes = attrs + change)))))
+        }
+    }
+
     @Test
     fun `固定版唯一非空图片无可见正文返回固定模式`() {
         val cover = image()

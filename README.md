@@ -185,6 +185,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 005 | 全屏封面与窄版选图 · [CSS](tools/epub_styles/005-全屏封面与窄版选图.css) · [HTML](tools/epub_styles/005-全屏封面与窄版选图.html) | 书架显示蓝色原图。无全屏标记的独立 SVG 封面自动选中橙色窄版，铺满整屏，四角标记完整。 |
 | 006 | 跨页书籍卡片 · [CSS](tools/epub_styles/006-跨页书籍卡片.css) · [HTML](tools/epub_styles/006-跨页书籍卡片.html) | 364 × 500，字号 20。卡片两页水平居中，侧影连续且页缝无暗边。封面宽度为内容区的 40%，等比缩放并保留圆角。手写字体缺失时汉字回退到应用宋体。 |
 | 007 | Flex 单页书籍卡片 · [CSS](tools/epub_styles/007-Flex单页书籍卡片.css) · [HTML](tools/epub_styles/007-Flex单页书籍卡片.html) | 364 × 715，阅读字号 16、20、21。双轴居中的 Flex 容器及后代保留作者的固定像素值，标题 24px、内边距 20px，标签同行，简介和页脚在同一页。封面宽 40%，高度按原图比例计算。 |
+| 008 | SVG 独立封面 · [CSS](tools/epub_styles/008-SVG独立封面.css) · [HTML](tools/epub_styles/008-SVG独立封面.html) | 外层 SVG 使用 `preserveAspectRatio="none"`，单图匹配 OPF 封面时进入整页布局。合集复用 005 的封面，显示橙色窄版。无窄版且屏幕比例差异较大时，前景按可容纳尺寸的 85% 等比居中，模糊背景铺满屏幕。 |
 
 ### 回归与对照采集
 
