@@ -235,6 +235,7 @@ internal val UA_RULES: List<CssRule> = buildList {
         sub, sup { font-size: .83em }
         sub { vertical-align: sub }
         sup { vertical-align: super }
+        sup a[href] { color: #0000ee; text-decoration: underline }
         u, ins { text-decoration: underline }
         del, s, strike { text-decoration: line-through }
         abbr[title] { text-decoration: dotted underline }

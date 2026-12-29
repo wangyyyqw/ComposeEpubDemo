@@ -32,6 +32,7 @@ internal class CssCascade(
     private val reading: CssReadingDeclarations? = null,
     private val tag: String? = null,
     private val trace: Boolean = false,
+    private val preserveTitleSize: Boolean = false,
 ) : CssReaderWinners {
     private var winners: Array<CssCandidate<CssDeclaration>?>? = null
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
@@ -188,6 +189,7 @@ internal class CssCascade(
         val candidate = winningCandidate(property, logical) ?: return null
         val declaration = candidate.declaration
         if (reading == null || preserveCardLengths || candidate.origin == CssOrigin.UserAgent) return declaration
+        if (preserveTitleSize && property == FontSize && (declaration.value as? CssMeasure)?.unit == CssUnit.Px) return declaration
         // 读取高度时，元素上下文和圆角的级联值已经求出。
         val fixedBox = declaration.property == Height && reading.scalesFixedBox(tag, this, logical)
         return reading.apply(declaration, fixedBox)
@@ -207,7 +209,8 @@ internal class CssCascade(
 
     fun hasExplicitColorWinner(): Boolean {
         val winner = winningCandidate(Color, null) ?: return false
-        return winner.origin != CssOrigin.UserAgent && !winner.declaration.inherits(Color)
+        // 上标链接的默认蓝色也要传给绘制层，否则会被正文主题色替换。
+        return (winner.origin != CssOrigin.UserAgent || tag == "a") && !winner.declaration.inherits(Color)
     }
 
     fun hasExplicitAuthorWinner(property: CssProperty, hasParent: Boolean = true): Boolean {

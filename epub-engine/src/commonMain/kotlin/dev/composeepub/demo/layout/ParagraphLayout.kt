@@ -82,7 +82,7 @@ internal class ParagraphLayout(
     private val justification = CjkJustification(measurer, checkCancellation)
 
     fun backgroundFont(css: CssStyle) = SpanStyle(
-        fontSize = usedFontSize(css).sp, fontFamily = family(css), fontWeight = FontWeight(css.fontWeight),
+        fontSize = usedFontSize(css).sp, fontFamily = family(css), fontWeight = css.displayWeight(family(css)),
         fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
     )
 
@@ -267,14 +267,14 @@ internal class ParagraphLayout(
         val mark = emphasisMarks.getOrPut(key) {
             val baseStyle = TextStyle(
                 fontSize = usedSize.sp,
-                fontWeight = FontWeight(css.fontWeight),
+                fontWeight = css.displayWeight(family),
                 fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
                 fontFamily = family,
                 fontFeatureSettings = features,
                 color = Color(markPaint.color.toInt()),
             )
             val probeText = AnnotatedString(metricSample(SpanStyle(
-                fontFamily = family, fontWeight = FontWeight(css.fontWeight),
+                fontFamily = family, fontWeight = css.displayWeight(family),
                 fontStyle = if (css.italic) FontStyle.Italic else FontStyle.Normal,
             )))
             val probe = withTextStyleCache { measurer.measure(
@@ -1722,6 +1722,16 @@ internal fun CssStyle.usedFontSize(xHeightRatio: Float? = null): Float {
     return fontSize * adjust / ratio
 }
 
+/** 苹方简体的粗体和更粗字重共用半粗字形。只限制系统黑体替代时的字重，书内字体仍按原值选字。 */
+private fun CssStyle.displayWeight(family: FontFamily): FontWeight {
+    if (fontWeight > 600 && family == FontFamily.SansSerif) {
+        val name = fontFamilies.firstOrNull()
+        if (name.equals("PingFang SC", true) || name.equals("PingFangSC", true) ||
+            name.equals("PingFang", true) || name == "苹方") return FontWeight.SemiBold
+    }
+    return FontWeight(fontWeight)
+}
+
 internal fun CssStyle.toSpanStyle(
     background: UInt?, family: FontFamily, usedFontSize: Float = fontSize,
     lines: Set<CssTextDecorationLine> = textDecorationLines,
@@ -1733,7 +1743,7 @@ internal fun CssStyle.toSpanStyle(
         background?.let { Color(it.toInt()) } ?: Color.Unspecified
     } else Color.Transparent,
     fontSize = usedFontSize.sp,
-    fontWeight = FontWeight(fontWeight),
+    fontWeight = displayWeight(family),
     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
     fontFamily = family,
     fontFeatureSettings = fontFeatureSettings(),
@@ -1763,7 +1773,7 @@ private fun Set<CssTextDecorationLine>.toComposeDecoration(): TextDecoration? {
 
 private fun CssStyle.toTextStyle(width: Float, family: FontFamily, usedFontSize: Float = fontSize) = TextStyle(
     fontSize = usedFontSize.sp,
-    fontWeight = FontWeight(fontWeight),
+    fontWeight = displayWeight(family),
     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
     fontFamily = family,
     fontFeatureSettings = fontFeatureSettings(),

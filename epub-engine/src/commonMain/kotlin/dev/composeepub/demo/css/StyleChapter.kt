@@ -640,7 +640,8 @@ private class ChapterStyler(
         val hints = presentationalHints(context)
         val inline = context.element.attributes["style"]
         val description = context.isDescriptionCandidate()
-        val slot = reusableSlot(context, parent, !description && hints.isEmpty() && inline.isNullOrBlank())
+        val title = reading != null && !index.chapter.layoutExtension.isFixedLike && context.isWrappedTitle()
+        val slot = reusableSlot(context, parent, !description && !title && hints.isEmpty() && inline.isNullOrBlank())
         val cached = if (slot >= 0) cachedStyles[slot] else null
         if (cached != null && cached.parent === parent &&
             cached.tag == context.tag && cached.rootFont == chapterRootFont && ruleIndex.sameMatches(cached.positions, count)
@@ -649,7 +650,7 @@ private class ChapterStyler(
             cached.winners?.let { readerStyles[path to StyledElementSource.Document] = ReaderStyleEntry(cached.result.computed, it) }
             return cached.result
         }
-        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document)
+        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document, title)
         val matched = matchRules(context, path, count, cascade)
         addElementDeclarations(cascade, hints, inline, path)
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation, description)
@@ -698,6 +699,20 @@ private class ChapterStyler(
             CssStyleComputer(cascade, it, chapterRootFont, baseFontSize, checkCancellation).compute()
         }
         else -> null
+    }
+
+    /** 导出书常用整段 span 包住逐字加粗的标题或注号。正文里的局部强调仍跟随阅读字号。 */
+    private fun CssElementContext.isWrappedTitle(): Boolean {
+        if (tag != "span" || siblingCount != 1 || parent == null) return false
+        if (parent.tag != "p" && parent.tag !in DESCRIPTION_HEADINGS) return false
+        if (parent.element.children.any { it is EpubText && it.text.isNotBlank() }) return false
+        var boldRuns = 0
+        for (child in element.children) {
+            if (child is EpubText && child.text.isBlank()) continue
+            if (child !is EpubElement || child.tag != "b" && child.tag != "strong") return false
+            boldRuns++
+        }
+        return boldRuns > 1
     }
 
     /** 只识别正文顶层的封面、标题和说明组合，避免把普通居中段落当成书籍卡片。 */
@@ -887,7 +902,8 @@ private class ChapterStyler(
         return CssStyleComputer(cascade, parent, rootFont, baseFontSize, checkCancellation).compute()
     }
 
-    private fun cascadeFor(tag: String, path: List<Int>, source: StyledElementSource?): CssCascade = CssCascade(reading, tag,
+    private fun cascadeFor(tag: String, path: List<Int>, source: StyledElementSource?, title: Boolean = false) = CssCascade(reading, tag,
+        preserveTitleSize = title,
         trace = diagnostics?.matches(path, source) == true ||
             source == StyledElementSource.Document && diagnostics?.matches(path, null) == true)
 

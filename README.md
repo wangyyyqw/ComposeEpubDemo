@@ -198,6 +198,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 018 | SVG 独立内封 · [CSS](tools/epub_styles/018-SVG独立内封.css) · [HTML](tools/epub_styles/018-SVG独立内封.html) | 非 OPF 封面的单图页，SVG 宽 100%，`image` 完整覆盖 `viewBox`，按 `xMidYMid meet` 等比居中。原图两边均至少 600px、宽高比 0.5～0.9 时按整屏适配，不叠加正文边距或阅读状态栏。样例复用 006 的竖图，竖屏宽度随屏幕变化，横屏按高度限制。带图注、局部偏移、裁切或连续扫描章保留原排版。 |
 | 019 | Flex 独立献词页 · [CSS](tools/epub_styles/019-Flex独立献词页.css) · [HTML](tools/epub_styles/019-Flex独立献词页.html) | 整纸 384 × 853，字号 20px。两段各一行，自动宽度含 2em 首行缩进，分别为 180px、260px。上下各 0.5em 外边距，段间相隔 1em。空标题和段落作为整体居中，隐藏阅读状态栏。书内缺少指定的汉仪旗黑时回退到系统黑体。 |
 | 020 | 固定背景内容介绍 · [CSS](tools/epub_styles/020-固定背景内容介绍.css) · [HTML](tools/epub_styles/020-固定背景内容介绍.html) | 384 × 853、字号 20px。缺图时保持白底，头图父行高 26px，空标题的换行和带内边距的空行内盒均占位，保留三个空段。红色引文按整纸宽度排成 14 字和 8 字两行，保留 2em 首行缩进，不显示阅读状态栏。样书使用原创文字和后备字体，原书复核内嵌字体。 |
+| 021 | 逐字粗体标题与上标链接 · [CSS](tools/epub_styles/021-逐字粗体标题与上标链接.css) · [HTML](tools/epub_styles/021-逐字粗体标题与上标链接.html) | 版心 364 × 715、字号 20px。整段逐字加粗的部标题、副标题为 19px，居中注号 15px，章标题 17px。苹方缺失时系统黑体以半粗显示粗体。正文随设置缩放，上标链接默认蓝色带下划线，作者可改色或取消下划线。 |
 
 ### 回归与对照采集
 

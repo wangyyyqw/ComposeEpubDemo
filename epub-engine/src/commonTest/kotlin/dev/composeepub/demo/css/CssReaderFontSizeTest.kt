@@ -12,6 +12,45 @@ import kotlin.test.assertEquals
 
 class CssReaderFontSizeTest {
     @Test
+    fun 整段逐字加粗的固定标题保留字号且不影响普通段落和相对字号() {
+        fun run(size: String) = node("span", node("b", EpubText("甲")), node("b", EpubText("乙")),
+            attributes = mapOf("style" to "font-size:$size;font-weight:bold"))
+        val source = chapter("",
+            node("h2", EpubText(" "), run("19px")),
+            node("p", run("15px")), node("p", run("17px")),
+            node("p", node("span", EpubText("正文"), attributes = mapOf("style" to "font-size:16px"))),
+            node("p", run("17px"), EpubText("普通强调")), node("p", run("1.2em")),
+        )
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
+        val body = styleChapter(source, reader, baseFontSize = 16f).element(0)
+        val title = body.element(0).children.filterIsInstance<StyledElement>().single()
+        assertEquals(19f, title.element(0).style.fontSize)
+        assertEquals(900, title.element(0).style.fontWeight)
+        assertEquals(listOf(15f, 17f, 20f, 21.25f, 24f), (1..5).map { body.element(it).element(0).style.fontSize })
+        val fixed = source.copy(layoutExtension = EpubLayoutExtension(EpubLayoutType.FixedPage))
+        assertEquals(21.25f, styleChapter(fixed, reader).element(0).element(2).element(0).style.fontSize)
+    }
+
+    @Test
+    fun 上标链接默认蓝色下划线且作者可覆盖颜色和装饰() {
+        fun link(style: String = "") = node("a", EpubText("注"), attributes = mapOf("href" to "#note", "style" to style))
+        val source = chapter("p {color:#123456}",
+            node("p", node("sup", link(), link("color:#884422;text-decoration:none"), link("color:inherit"),
+                node("a", EpubText("锚点"), attributes = mapOf("id" to "note"))), link()))
+        val paragraph = reading(source).element(0)
+        val sup = paragraph.element(0)
+        assertEquals(CssVerticalAlign.Superscript, sup.style.verticalAlign)
+        assertEquals(18f * .83f, sup.style.fontSize, .001f)
+        assertEquals(0xff0000eeu, sup.element(0).style.color)
+        assertEquals(setOf(CssTextDecorationLine.Underline), sup.element(0).style.textDecorationLines)
+        assertEquals(0xff884422u, sup.element(1).style.color)
+        assertEquals(emptySet(), sup.element(1).style.textDecorationLines)
+        assertEquals(0xff123456u, sup.element(2).style.color)
+        assertEquals(0xff123456u, sup.element(3).style.color)
+        assertEquals(0xff123456u, paragraph.element(1).style.color)
+    }
+
+    @Test
     fun 流式和固定版面的作者字号按阅读基准缩放且只换算一次() {
         val source = chapter("""
             body { font-size:20px }
