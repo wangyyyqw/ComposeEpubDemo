@@ -3,7 +3,6 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import dev.composeepub.demo.css.CssBackgroundAttachment
 import dev.composeepub.demo.css.CssBackgroundRepeat
 import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssDisplay
@@ -11,6 +10,7 @@ import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.defaultBleed
+import dev.composeepub.demo.css.isFixedCover
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
@@ -22,9 +22,7 @@ internal val bannerEdges = CssBleed(left = true, right = true, top = true)
 
 /** 固定满屏底图与独立标题框共用整纸，带有后续正文的章节仍按阅读区排版。 */
 internal fun StyledElement.isVolumeOpening(): Boolean {
-    if (tag != "body" || style.backgroundImageUrl == null || style.backgroundSize != CssBackgroundSize.Cover ||
-        style.backgroundRepeat != CssBackgroundRepeat.NoRepeat || style.backgroundAttachment != CssBackgroundAttachment.Fixed
-    ) return false
+    if (tag != "body" || !style.isFixedCover()) return false
     val heading = children.singleOrNull {
         when (it) {
             is StyledText -> it.text.isNotBlank()

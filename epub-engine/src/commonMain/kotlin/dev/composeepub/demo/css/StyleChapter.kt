@@ -13,9 +13,10 @@ internal fun StyledElement.documentBody(): StyledElement? = if (tag == "body") t
     it is StyledElement && it.tag == "body"
 } as? StyledElement
 
-/** 独立献词和制作信息页共用整纸排版，仅根字号跟随阅读设置。 */
+/** 独立介绍、献词和制作信息页共用整纸排版，仅根字号跟随阅读设置。 */
 internal fun StyledElement.standaloneOpeningBody(): StyledElement? {
     val body = documentBody() ?: return null
+    if (body.isFixedIntroduction()) return body
     if (body.style.isCenteredColumn()) {
         val full = CssLength(100f, CssLengthUnit.Percent)
         return body.takeIf { style.height == full && body.style.height == full && body.isShortDedication() }
@@ -27,6 +28,44 @@ internal fun StyledElement.standaloneOpeningBody(): StyledElement? {
             frame.style.writingMode == CssWritingMode.HorizontalTb && frame.hasShortDescription(singleImage = true) &&
             frame.hasCreditsLayout()
     }
+}
+
+/** 按作者声明和结构识别固定背景介绍页。背景或装饰图缺失不改变页面身份。 */
+internal fun StyledElement.isFixedIntroduction(): Boolean {
+    if (tag != "body" || style.display != CssDisplay.Block || style.writingMode != CssWritingMode.HorizontalTb ||
+        !style.isFixedCover()
+    ) return false
+    val blocks = children.filter { it.hasContent() }.map { it as? StyledElement ?: return false }
+    if (blocks.size < 3 || !blocks.first().isIntroBanner() || !blocks[1].isSpacerHeading()) return false
+    return blocks.last().isIntroQuote() && blocks.subList(2, blocks.lastIndex).all { spacer ->
+        spacer.tag == "p" && (spacer.children.singleOrNull { it.hasContent() } as? StyledElement)?.tag == "br"
+    }
+}
+
+internal fun CssStyle.isFixedCover() = backgroundImageUrl != null &&
+    backgroundAttachment == CssBackgroundAttachment.Fixed && backgroundSize == CssBackgroundSize.Cover &&
+    backgroundRepeat == CssBackgroundRepeat.NoRepeat
+
+private fun StyledElement.isIntroBanner(): Boolean {
+    val image = children.singleOrNull { it.hasContent() } as? StyledElement ?: return false
+    return tag == "div" && image.tag == "img" && image.attributes["alt"] == "" &&
+        image.style.display == CssDisplay.Inline && image.style.width == CssLength(100f, CssLengthUnit.Percent)
+}
+
+private fun StyledElement.isSpacerHeading(): Boolean {
+    if (tag !in DESCRIPTION_HEADINGS) return false
+    val items = children.filter { it.hasContent() }
+    return (items.firstOrNull() as? StyledElement)?.tag == "br" && items.all { item ->
+        item is StyledElement && item.style.display == CssDisplay.Inline && item.tag !in setOf("img", "svg", "object") &&
+            item.children.none { it.hasContent() }
+    }
+}
+
+private fun StyledElement.isIntroQuote(): Boolean {
+    if (tag != "p" || style.textAlign != CssTextAlign.Center) return false
+    val inline = children.singleOrNull { it.hasContent() }
+    val text = if (inline is StyledElement && inline.style.display == CssDisplay.Inline) inline.children.singleOrNull() else inline
+    return (text as? StyledText)?.text?.trim()?.length in 1..40
 }
 
 /** 允许空标题参与居中，排除带章节标题、长正文、图片或其他组件的页面。 */

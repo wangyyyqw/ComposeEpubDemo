@@ -202,6 +202,67 @@ class PageBleedTest {
     }
 
     @Test
+    fun 独立固定背景介绍页保留装饰行和空标题行且按整纸换行() {
+        val page = introduction().single()
+        assertTrue(page.fullPageArtwork)
+        assertTrue(page.images.isEmpty())
+        assertEquals("在漫长的冬夜里，灯塔依然照亮归航的每一艘船。", page.sourceText.trim())
+        val lines = page.lines.filter { it.endOffset > it.firstOffset }
+        assertEquals(2, lines.size)
+        assertEquals(14, lines.first().endOffset)
+        assertEquals(8, lines.last().endOffset - lines.last().firstOffset)
+        val bounds = page.contentBounds
+        assertEquals(bounds.center.x + 20f, lines.first().rect.center.x, .5f)
+        assertEquals(bounds.center.x, lines.last().rect.center.x, .5f)
+        assertEquals(265.81f, lines.first().rect.top - bounds.top, 1.5f)
+        assertEquals(26f, lines.last().rect.top - lines.first().rect.top, .1f)
+        assertNotNull(page.hitTest(lines.first().rect.center, index))
+        val noPadding = introduction("h2 b{padding:0}").single()
+        assertEquals(23.4f, lines.first().rect.top - noPadding.lines.takeLast(2).first().rect.top, 1.5f)
+        val present = introduction(image = true).single()
+        assertTrue(present.fullPageArtwork)
+        val image = present.images.single().contentRect
+        assertEquals(bounds.width * .98f, image.width, .1f)
+        assertEquals(image.width / 2, image.height, .1f)
+        assertEquals(image.height - 26f, present.lines.takeLast(2).first().rect.top - lines.first().rect.top, .1f)
+    }
+
+    @Test
+    fun 普通正文和非固定背景不套用介绍页占位() {
+        assertFalse(introduction("body{background-attachment:scroll}").first().fullPageArtwork)
+        assertFalse(introduction("body{background-size:contain}").first().fullPageArtwork)
+        assertFalse(introduction(after = "<p>后续正文</p>").first().fullPageArtwork)
+        assertFalse(introduction(after = "<p class='quote'>下一段</p>").first().fullPageArtwork)
+    }
+
+    private fun introduction(extra: String = "", after: String = "", image: Boolean = false): List<ReaderPage> {
+        val html = """<div><img src="missing.png" alt=""/></div><h2><br/><b></b></h2>
+            <p><br/></p><p><br/></p><p><br/></p>
+            <p class="quote"><b>在漫长的冬夜里，灯塔依然照亮归航的每一艘船。</b></p>$after"""
+        val css = """
+            html,body,div{padding:0;margin:0}
+            body{margin:0 1%;background:white url(absent.jpg) no-repeat top center fixed;background-size:cover}
+            div{text-align:center;line-height:130%}img{width:100%}
+            h2{font-size:.9em;line-height:130%;margin:0 0 3em 3em}h2 b{font-size:1.2em;padding:5px}
+            p{line-height:130%;text-indent:2em;margin:1em 1%}
+            .quote{text-align:center;margin:1em;font-weight:900;color:#b22222}$extra
+        """
+        lateinit var result: List<ReaderPage>
+        withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+            val chapter = book.loadChapter(0)
+            index = ChapterCfiIndex(chapter)
+            val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.8f, paragraphSpacing = 30f)
+            val styled = prepareStyledChapter(chapter, 16f, null, reader, book::readResource, null, {},
+                CssViewport(IntSize(364, 715)))
+            result = paginateChapterWithImageMetadata(chapter, styled.root, 364, 715, measurer,
+                checkCancellation = {}, paperBounds = Rect(-10f, -83.2f, 374f, 770.13f),
+                layoutContract = ChapterLayoutContract.FrozenPublication,
+                imageFor = { path -> if (image && path.endsWith("missing.png")) tile else null })
+        }
+        return result
+    }
+
+    @Test
     fun 独立卷首按整纸排版且分隔线尊重作者覆盖() {
         val css = "body{background:url(page.png) no-repeat fixed center bottom;background-size:cover}" +
             "h1{background:url(frame.png) no-repeat center;background-size:contain;text-align:center;" +

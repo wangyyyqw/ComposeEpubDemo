@@ -32,6 +32,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.isFixedIntroduction
 import dev.composeepub.demo.css.isFullscreenDescription
 import dev.composeepub.demo.css.standaloneOpeningBody
 import dev.composeepub.demo.css.isRubyAnnotation
@@ -352,15 +353,32 @@ private fun EpubChapter.artworkPage(root: StyledElement, viewport: IntSize, imag
 
 private fun StyledElement.fitOpeningBody(body: StyledElement): StyledElement {
     val style = body.style
-    val resized = if (style.display == CssDisplay.Flex) {
+    val resized = when {
         // 100vh 已按版心换算为像素。让居中简介和百分比遮罩改用整纸高度。
-        body.copy(style = style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
-    } else {
+        style.display == CssDisplay.Flex -> body.copy(style = style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
+        body.isFixedIntroduction() -> body.withIntroductionLines()
         // 制作信息卡片已有底部内边距，外层页尾空白不足时不能把末行挤到下一页。
-        body.copy(style = style.copy(padding = style.padding.copy(bottom = CssLength(0f))))
+        else -> body.copy(style = style.copy(padding = style.padding.copy(bottom = CssLength(0f))))
     }
     return if (this === body) resized else copy(children = children.map { if (it === body) resized else it })
 }
+
+/** 保留装饰图父行和换行后的空行内盒，不向原文插入空格或换行。 */
+private fun StyledElement.withIntroductionLines() = copy(children = children.map { block ->
+    when {
+        block !is StyledElement || block.style.display == CssDisplay.None -> block
+        block.tag == "div" && block.style.height == null && block.style.minHeight == null -> {
+            val height = block.style.lineHeight ?: return@map block
+            block.copy(style = block.style.copy(minHeight = CssLength(height)))
+        }
+        block.tag in HEADINGS -> block.copy(children = block.children.map { child ->
+            if (child is StyledElement && child.tag != "br" && child.style.display == CssDisplay.Inline &&
+                child.style.padding.left.value + child.style.padding.right.value > 0f
+            ) child.copy(style = child.style.copy(display = CssDisplay.InlineBlock)) else child
+        })
+        else -> block
+    }
+})
 
 /** 在折叠外边距前重排独占正文的超宽居中页面框，让百分比按实际宽度计算，高度随内容变化。 */
 private fun StyledElement.fitPageFrame(viewport: Float, height: Float): StyledElement {
