@@ -83,6 +83,7 @@ class ReaderPage internal constructor(
     /** 固定版面与显式固定页分支在滚动布局中保留分页视口。 */
     internal val preserveScrollViewport: Boolean = false,
     internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
+    internal val openingPaper: Rect? = null,
 ) {
     /** 仅包含可由连续滚动宿主动态定位的 CSS sticky 组。 */
     val stickyGroups: List<ReaderStickyGroup> = paintGroups.mapNotNull { group ->
@@ -101,8 +102,8 @@ class ReaderPage internal constructor(
     internal val hasFixedBackground = hasFixedBlockBackground ||
         authorPageBackgroundImage.hasFixedAttachment() || authorPageGradient.hasFixedAttachment()
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
-    /** 封面和没有正文的横向出血单图为图片让出页脚。 */
-    val fullPageArtwork = images.any { it.fullPagePaint != null } ||
+    /** 独立卷首、封面和横向出血单图让出页脚。 */
+    val fullPageArtwork = openingPaper != null || images.any { it.fullPagePaint != null } ||
         sourceText.isEmpty() && lines.isEmpty() && tableLines.isEmpty() &&
         (images.singleOrNull()?.let { blockImageClips[it.paintOrder]?.bleed }?.let { it.left && it.right } == true ||
             backgrounds.singleOrNull()?.let { it.image != null && it.bleed.left && it.bleed.right } == true)
@@ -152,7 +153,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>, galleries: List<Re
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-    blockImageClips = blockImageClips,
+    blockImageClips = blockImageClips, openingPaper = openingPaper,
 ).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
     .withScrollSlice(isScrollSlice)
 

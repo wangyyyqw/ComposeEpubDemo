@@ -1,0 +1,51 @@
+body.fm5 {
+  padding: 0;
+  margin: 0 1%;
+  line-height: 130%;
+  text-align: justify;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+  background-color: white;
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  background-position: bottom center;
+  background-image: url(Images/night.png);
+}
+
+h1.fmhE1 {
+  font-family: "kk", "黑体", sans-serif;
+  font-weight: 900;
+  font-size: 1.1em;
+  margin: 1em 0;
+  text-align: center;
+  text-indent: 0;
+  color: #373533;
+  duokan-text-indent: 0;
+  line-height: 130%;
+  padding: 4.5em;
+  background: url(Images/frame.png);
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+
+.line {
+  border-style: dotted;
+  border-color: #000;
+  border-top: 0.5px;
+  margin: 5% 20%;
+}
+
+span.fmsE1 {
+  font-family: "kk", "黑体", sans-serif;
+  font-size: 1em;
+  color: #76262e;
+  margin: 1em 0;
+}
+
+span.nbqz1 {
+  font-family: "cc", "黑体", sans-serif;
+  color: #2f4f4f;
+  font-size: 0.6em;
+  font-weight: 900;
+}

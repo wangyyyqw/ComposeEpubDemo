@@ -188,6 +188,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 008 | SVG 独立封面 · [CSS](tools/epub_styles/008-SVG独立封面.css) · [HTML](tools/epub_styles/008-SVG独立封面.html) | 外层 SVG 使用 `preserveAspectRatio="none"`，单图匹配 OPF 封面时进入整页布局。合集复用 005 的封面，显示橙色窄版。无窄版且屏幕比例差异较大时，前景按可容纳尺寸的 85% 等比居中，模糊背景铺满屏幕。 |
 | 009 | 单图扉页 · [CSS](tools/epub_styles/009-单图扉页.css) · [HTML](tools/epub_styles/009-单图扉页.html) | 无正文的独立大图按整屏等比居中，阅读字号 16、20、24 下尺寸一致，不叠加正文页边距和作者的 5pt 外边距。原图两边均至少 600px，宽高比为 0.5～0.9。缩略图、图文混排、连续扫描页保留原排版。 |
 | 010 | 块级书籍简介卡片 · [CSS](tools/epub_styles/010-块级书籍简介卡片.css) · [HTML](tools/epub_styles/010-块级书籍简介卡片.html) | 364 × 715、阅读字号 16、20、21 时完整显示一页。独立简介页不叠加 body 固定上下内边距，百分比内边距保留。标题 32px、简介 17px，封面按两层 70% 宽度等比缩放。高度 500 时只在首尾闭合圆角，页缝保留侧边，显式 `box-decoration-break: clone` 仍逐页闭合。 |
+| 011 | 全屏背景卷首页 · [CSS](tools/epub_styles/011-全屏背景卷首页.css) · [HTML](tools/epub_styles/011-全屏背景卷首页.html) | 384 × 853、字号 20。固定底图按 `cover` 等比铺满，独立标题框按 `contain` 居中，保留注音、1.1em 标题和 0.6em 副标题。副标题同行，点状分隔线高 1px，隐藏阅读页脚。带后续正文的章节沿用正文区域。 |
 
 ### 回归与对照采集
 

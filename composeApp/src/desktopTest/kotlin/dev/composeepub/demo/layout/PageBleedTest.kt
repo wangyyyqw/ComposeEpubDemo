@@ -49,6 +49,31 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 独立卷首按整纸排版且分隔线尊重作者覆盖() {
+        val css = "body{background:url(page.png) no-repeat fixed center bottom;background-size:cover}" +
+            "h1{background:url(frame.png) no-repeat center;background-size:contain;text-align:center;" +
+            "font-size:1.1em;line-height:130%;margin:1em 0;padding:1em 2em}" +
+            "hr{border-style:dotted;border-top:0.5px;margin:5% 20%}span{font-size:0.6em}"
+        val html = "<h1>第一卷<hr/><span>远山深处灯火依然明亮</span></h1>"
+        val reader = CssReaderStyle(fontSize = 20f)
+        val page = pages(html, css, reader = reader).single()
+        assertTrue(page.fullPageArtwork)
+        val frame = page.backgrounds.single().rect
+        assertEquals(paper.left, frame.left, .01f)
+        assertEquals(paper.top + 22f, frame.top, .01f)
+        assertEquals(paper.width, frame.width, .01f)
+        assertEquals(1f, page.borders.single().rect.height)
+        assertEquals(2, page.lines.size)
+        assertEquals("远山深处灯火依然明亮", page.sourceText.takeLast(10))
+        assertNotNull(page.hitTest(page.lines.last().rect.center, index))
+        val custom = pages(html, css + "hr{border-bottom:4px solid red}", reader = reader).single()
+        assertEquals(4f, custom.borders.single().rect.height)
+        val ordinary = pages(html + "<p>正文</p>", css, reader = reader).first()
+        assertFalse(ordinary.fullPageArtwork)
+        assertEquals(216f, ordinary.backgrounds.first().rect.width, .01f)
+    }
+
+    @Test
     fun 负外边距段落的行内标签在正文外保留底色和圆角边框() {
         val body = "<div><p><b>沙拉语</b></p><p>正文</p></div>"
         val css = "div{margin:30px 10px;padding:10px;background:red}" +

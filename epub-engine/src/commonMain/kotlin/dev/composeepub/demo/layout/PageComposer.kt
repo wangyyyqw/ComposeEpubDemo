@@ -186,6 +186,7 @@ internal class PageComposer(
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     private val pageBreaks: TextPageBreaks? = null,
     private val excludedPointerPaths: Set<List<Int>> = emptySet(),
+    private val openingPaper: Rect? = null,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -2259,7 +2260,8 @@ internal class PageComposer(
         }
         placePositioned()
         placeStretchBorders(scrollRects)
-        val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups)
+        // 整纸卷首回到阅读区坐标后再发布，让文字、注音、装饰与命中位置一致。
+        val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups, openingPaper?.topLeft ?: Offset.Zero)
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null &&
                 (band.border == null || band.backgroundBox?.decoration == null)) null
@@ -2368,7 +2370,7 @@ internal class PageComposer(
             paintGroups,
             authorPageOpacity,
             galleries,
-            blockImageClips = draft.blockImageClips,
+            blockImageClips = draft.blockImageClips, openingPaper = openingPaper,
             flowExtent = flowExtent,
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
@@ -2489,7 +2491,9 @@ private class PageDraft(val firstOffset: Int) {
 private fun PageBand.rect(range: BandRange) = Rect(left, range.top, left + width, range.bottom)
 
 /** 相对定位的组偏移沿组父子链累加；子组同时继承祖先的相对偏移。 */
-private class RelativeGroupOffsets(bands: Map<PageBand, BandRange>, floatGroups: List<ReaderPaintGroup>) {
+private class RelativeGroupOffsets(
+    bands: Map<PageBand, BandRange>, floatGroups: List<ReaderPaintGroup>, private val origin: Offset,
+) {
     private val parents = mutableMapOf<Int, Int?>()
     private val own = mutableMapOf<Int, Offset>()
     private val cache = mutableMapOf<Int, Offset>()
@@ -2504,7 +2508,7 @@ private class RelativeGroupOffsets(bands: Map<PageBand, BandRange>, floatGroups:
     }
 
     fun of(groupId: Int?): Offset {
-        if (groupId == null) return Offset.Zero
+        if (groupId == null) return origin
         return cache.getOrPut(groupId) { (own[groupId] ?: Offset.Zero) + of(parents[groupId]) }
     }
 }

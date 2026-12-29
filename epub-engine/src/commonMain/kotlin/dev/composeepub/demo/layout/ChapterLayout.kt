@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import dev.composeepub.demo.css.CssAlignItems
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssBoxSizing
@@ -261,7 +262,10 @@ internal suspend fun paginateChapterCooperatively(
         ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
     val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
-    val pages = PageComposer(chapter, viewportWidth, viewportHeight, cfi, trimFlowTextEdges,
+    val openingPaper = paperBounds?.takeIf { !it.isEmpty && backgroundRoot?.isVolumeOpening() == true }
+    val pageWidth = openingPaper?.width?.roundToInt() ?: viewportWidth
+    val pageHeight = openingPaper?.height?.roundToInt() ?: viewportHeight
+    val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
         backgroundRoot?.style?.readerBackgroundGradient(), backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
         checkCancellation, onStablePages, backgroundImageFor = images::backgroundImage,
@@ -269,9 +273,9 @@ internal suspend fun paginateChapterCooperatively(
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
-        initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths)
-    val rootBox = FlowBox(0f, viewportWidth.toFloat(), viewportHeight.toFloat(), trimFlowTextEdges,
-        definiteHeight = viewportHeight.toFloat())
+        initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths, openingPaper = openingPaper)
+    val rootBox = FlowBox(0f, pageWidth.toFloat(), pageHeight.toFloat(), trimFlowTextEdges,
+        definiteHeight = pageHeight.toFloat())
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
         initialOffset = resumeOffset, layoutContract = layoutContract)
     // 画廊、定位块和栏内子布局共享计数，避免每个子块都争用调度锁。
@@ -293,7 +297,7 @@ internal suspend fun paginateChapterCooperatively(
                 cacheFontKey = paragraphFontKey, documentRoot = chapter.root,
                 devicePixelRatio = if (layoutContract == ChapterLayoutContract.FrozenPublication) devicePixelRatio else 1f), images,
             ListMarkerLayout(textMeasurer, fontFamilyFor),
-            checkCancellation, backgroundRoot, cfi, viewportWidth, viewportHeight, trimFlowTextEdges,
+            checkCancellation, backgroundRoot, cfi, pageWidth, pageHeight, trimFlowTextEdges,
             layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),
             cover = flowRoot.coverSurface(), resumePath = resume?.path, checkpoint = checkpoint,
             nestedCheckpoint = nestedYield,
