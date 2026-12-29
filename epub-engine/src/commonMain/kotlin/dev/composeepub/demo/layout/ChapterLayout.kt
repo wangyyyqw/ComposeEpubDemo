@@ -217,8 +217,7 @@ internal suspend fun paginateChapterCooperatively(
             })
         val selectedVariant = primary != null && variant != null && preferred != variant.originalPath
         val size = originalFacts?.intrinsicSize ?: bitmap?.let { IntSize(it.width, it.height) }
-        val titlePage = !selectedVariant && fullPageDecision.automaticVariant && !fullPageDecision.cover &&
-            fullPageDecision.image.tag == "img" && !chapter.scanSequence && size?.isTitlePageSize() == true
+        val titlePage = !selectedVariant && fullPageDecision.titlePageCandidate && size?.isTitlePageSize() == true
         val headingCover = fullPageDecision.matchesHeadingCover(size, chapter.spineIndex)
         if (!fixedImageMissing && (!needsImageCheck || selectedVariant || titlePage || headingCover)) {
             val display = fullPageDecision.forArtwork(chapter, resourcePath, size,

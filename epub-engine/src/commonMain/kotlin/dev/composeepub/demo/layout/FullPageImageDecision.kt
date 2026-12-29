@@ -30,6 +30,7 @@ internal data class FullPageImageDecision(
     val automaticVariant: Boolean = false,
     val floating: Boolean = false,
     val headingCover: Boolean = false,
+    val titlePageCandidate: Boolean = false,
 ) {
     /** 标题包图和带尺寸的普通图须由原图尺寸或选中的窄版确认整页资格。 */
     fun needsImageCheck(width: Float) = headingCover || automaticVariant && !cover &&
@@ -93,7 +94,8 @@ internal fun decideFullPageImage(
     ) {
         artworkCandidate(chapter, initial, mode)?.let { (candidate, declared) ->
             val heading = initial.imageHeading?.takeIf { declared || candidate.headingCover }
-            if (styledRoot.isStandaloneArtwork(candidate.image, viewportWidth, declared, heading)) return candidate
+            val svgTitle = candidate.titlePageCandidate && candidate.image.tag == "image"
+            if (styledRoot.isStandaloneArtwork(candidate.image, viewportWidth, declared, heading, svgTitle)) return candidate
             // 链接和受限容器中的无尺寸图片也不能再被后面的普通单图分支接管。
             if (candidate.automaticVariant && candidate.image.style.components.box.objectFit != CssObjectFit.Fill) return null
         }
@@ -173,10 +175,10 @@ private fun artworkCandidate(
         coverName.matches(image.attributes["alt"].orEmpty().trim()) ||
         coverName.matches((if (direct) stem.dropLast(5) else stem).substringAfterLast('/'))
     val automatic = mode == FullPageImageDecisionMode.AutomaticReflow
-    val titlePage = image.tag == "img" && !chapter.scanSequence
+    val titlePage = automatic && !cover && !chapter.scanSequence && (image.tag == "img" || image.tag == "image")
     if (!cover && (!automatic || direct || !titlePage && paths.slimSiblings(path).isEmpty())) return null
     return FullPageImageDecision(image, contain = true, FullPageImageAlignment.Center, mode,
-        cover = cover, automaticVariant = automatic, headingCover = headingCover) to (path == declared)
+        cover = cover, automaticVariant = automatic, headingCover = headingCover, titlePageCandidate = titlePage) to (path == declared)
 }
 
 /** 纯图章节的每个顶层块必须独占一张通栏图片。先核对整章结构，避免提前消费图文混排中的图片。 */
@@ -216,7 +218,7 @@ private fun StyledElement.onlyArtworkChild() =
 
 /** 只接受单一路径。隐藏目录标题不参与排版，链接、伪元素文字与 SVG 装饰均须留在正文。 */
 private fun StyledElement.isStandaloneArtwork(
-    image: StyledElement, width: Float, declared: Boolean, heading: StyledElement?,
+    image: StyledElement, width: Float, declared: Boolean, heading: StyledElement?, svgTitle: Boolean = false,
 ): Boolean {
     var node = this
     var reference = width
@@ -225,11 +227,12 @@ private fun StyledElement.isStandaloneArtwork(
             node.attributes.keys.any { it in artworkActions } || node.hasCustomArtworkLayout(reference, declared)) return false
         if (node.tag == "svg") {
             val viewBox = node.attributes.entries.firstOrNull { it.key.equals("viewBox", true) }?.value
-                ?.trim()?.split(Regex("""[\s,]+"""))?.mapNotNull(String::toFloatOrNull)
+                ?.trim()?.split(Regex("""[\s,]+"""))?.map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return false }
             if (viewBox == null) {
                 if (!declared) return false
             } else {
                 if (viewBox.size != 4 || viewBox[2] <= 0f || viewBox[3] <= 0f) return false
+                if (svgTitle && !node.fillsSvgViewBox(image, viewBox)) return false
                 // 内嵌 image 使用 SVG 用户坐标，不能拿设计稿宽度与手机像素比较。
                 reference = viewBox[2]
             }
@@ -244,8 +247,20 @@ private fun StyledElement.isStandaloneArtwork(
             }
         }
         if (node === image) return child == null
+        if (svgTitle && child === image && node.tag != "svg") return false
         node = child ?: return false
     }
+}
+
+/** 独立扉页只接管通栏 SVG。设计尺寸必须覆盖整个视框，局部插图保留作者布局。 */
+private fun StyledElement.fillsSvgViewBox(image: StyledElement, viewBox: List<Float>): Boolean {
+    if (attributes["width"]?.trim() != "100%" || attributes["height"]?.trim() !in setOf(null, "auto", "100%")) return false
+    if (viewBox[0] != 0f || viewBox[1] != 0f) return false
+    fun matches(axis: String, length: Float): Boolean {
+        val value = image.attributes[axis]?.trim()
+        return value == "100%" || value?.toFloatOrNull() == length
+    }
+    return matches("width", viewBox[2]) && matches("height", viewBox[3])
 }
 
 private fun StyledElement.hasCustomArtworkLayout(width: Float, declared: Boolean): Boolean {

@@ -1,0 +1,6 @@
+/* 原书只有外层 div 的内联样式，没有给 html 或 body 设定高度。 */
+body > div {
+  text-align: center;
+  padding: 0pt;
+  margin: 0pt;
+}

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.prepareChapterStyles
@@ -11,6 +12,7 @@ import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
+import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.EpubLayoutExtension
 import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.EpubNode
@@ -83,6 +85,62 @@ class FullPageImagePaginationTest {
             assertEquals(Rect(-10f, -25f, 210f, 305f), image.bitmapDestination(portrait, paper))
             assertNotNull(image.cfi)
         }
+    }
+
+    @Test
+    fun 独立单图SVG使用真实原图尺寸判断扉页并按整纸等比居中() {
+        val paper = Rect(-10f, -83.2f, 374f, 770.13f)
+        val sampled = ImageBitmap(500, 722)
+        for (book in listOf(svgTitlePage(), svgTitlePage(image = mapOf("width" to "100%", "height" to "100%")))) {
+            val page = paginateChapterWithImageMetadata(
+                book, styleChapter(book), 364, 715, measurer, checkCancellation = {}, paperBounds = paper,
+                layoutContract = ChapterLayoutContract.FrozenPublication,
+                imageMetadataFor = { EpubImageMetadata(it, true, true, IntSize(1000, 1443)) },
+                imageFor = { sampled },
+            ).single()
+            val image = page.images.single()
+            assertEquals("OPS/plate.jpeg", image.resourcePath)
+            assertTrue(page.fullPageArtwork)
+            val paint = assertNotNull(image.fullPagePaint)
+            assertTrue(paint.titlePage && paint.contain && !paint.floating)
+            val rect = image.bitmapDestination(sampled, paper)
+            assertEquals(paper.width, rect.width, .01f)
+            assertEquals(paper.center.y, rect.center.y, .01f)
+            assertEquals(1000f / 1443f, rect.width / rect.height, .001f)
+            val landscape = Rect(0f, 0f, 853f, 384f)
+            val rotated = image.bitmapDestination(sampled, landscape)
+            assertEquals(landscape.height, rotated.height, .01f)
+            assertEquals(landscape.center.x, rotated.center.x, .01f)
+            assertEquals(assertNotNull(image.cfi), page.firstCfi)
+        }
+    }
+
+    @Test
+    fun SVG局部插图偏移裁切图注及扫描章不进入独立扉页() {
+        val portrait = ImageBitmap(1000, 1443)
+        for (book in listOf(
+            svgTitlePage(image = mapOf("width" to "950")), svgTitlePage(image = mapOf("height" to "1200")),
+            svgTitlePage(image = mapOf("x" to "12")), svgTitlePage(image = mapOf("transform" to "scale(.9)")),
+            svgTitlePage(svg = mapOf("width" to "90%")), svgTitlePage(svg = mapOf("height" to "85%")),
+            svgTitlePage(svg = mapOf("preserveAspectRatio" to "none")),
+            svgTitlePage(svg = mapOf("preserveAspectRatio" to "xMidYMid slice")),
+            svgTitlePage(svg = mapOf("viewBox" to "10 0 1000 1443")),
+            svgTitlePage(caption = "图注"), svgTitlePage().copy(scanSequence = true),
+        )) assertTrue(paginate(book) { portrait }.none { it.fullPageArtwork })
+        assertFalse(paginate(svgTitlePage()) { ImageBitmap(300, 433) }.first().fullPageArtwork)
+    }
+
+    private fun svgTitlePage(
+        svg: Map<String, String> = emptyMap(), image: Map<String, String> = emptyMap(), caption: String = "",
+    ): EpubChapter {
+        val art = EpubElement("image", mapOf("width" to "1000", "height" to "1443",
+            "xlink:href" to "plate.jpeg") + image, emptyList())
+        val frame = EpubElement("svg", mapOf("width" to "100%", "height" to "100%",
+            "viewBox" to "0 0 1000 1443", "preserveAspectRatio" to "xMidYMid meet") + svg, listOf(art))
+        return chapter(listOf(EpubElement("div", emptyMap(), listOf(frame, EpubText(caption))))).copy(
+            spineIndex = 1, resourcePaths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/cover.jpg"),
+                declaredCoverPath = "OPS/cover.jpg"),
+        )
     }
 
     @Test
