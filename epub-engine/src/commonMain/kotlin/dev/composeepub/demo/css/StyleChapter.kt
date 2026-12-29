@@ -37,7 +37,7 @@ fun styleChapter(
 fun styleChapter(chapter: EpubChapter, loadResource: (String) -> ByteArray?): StyledElement =
     styleChapter(chapter, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, loadResource)
 
-/** 阅读预设指定字号时用它作为初始字号，未指定时沿用 baseFontSize。 */
+/** 阅读预设覆盖文字初始字号，普通容器的相对尺寸仍以 baseFontSize 起算。 */
 fun styleChapter(
     chapter: EpubChapter,
     readerStyle: CssReaderStyle,
@@ -140,7 +140,8 @@ internal fun prepareDirectFootnoteFallbackWithCancellation(
     val prefersDark = styles?.viewport?.dark == true
     val defaults = ComputedCss(CssStyle(fontSize = baseSize, lineHeight = lineHeight?.let { baseSize * it },
         fontFamilies = readerStyle?.defaultFontFamilies.orEmpty()), lineHeight?.let { CssLineHeight(it, proportional = true) },
-        prefersDark = prefersDark, documentDark = index.defaultDark(prefersDark))
+        prefersDark = prefersDark, documentDark = index.defaultDark(prefersDark),
+        authorFont = if (readerStyle != null && baseSize != 16f) CssAuthorFont(16f) else null)
     val rules = UA_RULES + author.rules
     val styler = ChapterStyler(rules, baseSize, readerStyle, index, null, checkCancellation, styles?.viewport)
     val html = chapter.root.takeIf { it.tag == "html" }
@@ -276,7 +277,7 @@ internal fun ChapterDocumentIndex.prepareStyles(
     val author = options.parsedAuthor ?: CssStyleSheets(chapter.resourcePaths, viewport, options.runtimeObserver, loadResource)
         .readAuthor(chapter.styleSheets, checkCancellation)
     checkCancellation()
-    // 阅读字号与行高先参与继承，后续相对长度直接按最终字号求值。
+    // 文字与容器共用级联赢家，容器另保留未覆盖阅读字号的继承链。
     val cascadeLineHeight = readerStyle?.lineHeightMultiplier ?: options.baseLineHeight
     val defaults = ComputedCss(
         CssStyle(
@@ -287,6 +288,7 @@ internal fun ChapterDocumentIndex.prepareStyles(
         cascadeLineHeight?.let { CssLineHeight(it, proportional = true) },
         prefersDark = viewport?.dark == true,
         documentDark = defaultDark(viewport?.dark == true),
+        authorFont = if (baseFontSize == options.baseFontSize) null else CssAuthorFont(options.baseFontSize),
     )
     val rules = UA_RULES + author.rules
     checkCancellation()
@@ -496,16 +498,17 @@ private class ChapterStyler(
         val count = ruleIndex.match(context)
         val hints = presentationalHints(context)
         val inline = context.element.attributes["style"]
+        val role = if (parent.authorFont == null) CssBoxRole.Text else context.boxRole()
         val slot = reusableSlot(context, parent, hints.isEmpty() && inline.isNullOrBlank())
         val cached = if (slot >= 0) cachedStyles[slot] else null
-        if (cached != null && cached.parent === parent &&
+        if (cached != null && cached.parent === parent && cached.role == role &&
             cached.tag == context.tag && cached.rootFont == chapterRootFont && ruleIndex.sameMatches(cached.positions, count)
         ) {
             checkCancellation()
             cached.winners?.let { readerStyles[path to StyledElementSource.Document] = ReaderStyleEntry(cached.result.computed, it) }
             return cached.result
         }
-        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document)
+        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document, role)
         val matched = matchRules(context, path, count, cascade)
         addElementDeclarations(cascade, hints, inline, path)
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
@@ -517,7 +520,7 @@ private class ChapterStyler(
         if (slot >= 0 && matched == null && computed.canReuseStyle()) {
             val winners = if (readerStyle != null) cascade.takeReaderWinners() else null
             cachedStyles[slot] = CachedElementStyle(parent, context.tag, chapterRootFont, ruleIndex.matchedPositions(count),
-                ElementStyle(computed, null, reused = true), winners)
+                ElementStyle(computed, null, reused = true), winners, role)
             winners?.let { readerStyles[path to StyledElementSource.Document] = ReaderStyleEntry(computed, it) }
         } else rememberReaderInput(path, StyledElementSource.Document, styled, cascade)
         if (line != null) {
@@ -716,7 +719,9 @@ private class ChapterStyler(
         return CssStyleComputer(cascade, parent, rootFont, baseFontSize, checkCancellation).compute()
     }
 
-    private fun cascadeFor(tag: String, path: List<Int>, source: StyledElementSource?) = CssCascade(tag,
+    private fun cascadeFor(
+        tag: String, path: List<Int>, source: StyledElementSource?, role: CssBoxRole = CssBoxRole.Text,
+    ) = CssCascade(tag, role = role,
         trace = diagnostics?.matches(path, source) == true ||
             source == StyledElementSource.Document && diagnostics?.matches(path, null) == true)
 
@@ -872,8 +877,19 @@ private class ChapterStyler(
 
     private class CachedElementStyle(
         val parent: ComputedCss, val tag: String, val rootFont: Float?, val positions: IntArray,
-        val result: ElementStyle, val winners: CssReaderWinners?,
+        val result: ElementStyle, val winners: CssReaderWinners?, val role: CssBoxRole,
     )
+}
+
+private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+private val TEXT_BLOCKS = HEADING_TAGS + setOf("p", "pre", "figcaption")
+
+internal enum class CssBoxRole { Text, Container, HeadingFrame }
+
+private fun CssElementContext.boxRole(): CssBoxRole {
+    if (tag in TEXT_BLOCKS || parent?.tag in HEADING_TAGS) return CssBoxRole.Text
+    val first = element.children.firstOrNull { checkCancellation(); it is EpubElement } as? EpubElement
+    return if (first?.tag in HEADING_TAGS) CssBoxRole.HeadingFrame else CssBoxRole.Container
 }
 
 private fun ComputedCss.canReuseStyle(): Boolean =

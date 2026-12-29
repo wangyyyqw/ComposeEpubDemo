@@ -1070,6 +1070,14 @@ private class ChapterFlow(
             return text
         }
 
+        // 纯图段落仍有文字基线。缺图占位、出血和依赖自动外边距的图继续独立布局。
+        private fun paragraphImage(node: StyledElement): ResolvedImage? {
+            if (block.tag != "p" || node.imageBleed(box.imageBleed).any) return null
+            val style = node.style
+            if (style.width == null && (style.margin.left == autoMargin || style.margin.right == autoMargin)) return null
+            return images.resolve(node, box).takeIf { it.intrinsicSize != null }
+        }
+
         private suspend fun visitElement(node: StyledElement, inheritedBackground: UInt?, inlineDepth: Int) {
             val style = node.style
             if (style.display == CssDisplay.None || node.tag in BLOCK_TREE_HIDDEN_TAGS) return
@@ -1092,6 +1100,8 @@ private class ChapterFlow(
                 )
                 return
             }
+            val standalone = node in blockImages
+            val inlineImage = if (standalone) paragraphImage(node) else null
             val previousDecorations = decorations
             val previousScope = scope
             val current = InlineScope(node, previousScope, block.style, paragraphs, decorations)
@@ -1104,7 +1114,7 @@ private class ChapterFlow(
                 block.style.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote() -> inline().addNoteImage(
                     images.noteImage(node), span(style, background), node.sourcePath, current.noteFontSize(),
                 )
-                node in blockImages -> {
+                standalone && inlineImage == null -> {
                     flush()
                     block(node, box)
                 }
@@ -1116,7 +1126,7 @@ private class ChapterFlow(
                         node.flowRole(inlineDepth) == FlowRole.PromotedBlock)
                 }
                 node.isImage() -> {
-                    val image = images.resolve(node, box)
+                    val image = inlineImage ?: images.resolve(node, box)
                     if (image.size.width > 0f && image.size.height > 0f) {
                         val margins = style.inlineImageMargins(box.width)
                         if (atomicOffset != null && style.visibility != CssVisibility.Visible) {

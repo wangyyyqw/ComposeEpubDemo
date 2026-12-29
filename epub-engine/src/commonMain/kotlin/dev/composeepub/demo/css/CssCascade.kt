@@ -30,6 +30,7 @@ internal interface CssReaderWinners {
 internal class CssCascade(
     private val tag: String? = null,
     private val trace: Boolean = false,
+    val role: CssBoxRole = CssBoxRole.Text,
 ) : CssReaderWinners {
     private var winners: Array<CssCandidate<CssDeclaration>?>? = null
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
@@ -239,6 +240,9 @@ internal data class CssLineHeight(val value: Double, val proportional: Boolean) 
     fun resolve(fontSize: Float): Float = if (proportional) value.toFloat() * fontSize else value.toFloat()
 }
 
+/** 阅读字号与书内基准不同时，保留作者字号的初值、根值和继承值。 */
+internal data class CssAuthorFont(val base: Float, val root: Float = base, val size: Float = base)
+
 internal data class ComputedCss(
     val style: CssStyle,
     val lineHeight: CssLineHeight?,
@@ -256,6 +260,7 @@ internal data class ComputedCss(
     val prefersDark: Boolean = false,
     val documentDark: Boolean = false,
     val dark: Boolean = documentDark,
+    val authorFont: CssAuthorFont? = null,
 )
 
 internal class CssStyleComputer(
@@ -268,8 +273,13 @@ internal class CssStyleComputer(
     private val customProperties = cascade.resolveVariables(parent.customProperties, checkCancellation)
     private val inherited = parent.style
     private var backgroundLists: MutableMap<CssProperty, List<*>>? = null
-    // 字号自身先以父字号求值，随后本元素长度统一使用已确定的字号和根字号。
-    private val fontSize = resolveFontSize(chapterRootFont ?: baseFontSize)
+    // 同一条字号声明分别沿父级的文字和容器字号继承，固定值在两条链上相同。
+    private val fontSize = resolveFontSize(baseFontSize, inherited.fontSize, chapterRootFont ?: baseFontSize)
+    private val authorFont = parent.authorFont?.let { font ->
+        val size = resolveFontSize(font.base, font.size, font.root)
+        val root = if (chapterRootFont == null) size else font.root
+        if (size == font.size && root == font.root) font else CssAuthorFont(font.base, root, size)
+    }
     private val rootFont = chapterRootFont ?: fontSize
 
     private fun CssMeasure.elementLength(): CssLength = length(fontSize, rootFont)
@@ -293,7 +303,13 @@ internal class CssStyleComputer(
         }
     }
 
-    init { cascade.resolveElementValues(fontSize, rootFont, dark, checkCancellation) }
+    private val inlineFlex = cascade.winner(Display)?.value === CssInlineFlex
+    private val display = if (inlineFlex) CssDisplay.InlineBlock else computed(Display, inherited.display, CssDisplay.Inline)
+    private val boxBasis = authorFont?.takeIf { usesAuthorBox() }
+    private val boxFont = boxBasis?.size ?: fontSize
+    private val boxRoot = boxBasis?.root ?: rootFont
+
+    init { cascade.resolveElementValues(boxFont, boxRoot, dark, checkCancellation) }
 
     private val colorDeclaration = cascade.winner(Color)
     private val inheritsColor = colorDeclaration.inherits(Color) || colorDeclaration?.value == CssKeyword.CurrentColor
@@ -320,8 +336,6 @@ internal class CssStyleComputer(
         val columnGapSpec = columnGap()
         val origin = transformOrigin()
         val fontFeatureSettings = fontFeatureSettings()
-        val inlineFlex = cascade.winner(Display)?.value === CssInlineFlex
-        val display = if (inlineFlex) CssDisplay.InlineBlock else computed(Display, inherited.display, CssDisplay.Inline)
         val backgroundColor = backgroundColor(color)
         val background = computeBackground(color)
         val components = computeComponents(background, color, backgroundColor, display)
@@ -487,7 +501,7 @@ internal class CssStyleComputer(
         val counterReset = (cascade.winner(CounterReset)?.value as? CssCounterDeclaration)?.raw
         val counterIncrement = (cascade.winner(CounterIncrement)?.value as? CssCounterDeclaration)?.raw
         return ComputedCss(
-            CssBoxComputer(cascade, inherited, fontSize, rootFont).apply(style),
+            CssBoxComputer(cascade, inherited, boxFont, boxRoot).apply(style),
             lineHeight,
             content,
             customProperties,
@@ -501,6 +515,7 @@ internal class CssStyleComputer(
             prefersDark = parent.prefersDark,
             documentDark = parent.documentDark,
             dark = dark,
+            authorFont = authorFont,
         )
     }
 
@@ -592,13 +607,29 @@ internal class CssStyleComputer(
         }
     }
 
-    private fun resolveFontSize(root: Float): Float {
+    // 仅字体相对尺寸需要独立基准。百分比仍交给包含块，自动流宽和浮动列保留正文排版。
+    private fun usesAuthorBox(): Boolean {
+        if (cascade.role == CssBoxRole.Text || display != CssDisplay.Block || inherited.display == CssDisplay.Flex ||
+            inherited.isInlineFlex ||
+            computed(FloatFlow, CssFloat.None, CssFloat.None) != CssFloat.None) return false
+        // 仅单侧自动外边距的标题列与标题共用文字基准，居中的普通容器仍按作者尺寸。
+        if (cascade.role == CssBoxRole.HeadingFrame &&
+            (cascade.winner(MarginLeft, MARGINS.logical[axes.logicalAtPhysical(3)])?.value == CssKeyword.Auto) !=
+            (cascade.winner(MarginRight, MARGINS.logical[axes.logicalAtPhysical(1)])?.value == CssKeyword.Auto)) return false
+        return BOX_DIMENSIONS.any {
+            when ((cascade.winner(it)?.value as? CssMeasure)?.unit) {
+                CssUnit.Em, CssUnit.Rem, CssUnit.Ex, CssUnit.Calc -> true
+                else -> false
+            }
+        }
+    }
+
+    private fun resolveFontSize(base: Float, parentSize: Float, root: Float): Float {
         val declaration = cascade.winner(FontSize)
         val measure = declaration?.value as? CssMeasure
-        if (measure == null) return if (declaration.inherits(FontSize)) inherited.fontSize else baseFontSize
-        // 绝对字号关键字以读者设置的基础字号为比例基准。
-        val reference = if (measure.unit == CssUnit.Number) baseFontSize else inherited.fontSize
-        return measure.length(reference, root).resolveOrNull(reference) ?: inherited.fontSize
+        if (measure == null) return if (declaration.inherits(FontSize)) parentSize else base
+        val reference = if (measure.unit == CssUnit.Number) base else parentSize
+        return measure.length(reference, root).resolveOrNull(reference) ?: parentSize
     }
 
     private fun boxDecorationBreak(property: CssProperty, parentValue: CssBoxDecorationBreak?): CssBoxDecorationBreak? =
@@ -840,7 +871,7 @@ internal class CssStyleComputer(
 
     private fun decorationProperties(color: UInt?): CssDecorationProperties {
         val parentDecoration = inherited.components.decoration
-        val decoration = cascade.boxDecoration(parentDecoration.box, color, fontSize, rootFont)
+        val decoration = cascade.boxDecoration(parentDecoration.box, color, boxFont, boxRoot)
         val thickness = when (val value = cascade.winner(TextDecorationThickness)?.value) {
             CssKeyword.Inherit -> parentDecoration.thickness
             is CssMeasure -> value.elementLength().resolve(fontSize).coerceAtLeast(0f)
@@ -974,7 +1005,11 @@ internal class CssStyleComputer(
             val flexItem = inherited.display == CssDisplay.Flex || inherited.isInlineFlex
             return if (flexItem || property == MarginLeft || property == MarginRight) autoMargin else null
         }
-        return (declaration?.value as? CssMeasure)?.elementLength()
+        val measure = declaration?.value as? CssMeasure ?: return null
+        return when (property) {
+            TextIndent, VerticalAlign, TextUnderlineOffset -> measure.elementLength()
+            else -> measure.length(boxFont, boxRoot)
+        }
     }
 
     private fun parentDimension(property: CssProperty): CssLength? = when (property) {
@@ -1005,6 +1040,11 @@ internal fun CssDeclaration?.inherits(property: CssProperty): Boolean = when (th
     null, CssKeyword.Unset -> property.inherited
     else -> false
 }
+
+private val BOX_DIMENSIONS = listOf(
+    Width, Height, InlineSize, BlockSize, MinWidth, MaxWidth, MinHeight, MaxHeight,
+    MinInlineSize, MaxInlineSize, MinBlockSize, MaxBlockSize,
+)
 
 private data class InsetGroup(val physical: List<CssProperty>, val logical: List<CssProperty>)
 // 显式继承逻辑边时，先按父元素的书写方向读取，再按子元素方向落到物理边。

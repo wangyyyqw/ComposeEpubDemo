@@ -39,6 +39,26 @@ import org.jetbrains.skia.Surface
 
 class BlockImageGeometryTest {
     @Test
+    fun 纯图段落保留行高基线偏移和图片锚点() {
+        fun row(offset: Int) = "<p style='text-align:center;line-height:26px'>" +
+            "<img src='known.png' style='height:12px;vertical-align:${offset}px'/></p>"
+        render(row(0) + row(-2) + "<p>后</p>") { chapter, pages, source ->
+            val page = pages.single()
+            val (first, second) = page.images
+            assertEquals("后", source)
+            assertEquals(source, page.sourceText)
+            assertEquals(52f, page.lines.last().rect.top, .01f)
+            assertEquals(28f, second.contentRect.top - first.contentRect.top, .01f)
+            val index = ChapterCfiIndex(chapter)
+            for (image in page.images) {
+                assertEquals(Size(12f, 12f), image.contentRect.size)
+                assertEquals(110f, image.contentRect.center.x, .01f)
+                assertEquals(assertNotNull(image.cfi), page.hitTest(image.contentRect.center, index)?.cfi)
+            }
+        }
+    }
+
+    @Test
     fun 两组百分比行内图片分别居中且保留边距与独立命中() {
         val image = "<img src='known.png' style='width:20%;margin:3px'/>"
         val row = "<div style='text-align:center'>" + List(4) { image }.joinToString(" ") + "</div>"

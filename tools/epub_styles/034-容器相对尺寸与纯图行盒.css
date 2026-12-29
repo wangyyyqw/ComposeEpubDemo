@@ -1,0 +1,44 @@
+/* 原书 ys 引用 ../Fonts/FZQingKBYSJF-L.TTF，样书用自制字形检验“甲”。 */
+@font-face {
+  font-family: "ys";
+  src: url("Fonts/probe.ttf");
+}
+
+/* 原书 ../Images/背景1.webp 为 1080×2400。复用 025 的同比例背景。 */
+body.intro1 {
+  background-image: url("../025/Images/tide.png");
+  background-size: cover;
+}
+
+p {
+  text-align: justify;
+  duokan-text-indent: 2em;
+  text-indent: 2em;
+  line-height: 130%;
+}
+
+img.emoji {
+  height: .8em;
+  vertical-align: -2px;
+}
+
+div.aaa {
+  width: 18em;
+  border: 1px solid transparent;
+  margin: 40% auto auto;
+  padding: 7px;
+  background-color: #EDE9E0;
+}
+
+div.bbb {
+  border: 1px solid #000;
+  padding: 7px;
+  background-color: #fff;
+}
+
+.bbb p {
+  font-family: "ys";
+  text-align: center;
+  duokan-text-indent: 0em;
+  text-indent: 0em;
+}

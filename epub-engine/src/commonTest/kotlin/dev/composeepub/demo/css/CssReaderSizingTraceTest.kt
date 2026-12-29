@@ -13,6 +13,54 @@ import kotlin.test.assertIs
 
 class CssReaderSizingTraceTest {
     @Test
+    fun 容器先按书内字号居中再将阅读字号用于段落() {
+        val source = chapter("""
+            section { width:18em; padding:7px; border:1px solid transparent; margin:40% auto auto }
+            div { border:1px solid; padding:7px }
+            p { font-family:ys; line-height:130% }
+        """, node("section", null, node("div", null, node("p", null, EpubText("正文")))))
+        for (size in listOf(16f, 20f, 24f)) {
+            val panel = prepare(source, size).child(0).child(0)
+            val style = panel.style
+            val width = style.resolveBoxWidth(364f)
+            assertEquals(288f, width)
+            val edges = style.resolveBlockMargins(364f, width + 16f, replaced = false)
+            assertEquals(30f, edges.left.value)
+            assertEquals(30f, edges.right.value)
+            assertEquals(145.6f, edges.top.resolve(364f), .001f)
+            val text = panel.child(0).child(0).style
+            assertEquals(size, text.fontSize)
+            assertEquals(size * 1.3f, text.lineHeight!!, .001f)
+            assertEquals(listOf("ys"), text.fontFamilies)
+        }
+    }
+
+    @Test
+    fun 居中容器不因标题或正文顺序变化而改变宽度() {
+        val source = chapter("section { inline-size:15em; margin-inline:auto }",
+            node("section", null, node("h2", null, EpubText("标题")), node("p", null, EpubText("正文"))),
+            node("section", null, node("p", null, EpubText("正文"))))
+        val body = prepare(source, 20f).child(0)
+        for (index in 0..1) assertEquals(240f, body.child(index).style.resolveBoxWidth(364f))
+    }
+
+    @Test
+    fun 嵌套容器的相对尺寸使用作者父级和根字号() {
+        val source = chapter("""
+            html { font-size:125% } article { font-size:.75em }
+            div { width:calc(10em + 1rem); max-width:12em; padding:1em; border:.2em solid; margin:1em auto }
+            p { font-size:1.2em }
+        """, node("article", null, node("div", null, node("p", null, EpubText("正文")))))
+        val box = prepare(source, 24f).child(0).child(0).child(0)
+        assertEquals(170f, box.style.resolveBoxWidth(400f))
+        assertEquals(180f, box.style.maxWidth!!.value)
+        assertEquals(15f, box.style.padding.left.value)
+        assertEquals(15f, box.style.margin.top.value)
+        assertEquals(3f, box.style.border.left.width)
+        assertEquals(27f, box.child(0).style.fontSize, .001f)
+    }
+
+    @Test
     fun 固定字号和基于该字号的相对宽度不随阅读字号变化() {
         val source = chapter("""
             .panel { width:280px }

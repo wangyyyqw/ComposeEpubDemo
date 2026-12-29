@@ -170,6 +170,8 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 - 分页模式沿用墨屿的整页背景规则。`html` 背景按整张纸定位和绘制，包含阅读边距及安全区。`html` 透明且无背景图时，`body` 背景传播到根，只绘制一次。纸面的中心与正文高度、空段落和根盒边距无关。`background-size: 100%` 按纸宽等比缩放，若图片高于纸面，超出部分按 `background-position` 裁剪。
 - 未传播的 `body` 与普通元素遵循 Chrome 的盒模型。`background-origin` 决定定位区域，`background-clip` 决定绘制范围，百分比内边距按包含块宽度计算。固定背景按视口定位。参见 [CSS 背景定位与裁剪](https://www.w3.org/TR/css-backgrounds-3/#background-origin)。
 - 阅读字号、行高和段距提供缺省值。作者的固定像素保持原值，百分比、em、rem 和 calc() 按层叠结果计算。内容超出版心时按正常规则分页。
+- 普通块容器以书内字号计算字体相对宽高、尺寸限制和相应的边框、内外边距。阅读器的书内初始字号为 16px，作者声明的根字号和嵌套字号参与计算。文字按阅读字号排版，保留内嵌字体和相对行高。百分比外边距仍以包含块宽度为基准，左右自动外边距平分外框之外的可用空间。
+- 段落中只有一张行内图时，文字基线、行高和图片的 `vertical-align` 一起决定行盒高度。图高小于行高时仍保留行内空间。块级图、缺图占位、多看出血图和依赖自动外边距的独立图沿用各自的布局。
 - 文件名、类名、图像比例、标题层级、字数、卡片结构、封面元数据与同目录的窄图均不能单独指定版式。普通 SVG、连续图片及 Flex 项遵循各自的 CSS 盒模型。
 - 重排章节中，`h1` 至 `h6` 包裹的独立竖图可按悬浮封面显示。首个书脊项可用图片的 `alt="封面"` 等语义标明封面。分卷封面需由标题的 `title`、`epub:type` 或 `role="doc-cover"` 标明。原图宽高比不超过 0.9，除首章标注的封面外，短边至少 600 像素。带有正文、图注、链接、装饰或受限尺寸的图片保留原排版。
 - 独立 SVG 仅含一张占满视框的竖图时，按章节路径解析 `href` 或 `xlink:href`，与 OPF 中 EPUB 3 的 `cover-image` 或 EPUB 2 的 `meta name="cover"` 所指资源匹配。匹配后复用悬浮封面效果，允许外层 SVG 的 `preserveAspectRatio="none"`，以原图宽高比绘制前景。书架扫描所得的回退图、其他目录的同名图、带偏移、裁切或叠图的 SVG 仍按普通文流排版。
@@ -224,6 +226,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 031 | 独立单图整页等比居中 · [CSS](tools/epub_styles/031-独立单图整页等比居中.css) · [HTML](tools/epub_styles/031-独立单图整页等比居中.html) | 无书脊扩展声明。Flex 内的单图在 360×800 纸面上完整铺满，在 400×800 纸面上左右各留 20px。页眉页脚隐藏，图片不变形。 |
 | 032 | 标题包裹的悬浮封面 · [CSS](tools/epub_styles/032-标题包裹的悬浮封面.css) · [HTML](tools/epub_styles/032-标题包裹的悬浮封面.html) | 标题声明封面语义。360×800 纸面上前景宽 306px，水平、垂直居中，四周可见全屏模糊衬底，带圆角和阴影，隐藏阅读状态栏。 |
 | 033 | OPF 声明的 SVG 悬浮封面 · [CSS](tools/epub_styles/033-OPF声明的SVG悬浮封面.css) · [HTML](tools/epub_styles/033-OPF声明的SVG悬浮封面.html) | 600×800 视框引用 700×960 的声明封面。360×800 纸面上前景约 306×420，背景模糊铺满，隐藏阅读信息。对照 018 的普通 SVG。 |
+| 034 | 容器相对尺寸与纯图行盒 · [CSS](tools/epub_styles/034-容器相对尺寸与纯图行盒.css) · [HTML](tools/epub_styles/034-容器相对尺寸与纯图行盒.html) | 364px 版心中，18em 内容宽 288px，外框宽 304px，左右各 30px，上距 145.6px。正文从 16px 放大到 20px 后由三行变四行，星饰高 16px，各占 26px 行盒。背景等比覆盖。 |
 
 ### 回归与对照采集
 
