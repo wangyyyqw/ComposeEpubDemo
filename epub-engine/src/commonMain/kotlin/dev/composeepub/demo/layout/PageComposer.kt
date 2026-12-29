@@ -150,7 +150,7 @@ private class CollapsedCellEdges {
 
 private class PositionedPlacement(val event: PreparedPositioned, val staticTop: Float, val order: Int)
 private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false,
-    val order: Int = 0, val publication: Boolean = false)
+    val order: Int = 0, val publication: Boolean = false, val bannerBleed: CssBleed? = null)
 private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
 /** 正式竖排片：绘制范围和块leading/trailing分开，分页累加由提交器统一处理。 */
 private data class PreparedSlice(val columns: List<MeasuredLine>, val height: Float,
@@ -1050,6 +1050,17 @@ internal class PageComposer(
         return if (edges.bottom) block.band.paper.bottom - height else placed
     }
 
+    /** 章首通栏图下的纯色背景跟随图片延伸，正文和边框仍按原盒排版。 */
+    private fun bleedBannerBackdrop(rect: Rect) {
+        val active = activeBands.lastOrNull {
+            it.band.color != null || it.band.backgroundImage != null || it.band.gradient != null
+        } ?: return
+        val band = active.band
+        if (active.box.node.style.hasDeclaredBleed || !band.canExtendBehindBanner(rect, width)) return
+        val range = draft.bands[band] ?: return
+        draft.bands[band] = range.copy(bannerBleed = bannerEdges)
+    }
+
     /** 页顶开始且恰好铺满页高、允许溢出可见的容器内，尾部图片在页底裁切而不另起一页。 */
     private fun pageFillingOverflowContainer(): Boolean = activeBands.any { active ->
         val box = active.box
@@ -1081,6 +1092,7 @@ internal class PageComposer(
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
         val contentRect = Rect(Offset(x, top), image.size)
+        if (first && edges == bannerEdges) bleedBannerBackdrop(contentRect)
         val layoutRect = Rect(x, top, x + layoutWidth, top + image.size.height)
         val order = draft.nextOrder()
         if (block != null && (node.style.transforms.isEmpty() || edges.any)) {
@@ -2275,7 +2287,8 @@ internal class PageComposer(
                     band.ownerGroupId, range.order, band.mixBlendMode,
                     scrollRects[band]?.translate(shift),
                     backgroundBox = band.backgroundBox?.slice(range.starts || clone, range.ends || clone),
-                    bleed = band.decorationBleed(base, width, height, range.starts && range.ends, band.backgroundBleed),
+                    bleed = range.bannerBleed?.takeIf { range.starts && range.ends }
+                        ?: band.decorationBleed(base, width, height, range.starts && range.ends, band.backgroundBleed),
                     marginEdges = band.marginEdges(base, width),
                 )
             }

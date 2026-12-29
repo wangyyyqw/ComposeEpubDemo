@@ -520,8 +520,8 @@ internal class BookFonts(
         sequence.mapIndexed { index, name ->
             val key = name.lowercase()
             val book = applicationFonts == null || (index < names.size && names[index].lowercase() in bookFamilies)
-            // 后备列表里的通用黑体不能被映射后的空别名跳过，否则会先加载应用追加的宋体。
-            if (index > 0 && !book && key == "builtin_hei" && names.getOrNull(index).equals("sans-serif", true) &&
+            // 作者列出的苹方等黑体别名和 sans-serif 共用系统黑体，不能被追加的应用宋体抢先。
+            if (index in 1 until names.size && !book && key == "builtin_hei" &&
                 applicationFonts?.faces?.none { it.family.equals(key, true) } == true
             ) return@mapIndexed RequestedFontFamily("sans-serif", FontSourceDomain.Application, FontFamily.SansSerif)
             RequestedFontFamily(key, if (book) FontSourceDomain.Book else FontSourceDomain.Application,

@@ -18,6 +18,7 @@ import kotlin.math.abs
 
 internal val noBleed = defaultBleed
 internal val allEdges = CssBleed(left = true, right = true, top = true, bottom = true)
+internal val bannerEdges = CssBleed(left = true, right = true, top = true)
 
 /** 固定满屏底图与独立标题框共用整纸，带有后续正文的章节仍按阅读区排版。 */
 internal fun StyledElement.isVolumeOpening(): Boolean {
@@ -52,12 +53,20 @@ internal fun PageBand.backgroundRect(rect: Rect, whole: Boolean): Rect {
     if (!openingHeading || !whole || rect.top >= 0f || rect.top <= paper.top ||
         rect.left > paper.left || rect.right < paper.right || margin.top.resolve(paper.width) >= 0f ||
         margin.left.resolve(paper.width) >= 0f || margin.right.resolve(paper.width) >= 0f) return rect
-    if (color?.alpha != 1f || gradient != null || backgroundImage != null || backgroundBox != null ||
-        borderImage != null || border != null && border.horizontal + border.vertical > 0f ||
-        opacity != 1f || transforms.isNotEmpty() || clipPath != null || filters.isNotEmpty() ||
-        backdropFilters.isNotEmpty() || stretchBorders.isNotEmpty()) return rect
-    return rect.copy(top = paper.top)
+    return if (hasPlainBackdrop) rect.copy(top = paper.top) else rect
 }
+
+private val PageBand.hasPlainBackdrop: Boolean
+    get() = color?.alpha == 1f && gradient == null && backgroundImage == null && backgroundBox == null &&
+        borderImage == null && (border == null || border.horizontal + border.vertical == 0f) &&
+        opacity == 1f && transforms.isEmpty() && clipPath == null && filters.isEmpty() &&
+        backdropFilters.isEmpty() && stretchBorders.isEmpty()
+
+/** 正文图可能在分页后才解码，按实际贴边范围判断，不依赖位图或透明通道。 */
+internal fun PageBand.canExtendBehindBanner(image: Rect, viewportWidth: Int): Boolean =
+    hasPlainBackdrop && !clipOverflow && !backgroundBleed.any &&
+        left <= .01f && left + width >= viewportWidth - .01f &&
+        image.top <= paper.top + .01f && image.left <= paper.left + .01f && image.right >= paper.right - .01f
 
 internal fun PageBand.decorationBleed(
     rect: Rect, width: Int, height: Int, whole: Boolean, bleed: CssBleed = this.bleed,

@@ -190,6 +190,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 010 | 块级书籍简介卡片 · [CSS](tools/epub_styles/010-块级书籍简介卡片.css) · [HTML](tools/epub_styles/010-块级书籍简介卡片.html) | 364 × 715、阅读字号 16、20、21 时完整显示一页。独立简介页不叠加 body 固定上下内边距，百分比内边距保留。标题 32px、简介 17px，封面按两层 70% 宽度等比缩放。高度 500 时只在首尾闭合圆角，页缝保留侧边，显式 `box-decoration-break: clone` 仍逐页闭合。 |
 | 011 | 全屏背景卷首页 · [CSS](tools/epub_styles/011-全屏背景卷首页.css) · [HTML](tools/epub_styles/011-全屏背景卷首页.html) | 384 × 853、字号 20。固定底图按 `cover` 等比铺满，独立标题框按 `contain` 居中，保留注音、1.1em 标题和 0.6em 副标题。副标题同行，点状分隔线高 1px，隐藏阅读页脚。带后续正文的章节沿用正文区域。 |
 | 012 | 标题包裹的独立封面 · [CSS](tools/epub_styles/012-标题包裹的独立封面.css) · [HTML](tools/epub_styles/012-标题包裹的独立封面.html) | 首章 `h1` 至 `h6` 内仅有 `alt="封面"` 的竖图时，即使图片小于 600px、路径与 OPF 封面不同，也按独立封面显示。合集第 012 章用 `h1 class="cover"` 标记分册封面。384 × 853 下背景铺满，前景宽度为整纸的 85%，等比居中，无标题留白和阅读页脚。含图注或链接时保留正文排版。 |
+| 013 | 透明头图出血与引文字体 · [CSS](tools/epub_styles/013-透明头图出血与引文字体.css) · [HTML](tools/epub_styles/013-透明头图出血与引文字体.html) | `qrbleed: left top right` 沿用多看三边出血规则。纸宽 384px 时，720 × 254 透明图等比显示为 384 × 135.5px，纯色背景贴顶、贴左右，底边随引文结束。文字保留版心和 2em 缩进，优先使用书内楷体，缺失时按作者字体顺序回退。 |
 
 ### 回归与对照采集
 

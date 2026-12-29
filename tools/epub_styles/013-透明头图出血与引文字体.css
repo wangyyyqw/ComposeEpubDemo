@@ -1,0 +1,14 @@
+body {
+  line-height: 1.8;
+  font-size: 16px;
+}
+
+.quotation {
+  font-family: "汉仪楷体", "ETrump KaiTi", "方正仿宋", "FZFSJW--GB1-0", "PingFang SC", -apple-system, "SF UI Text", "Lucida Grande", STheiti, "Microsoft YaHei", sans-serif;
+  text-indent: 2em;
+  text-align: justify;
+}
+
+.bleed-pic {
+  qrbleed: left top right;
+}

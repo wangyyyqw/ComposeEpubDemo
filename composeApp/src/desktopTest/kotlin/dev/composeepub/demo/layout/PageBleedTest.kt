@@ -18,6 +18,7 @@ import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.epub.withEpubArchiveFile
 import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
@@ -47,6 +48,47 @@ class PageBleedTest {
     private val banner = "<div><img src='banner.png'/></div>"
     private val css = "div{text-align:center;duokan-bleed:lefttopright}img{width:100%}"
     private lateinit var index: ChapterCfiIndex
+
+    @Test
+    fun 章首透明出血图带出纯色底且引文仍在版心() {
+        val body = """<section><div style="background-color:#D0CAE9">
+            <p class="bleed-pic"><img src="banner.png" alt=""
+                style="max-width:720px;max-height:254px;width:769px;height:271.457px"/></p>
+            <p class="quotation">“这是引文。”</p></div></section>"""
+        val styles = """.bleed-pic{margin:1em 0;qrbleed:left top right}
+            .quotation{font-family:"汉仪楷体","PingFang SC",sans-serif;text-indent:2em;text-align:justify}"""
+        val size = IntSize(720, 254)
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f, paragraphSpacing = 10f)
+        val page = pages(body, styles, reader = reader, deferredSize = size).single()
+        val rect = page.images.single().contentRect
+        assertEquals(paper.topLeft, rect.topLeft)
+        assertEquals(paper.width, rect.width, .01f)
+        assertEquals(254f / 720f, rect.height / rect.width, .001f)
+        val line = page.lines.single()
+        assertEquals(40f, line.rect.left, .01f)
+        assertEquals(rect.bottom + 20f, line.rect.top, .1f)
+        assertFalse(page.fullPageArtwork)
+        pixels(page) { color ->
+            assertEquals(Color(0xFFD0CAE9), color(0, 0))
+            assertEquals(Color(0xFFD0CAE9), color(239, 40))
+            assertEquals(Color.White, color(20, 200))
+        }
+        val normal = pages(body, "$styles .bleed-pic{duokan-bleed:none}", reader = reader, deferredSize = size).single()
+        assertFalse(normal.hasBleed)
+        assertEquals(216f, normal.images.single().contentRect.width, .01f)
+        pixels(normal) { color -> assertEquals(Color.White, color(0, 0)) }
+    }
+
+    @Test
+    fun 页中插图与带边框的面板不扩展底色() {
+        val body = """<div><p class="banner"><img src="banner.png"/></p><p>引文</p></div>"""
+        val styles = ".banner{qrbleed:left top right}img{width:100%}div{background:red}"
+        val later = pages("<p>序</p>$body", styles).single()
+        assertFalse(later.backgrounds.single().bleed.any)
+        assertTrue(later.images.single().contentRect.top >= later.lines.first().rect.bottom)
+        val framed = pages(body, "$styles div{border-top:1px solid blue}").single()
+        assertFalse(framed.backgrounds.single().bleed.any)
+    }
 
     @Test
     fun 独立卷首按整纸排版且分隔线尊重作者覆盖() {
@@ -564,7 +606,7 @@ class PageBleedTest {
 
     private fun pages(
         body: String, styles: String, bounds: Rect = paper,
-        reader: CssReaderStyle? = null,
+        reader: CssReaderStyle? = null, deferredSize: IntSize? = null,
     ): List<ReaderPage> {
         val css = "html,body,div,h1,p,section,img{margin:0;padding:0} $styles"
         lateinit var result: List<ReaderPage>
@@ -574,7 +616,9 @@ class PageBleedTest {
             val styled = prepareStyledChapter(chapter, 16f, null, reader, book::readResource, null, {},
                 CssViewport(IntSize(216, 344)))
             result = paginateChapterWithImageMetadata(chapter, styled.root, 216, 344, measurer,
-                checkCancellation = {}, paperBounds = bounds, layoutContract = ChapterLayoutContract.FrozenPublication) { tile }
+                checkCancellation = {}, paperBounds = bounds, layoutContract = ChapterLayoutContract.FrozenPublication,
+                imageMetadataFor = { path -> deferredSize?.let { EpubImageMetadata(path, true, true, it) } },
+            ) { if (deferredSize == null) tile else null }
         }
         return result
     }

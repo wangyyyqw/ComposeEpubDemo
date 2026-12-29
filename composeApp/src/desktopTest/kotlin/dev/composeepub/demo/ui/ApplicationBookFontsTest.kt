@@ -339,6 +339,32 @@ class ApplicationBookFontsTest {
     }
 
     @Test
+    fun 引文首选楷体缺失时按作者顺序使用黑体别名() {
+        val names = listOf("汉仪楷体", "ETrump KaiTi", "方正仿宋", "FZFSJW--GB1-0", "PingFang SC")
+        val fixture = ApplicationFontTracker()
+        val lease = fixture.fonts.chapterLease(applicationChapter()) { null }
+        try {
+            assertSame(FontFamily.SansSerif, lease.resolve(names))
+            assertSame(FontFamily.SansSerif, lease.resolve(names + listOf("Microsoft YaHei", "sans-serif")))
+            assertEquals("汉仪楷体", lease.resolutions.first().requested.first())
+            assertEquals(0, fixture.loads)
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
+    fun 书内楷体可用时优先于后备黑体() {
+        val fixture = ApplicationFontTracker()
+        val lease = fixture.fonts.chapterLease(applicationChapter("汉仪楷体")) {
+            EpubFont(it, "font/ttf", applicationSfnt(2))
+        }
+        try {
+            val family = lease.resolve(listOf("汉仪楷体", "PingFang SC", "sans-serif"))
+            assertEquals(FontFamily(ApplicationTestFont(2, FontWeight.Normal, FontStyle.Normal)), family)
+            assertEquals(1, fixture.loads)
+        } finally { lease.close(); fixture.fonts.close() }
+    }
+
+    @Test
     fun `正文首选字体缺失时通用黑体优先于应用追加的宋体`() {
         val fixture = ApplicationFontTracker()
         val lease = fixture.fonts.chapterLease(applicationChapter()) { null }

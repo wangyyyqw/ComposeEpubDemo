@@ -106,7 +106,8 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
     "float" to FloatFlow, "page-break-before" to BreakBefore, "page-break-after" to BreakAfter,
     "page-break-inside" to BreakInside, "border-image-source" to BorderImage,
     "-webkit-text-fill-color" to WebkitTextFillColor,
-    "-webkit-backdrop-filter" to WebkitBackdropFilter, "-duokan-bleed" to DuokanBleed,
+    "-webkit-backdrop-filter" to WebkitBackdropFilter,
+    "-duokan-bleed" to DuokanBleed, "qrbleed" to DuokanBleed,
     "font-variant" to FontVariantCaps,
 )
 
