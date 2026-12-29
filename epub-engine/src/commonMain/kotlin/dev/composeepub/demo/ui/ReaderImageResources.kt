@@ -249,7 +249,7 @@ internal class ReaderImageResources(
         val path = attrs["src"] ?: attrs["xlink:href"] ?: attrs["href"] ?: attrs["data"] ?: return null
         val archive = resolveEpubImageForDisplay(chapter.path, path, chapter.resourcePaths)
             as? EpubImageReference.Archive ?: return null
-        val paperWidth = paper?.width?.takeIf { decision.mode == FullPageImageDecisionMode.CssFullPage }
+        val paperWidth = paper?.width?.takeIf { decision.mode.standalone }
         val width = sampleFullPage?.let {
             ceil((paperWidth ?: viewport.width.toFloat()) * devicePixelRatio).toInt().coerceAtLeast(1)
         }

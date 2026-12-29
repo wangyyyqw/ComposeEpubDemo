@@ -1,0 +1,14 @@
+body {
+  line-height: 1.8;
+  font-size: 16px;
+}
+
+/* 与原书一致，以下两条规则均未匹配页面元素。图片不声明宽高。 */
+.frontCover {
+  qrfullpage: 1;
+  text-align: center;
+}
+
+.qqreader-fullimg {
+  qrfullpage: 1;
+}

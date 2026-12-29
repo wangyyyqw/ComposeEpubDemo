@@ -1,17 +1,21 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
+import dev.composeepub.demo.css.CssObjectFit
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.hasCssToken
+import dev.composeepub.demo.css.objectFit
 import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubLayoutType
@@ -24,7 +28,11 @@ internal data class FullPageImageDecision(
     val fill: Boolean = false,
 )
 
-internal enum class FullPageImageDecisionMode { FixedLayout, ExplicitOpfFlag, CssFullPage }
+internal enum class FullPageImageDecisionMode {
+    FixedLayout, ExplicitOpfFlag, CssFullPage, FloatingCover;
+
+    val standalone get() = this == CssFullPage || this == FloatingCover
+}
 
 internal enum class FullPageImageAlignment { Center, Left, Right }
 
@@ -38,7 +46,7 @@ internal data class FullPageImageAnalysis(
     val hasSingleImage: Boolean get() = imageCount == 1 && image != null
 }
 
-/** 固定版与多看声明优先。普通重排章节仅接管 CSS 明确铺满的独立单图。 */
+/** 固定版与多看声明优先。普通重排章节只检查独立图片的尺寸声明和封面语义。 */
 internal fun decideFullPageImage(
     chapter: EpubChapter,
     styledRoot: StyledElement,
@@ -51,7 +59,7 @@ internal fun decideFullPageImage(
     val mode = when {
         fixedLayout -> FullPageImageDecisionMode.FixedLayout
         properties.fullScreen || properties.fitWindow -> FullPageImageDecisionMode.ExplicitOpfFlag
-        layout == EpubLayoutType.Reflow -> return styledRoot.cssFullPageImage()
+        layout == EpubLayoutType.Reflow -> return styledRoot.standaloneImage(chapter.spineIndex)
         else -> return null
     }
     val visibleOnly = fixedLayout || properties.interactiveFullScreen
@@ -75,20 +83,53 @@ internal fun decideFullPageImage(
 
 private val fullSize = CssLength(100f, CssLengthUnit.Percent)
 private val zeroInsets = CssInsets()
+private val coverContainers = setOf("html", "body", "section", "div", "p", "span", "figure") + HEADINGS
+private val coverSeparators = Regex("""[\s_.-]+""")
+private val coverLabel = Regex(
+    """(?:(?:x|vol(?:ume)?|book|part|section)?\d+)?(?:inner|front|volume|book|part)?""" +
+        """(?:cover(?:page|image)?|titlepage|封面|内封|卷封|扉页)\d*|.*(?:内封|卷封|分册封面|扉页|第.+[卷册]封面)""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun String?.isCoverLabel() = this != null && coverLabel.matches(replace(coverSeparators, ""))
+
+private fun StyledElement.isFirstCover(index: Int) = index == 0 && attributes["alt"].isCoverLabel()
+
+private fun StyledElement.isMarkedCoverHeading() = attributes["title"].isCoverLabel() ||
+    attributes["epub:type"].isCoverLabel() || attributes["role"].hasCssToken("doc-cover")
+
+/** 首章明确标注的封面可能只有低分辨率版本，其余卷封须为大图。始终检查采样前的尺寸。 */
+internal fun FullPageImageDecision.acceptsCoverSize(size: IntSize, index: Int): Boolean =
+    size.width <= size.height * .9 && (image.isFirstCover(index) || minOf(size.width, size.height) >= 600)
 
 /** 只沿唯一可见内容向下查找，遇到混排、生成内容或交互元素立即保留原文流。 */
-private fun StyledElement.cssFullPageImage(): FullPageImageDecision? {
+private fun StyledElement.standaloneImage(index: Int): FullPageImageDecision? {
     var node = this
+    var heading: StyledElement? = null
+    var simple = true
     while (node.tag != "img") {
         if (!node.isPlainImageContainer()) return null
+        if (node.tag in HEADINGS) {
+            if (heading != null) return null
+            heading = node
+        }
+        simple = simple && node.tag in coverContainers && node.style.position == CssPosition.Static &&
+            node.style.writingMode == CssWritingMode.HorizontalTb
         node = node.onlyVisibleChild() ?: return null
     }
     val attrs = node.attributes
     if (attrs["src"].isNullOrBlank() || "width" in attrs || "height" in attrs || node.isZhangyueNote()) return null
     val style = node.style
-    if (style.width != fullSize || style.height != fullSize || style.position != CssPosition.Static) return null
-    if (!node.allowsFullPageImage()) return null
-    return FullPageImageDecision(node, true, FullPageImageAlignment.Center, FullPageImageDecisionMode.CssFullPage)
+    if (style.position != CssPosition.Static || !node.allowsFullPageImage()) return null
+    val mode = when {
+        style.width == fullSize && style.height == fullSize && (heading == null || heading.style.margin == zeroInsets) ->
+            FullPageImageDecisionMode.CssFullPage
+        simple && heading != null && (node.isFirstCover(index) || heading.isMarkedCoverHeading()) &&
+            (style.width == null || style.width == fullSize) && (style.height == null || style.height == fullSize) &&
+            style.objectFit != CssObjectFit.Cover -> FullPageImageDecisionMode.FloatingCover
+        else -> return null
+    }
+    return FullPageImageDecision(node, true, FullPageImageAlignment.Center, mode)
 }
 
 private fun StyledElement.onlyVisibleChild(): StyledElement? {
@@ -115,12 +156,15 @@ private fun StyledElement.isPlainImageContainer(): Boolean {
 private fun StyledElement.allowsFullPageImage(): Boolean {
     if (style.display == CssDisplay.None || style.visibility != CssVisibility.Visible || style.float != CssFloat.None) return false
     if ("onclick" in attributes || "usemap" in attributes || "data-duokan-track" in attributes) return false
+    // 标题的默认上下外边距不限制封面宽度，普通图片及容器仍保留四边约束。
+    val margin = style.margin
+    if (margin != zeroInsets && (tag !in HEADINGS || margin.left != zeroInsets.left || margin.right != zeroInsets.right)) return false
     return !style.constrainsPageImage() && !style.hasImageDecoration()
 }
 
 private fun CssStyle.constrainsPageImage(): Boolean =
     minWidth != null || minHeight != null || maxHeight != null || maxWidth != null && maxWidth != fullSize ||
-        margin != zeroInsets || padding != zeroInsets || border.horizontal > 0f || border.vertical > 0f
+        padding != zeroInsets || border.horizontal > 0f || border.vertical > 0f
 
 private fun CssStyle.hasImageDecoration(): Boolean =
     opacity != 1f || transforms.isNotEmpty() || filters.isNotEmpty() || backdropFilters.isNotEmpty() ||

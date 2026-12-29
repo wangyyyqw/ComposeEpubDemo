@@ -170,7 +170,9 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 - 分页模式沿用墨屿的整页背景规则。`html` 背景按整张纸定位和绘制，包含阅读边距及安全区。`html` 透明且无背景图时，`body` 背景传播到根，只绘制一次。纸面的中心与正文高度、空段落和根盒边距无关。`background-size: 100%` 按纸宽等比缩放，若图片高于纸面，超出部分按 `background-position` 裁剪。
 - 未传播的 `body` 与普通元素遵循 Chrome 的盒模型。`background-origin` 决定定位区域，`background-clip` 决定绘制范围，百分比内边距按包含块宽度计算。固定背景按视口定位。参见 [CSS 背景定位与裁剪](https://www.w3.org/TR/css-backgrounds-3/#background-origin)。
 - 阅读字号、行高和段距提供缺省值。作者的固定像素保持原值，百分比、em、rem 和 calc() 按层叠结果计算。内容超出版心时按正常规则分页。
-- 文件名、图像比例、标题层级、字数、卡片结构、封面元数据与同目录的窄图都不指定版式。普通 SVG、连续图片及 Flex 项遵循各自的 CSS 盒模型。
+- 文件名、类名、图像比例、标题层级、字数、卡片结构、封面元数据与同目录的窄图均不能单独指定版式。普通 SVG、连续图片及 Flex 项遵循各自的 CSS 盒模型。
+- 悬浮封面只接管重排章节中由 `h1` 至 `h6` 包裹的独立竖图。首个书脊项可用图片的 `alt="封面"` 等语义标明封面。分卷封面需由标题的 `title`、`epub:type` 或 `role="doc-cover"` 标明。原图宽高比不超过 0.9，除首章标注的封面外，短边至少 600 像素。带有正文、图注、链接、装饰或受限尺寸的图片保留原排版。
+- 封面按整屏尺寸等比适配后缩放至 85% 并居中。背景使用同一张图片居中裁切、模糊铺满，前景保留原图比例并添加圆角和阴影。该页隐藏阅读信息，其他页沿用阅读设置。
 - 重排章节只有一张可见的 `img`，且作者 CSS 同时指定 `width: 100%` 和 `height: 100%` 时，沿用墨屿的单图铺页规则。图片按整张纸等比居中显示，包含安全区和阅读边距，即使原书写了 `object-fit: fill` 也不拉伸。图片和纸面比例不同会在两侧或上下对称留白。该页隐藏阅读页眉、页脚与设备信息，翻到普通页后沿用原设置。
 - 单图铺页不依赖章节位置、书名、类名或图片文件名。混排正文、图集、链接、HTML 宽高属性、受限容器、装饰和缺图保留普通排版。只指定图片宽度时，仍按版心自适应。显式版式优先。
 - 多看保留出血、图集、音频、全屏与窗口适配。只有多看全屏参与窄版选择。EPUB 全书版式读取 `rendition:layout`，书脊项的 `rendition:layout-pre-paginated` 或 `rendition:layout-reflowable` 优先。固定版沿用已有单图绘制能力，复杂固定版仍有局限。参见 [EPUB 3.3 版式声明](https://www.w3.org/TR/epub-33/#layout)。
@@ -199,7 +201,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 009 | 单图扉页 · [CSS](tools/epub_styles/009-单图扉页.css) · [HTML](tools/epub_styles/009-单图扉页.html) | 保留正文边距与作者的 5pt 外边距。图片按包含块宽度等比显示，图像尺寸和长宽比不触发整页。 |
 | 010 | 块级书籍简介卡片 · [CSS](tools/epub_styles/010-块级书籍简介卡片.css) · [HTML](tools/epub_styles/010-块级书籍简介卡片.html) | 保留 body 上下内边距和自动左右外边距，标题 32px、简介 17px。按可用高度分页，分片遵循作者的 box-decoration-break。 |
 | 011 | 全屏背景卷首页 · [CSS](tools/epub_styles/011-全屏背景卷首页.css) · [HTML](tools/epub_styles/011-全屏背景卷首页.html) | 根背景按 cover 覆盖纸面。标题框按版心布局，保留注音、1.1em 标题、0.6em 副标题及 1px 分隔线。 |
-| 012 | 标题包裹的独立封面 · [CSS](tools/epub_styles/012-标题包裹的独立封面.css) · [HTML](tools/epub_styles/012-标题包裹的独立封面.html) | 保留 h1 的盒模型。封面类名、替代文字和图片路径都不改变图片的版式或阅读信息。 |
+| 012 | 标题包裹的独立封面 · [CSS](tools/epub_styles/012-标题包裹的独立封面.css) · [HTML](tools/epub_styles/012-标题包裹的独立封面.html) | 非首章，只有类名和图片替代文字。保留 h1 的盒模型和阅读信息，与 032 对照。 |
 | 013 | 透明头图出血与引文字体 · [CSS](tools/epub_styles/013-透明头图出血与引文字体.css) · [HTML](tools/epub_styles/013-透明头图出血与引文字体.html) | `qrbleed: left top right` 沿用多看三边出血规则。纸宽 384px 时，720 × 254 透明图等比显示为 384 × 135.5px，纯色背景贴顶、贴左右，底边随引文结束。文字保留版心和 2em 缩进，优先使用书内楷体，缺失时按作者字体顺序回退。 |
 | 014 | 全屏背景书籍简介 · [CSS](tools/epub_styles/014-全屏背景书籍简介.css) · [HTML](tools/epub_styles/014-全屏背景书籍简介.html) | 根背景与局部遮罩分别按画布和元素盒绘制。Flex 在版心布局，保留作者 1.1 倍行高、图片比例及 33 MiB 测试字体的“甲”字形。 |
 | 015 | 连续图片独立扉页 · [CSS](tools/epub_styles/015-连续图片独立扉页.css) · [HTML](tools/epub_styles/015-连续图片独立扉页.html) | 连续图片按原顺序进入文流，保留 1em 外边距、100% 宽度和各自的 CFI。只在空间不足或作者指定时换页。 |
@@ -219,6 +221,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 029 | 根背景定位与画布绘制 · [CSS](tools/epub_styles/029-根背景定位与画布绘制.css) · [HTML](tools/epub_styles/029-根背景定位与画布绘制.html) | 透明根元素承接 body 背景。360×920 纸面上，图片等比缩放至 360×800，上下各留 60px。空段落和段距不影响居中。 |
 | 030 | 整页根背景与普通盒背景 · [CSS](tools/epub_styles/030-整页根背景与普通盒背景.css) · [HTML](tools/epub_styles/030-整页根背景与普通盒背景.html) | html 的竖图按纸宽等比居中。body 的白色底仅覆盖自身内边距盒。子块的蓝色渐变仅占内容盒右半边，四周浅色内边距等宽。 |
 | 031 | 独立单图整页等比居中 · [CSS](tools/epub_styles/031-独立单图整页等比居中.css) · [HTML](tools/epub_styles/031-独立单图整页等比居中.html) | 无书脊扩展声明。Flex 内的单图在 360×800 纸面上完整铺满，在 400×800 纸面上左右各留 20px。页眉页脚隐藏，图片不变形。 |
+| 032 | 标题包裹的悬浮封面 · [CSS](tools/epub_styles/032-标题包裹的悬浮封面.css) · [HTML](tools/epub_styles/032-标题包裹的悬浮封面.html) | 标题声明封面语义。360×800 纸面上前景宽 306px，水平、垂直居中，四周可见全屏模糊衬底，带圆角和阴影，隐藏阅读状态栏。 |
 
 ### 回归与对照采集
 

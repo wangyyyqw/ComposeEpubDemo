@@ -37,7 +37,7 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
-    fun 首章标题内的图片保留普通布局() {
+    fun 首章标题包裹的独立封面保留原图比例并按整纸缩放居中() {
         val art = EpubElement("img", mapOf("src" to "art.jpg", "alt" to "封面"), emptyList())
         val heading = EpubElement("h1", emptyMap(), listOf(art))
         val frame = EpubElement("div", mapOf("data-wr-bd" to "1"), listOf(heading))
@@ -46,18 +46,30 @@ class FullPageImagePaginationTest {
         val book = chapter(listOf(section, script), stylesheet = "body{line-height:1.8;font-size:16px}").copy(
             resourcePaths = EpubResourcePaths(listOf("OPS/art.jpg", "OPS/book.jpg")),
         )
-        val cover = ImageBitmap(428, 591)
+        val cover = ImageBitmap(428, 617)
         for (size in listOf(16f, 20f, 24f)) {
             val root = prepareChapterStyles(book, readerStyle = CssReaderStyle(fontSize = size)).root
-            val pages = paginate(book, root) { cover }
-            assertTrue(pages.none { it.fullPageArtwork })
-            assertEquals("OPS/art.jpg", pages.flatMap { it.images }.single().resourcePath)
+            val page = paginate(book, root) { cover }.single()
+            assertTrue(page.isStandaloneImage && !page.isCssFullPageImage)
+            val image = page.images.single()
+            assertEquals("OPS/art.jpg", image.resourcePath)
+            assertNotNull(image.cfi)
+            val paper = Rect(-10f, -83f, 710f, 1517f)
+            val rect = image.bitmapDestination(cover, paper)
+            assertEquals(612f, rect.width, .001f)
+            assertEquals(612f * 617f / 428f, rect.height, .001f)
+            assertEquals(paper.center, rect.center)
         }
         assertFalse(paginate(book) { ImageBitmap(800, 400) }.first().fullPageArtwork)
+        assertFalse(paginate(book) { null }.first().fullPageArtwork)
+        for (css in listOf("img{width:40%}", "h1{border:1px solid red}", "img{object-fit:cover}",
+            "h1::after{content:'图注'}", "div{padding:4px}")) {
+            assertNull(decideFullPageImage(book, styleChapter(chapter(listOf(section), stylesheet = css))), css)
+        }
         val volume = chapter(listOf(heading.copy(attributes = mapOf("title" to "卷封"))))
             .copy(spineIndex = 1, resourcePaths = book.resourcePaths)
         assertFalse(paginate(volume) { cover }.first().fullPageArtwork)
-        assertTrue(paginate(volume) { ImageBitmap(600, 900) }.none { it.fullPageArtwork })
+        assertTrue(paginate(volume) { ImageBitmap(600, 900) }.single().isStandaloneImage)
     }
 
     @Test

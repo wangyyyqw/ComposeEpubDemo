@@ -150,6 +150,27 @@ class FullPageImagePaperPaintTest {
     }
 
     @Test
+    fun 悬浮封面整纸模糊且前景居中保留圆角和阴影() {
+        val original = BufferedImage(80, 120, BufferedImage.TYPE_INT_RGB)
+        val red = 0xffd02030.toInt()
+        for (y in 0 until 120) for (x in 0 until 80) original.setRGB(x, y, if (x < 40) red else 0xff246fa3.toInt())
+        val png = ByteArrayOutputStream().use { ImageIO.write(original, "png", it); it.toByteArray() }
+        val entries = displayBoxEntries(DisplayBoxBookSpec("<h3><img src='picture.png' alt='Cover'/></h3>", picture = png))
+        withEpubBook(entries) { book ->
+            val page = pages(book, 0, IntSize(170, 300)).single()
+            val paint = prepareReaderPagePaint(page, capturePalette, Rect(4f, 22f, 198f, 390f))
+            val actual = raster(IntSize(200, 400), 1f) { drawPaperPage(page, 0f, Offset(9f, 62f), paint) }
+            assertTrue(page.isStandaloneImage)
+            assertNoWhiteEdge(actual)
+            assertEquals(red, actual.getRGB(17, 200))
+            assertTrue(actual.getRGB(15, 73) != red)
+            assertTrue(actual.getRGB(60, 331) and 255 < actual.getRGB(60, 380) and 255)
+            val middle = actual.getRGB(100, 15) and 255
+            assertTrue(middle in (actual.getRGB(80, 15) and 255) + 1 until (actual.getRGB(120, 15) and 255))
+        }
+    }
+
+    @Test
     fun `全屏图和相邻作者底色跨过安全区且正文仍在原位置`() {
         val size = IntSize(180, 300)
         val safe = Rect(6f, 25f, 174f, 288f)

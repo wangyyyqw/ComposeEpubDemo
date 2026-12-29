@@ -101,8 +101,9 @@ class ReaderPage internal constructor(
         authorPageBackgroundImage.hasFixedAttachment() || authorPageGradient.hasFixedAttachment()
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
     val fullPageArtwork = images.any { it.fullPagePaint != null }
-    /** CSS 铺页单图按整纸等比绘制，区别于显式窗口适配的安全区。 */
-    val isCssFullPageImage: Boolean get() = images.singleOrNull()?.fullPagePaint?.cssFullPageSize != null
+    /** 独立单图和悬浮封面共用整张纸，普通页及显式窗口适配保留阅读器边距。 */
+    val isStandaloneImage: Boolean get() = images.singleOrNull()?.fullPagePaint?.standaloneSize != null
+    val isCssFullPageImage: Boolean get() = isStandaloneImage && images.single().fullPagePaint?.floating != true
 
     internal var excludedPointerPaths: Set<List<Int>> = emptySet()
         private set
@@ -420,6 +421,7 @@ data class ReaderImage internal constructor(
     internal val isInline: Boolean = false,
 ) {
     val contentRect: Rect get() = drawRect ?: rect
+    internal val cover: FloatingCover? = if (fullPagePaint?.floating == true) FloatingCover() else null
 
     /** 图片缩放和偏移不进入主构造，保持已发布的数据类 ABI 与 copy 签名。 */
     internal var imageFit: ReaderImageFit? = null
@@ -465,7 +467,7 @@ internal data class ReaderFullPageImagePaint(
     val fill: Boolean = false,
     val floating: Boolean = false,
     /** 单图铺页保留原图尺寸，避免采样取整改变宽高比。 */
-    val cssFullPageSize: IntSize? = null,
+    val standaloneSize: IntSize? = null,
 )
 
 internal data class ReaderBackground(
@@ -567,8 +569,9 @@ fun DrawScope.drawReaderPage(
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
     for (image in page.images) {
         if (image.fullPagePaint == null) continue
-        if (fullPageBounds != null) {
-            drawReaderFullPageImage(image, fullPageBounds, paint)
+        if (fullPageBounds != null || image.cover != null) {
+            val bounds = fullPageBounds ?: Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
+            drawReaderFullPageImage(image, bounds, paint)
         } else {
             clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
                 drawReaderImage(image, paint)
@@ -1284,11 +1287,15 @@ private fun DrawScope.drawReaderVerticalDecoration(
 // 保留双精度直到四条纸面边界分别落到画布，避免先舍入宽度再平分余量。
 private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Rect): Rect {
     if (fill) return bounds
-    val imageWidth = cssFullPageSize?.width ?: bitmap.width
-    val imageHeight = cssFullPageSize?.height ?: bitmap.height
+    val imageWidth = standaloneSize?.width ?: bitmap.width
+    val imageHeight = standaloneSize?.height ?: bitmap.height
     val sx = bounds.width.toDouble() / imageWidth
     val sy = bounds.height.toDouble() / imageHeight
-    val scale = if (contain) minOf(sx, sy) else maxOf(sx, sy)
+    val scale = when {
+        floating -> minOf(sx, sy) * FLOATING_COVER_SCALE
+        contain -> minOf(sx, sy)
+        else -> maxOf(sx, sy)
+    }
     val width = imageWidth * scale
     val height = imageHeight * scale
     val left = when (horizontalAlignment) {
@@ -1323,11 +1330,13 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect, 
         if (paint?.decorations?.image?.invoke(this, image, bounds) == true) return@clipRect
         val bitmap = image.bitmap ?: return@clipRect
         val destination = image.bitmapDestination(bitmap, bounds)
-        drawPageBitmap(bitmap, destination)
+        val cover = image.cover
+        if (cover == null) drawPageBitmap(bitmap, destination)
+        else cover.draw(this, bitmap, bounds, destination, paint?.palette?.background ?: Color.White)
     }
 }
 
-private fun DrawScope.drawPageBitmap(bitmap: ImageBitmap, destination: Rect) {
+internal fun DrawScope.drawPageBitmap(bitmap: ImageBitmap, destination: Rect) {
     if (drawFilteredImage(bitmap, destination)) return
     withTransform({
         translate(destination.left, destination.top)

@@ -241,7 +241,7 @@ internal fun BoxScope.ReaderCornerOverlay(
     margins: ReaderContentMargins,
     showDeviceStatus: Boolean,
 ) {
-    if (reader.currentPage?.isCssFullPageImage == true) return
+    if (reader.currentPage?.isStandaloneImage == true) return
     if (cornerInfo.hasHeader && reader.currentPageIndex != 0) {
         ReaderCornerRow(
             reader.paperCornerValue(cornerInfo.topLeft),

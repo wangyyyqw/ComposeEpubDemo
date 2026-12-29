@@ -165,9 +165,10 @@ internal suspend fun paginateChapterCooperatively(
     checkCancellation()
     val fullPageDecision = decideFullPageImage(chapter, styledRoot)
     if (resume != null && fullPageDecision != null) throw ChapterResumeRejected()
-    val useIntrinsicImageSize = fullPageDecision == null && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
+    val useIntrinsicImageSize = (fullPageDecision == null || fullPageDecision.mode.standalone) &&
+        chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
         !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
-    // 仅普通正文启用原始尺寸；整页、显式 OPF 及漫画分支保持既有几何。
+    // 独立图片未通过尺寸检查时，回到普通文流仍需原始尺寸。
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor, {
         if (useIntrinsicImageSize) imageMetadataFor(it)?.intrinsicSize else null
     }, chapter.resourcePaths)
@@ -204,8 +205,13 @@ internal suspend fun paginateChapterCooperatively(
                 false -> true
                 null -> bitmap == null
             })
-        val cssFullPage = fullPageDecision.mode == FullPageImageDecisionMode.CssFullPage
-        if (!fixedImageMissing && (!cssFullPage || bitmap != null)) {
+        val floating = fullPageDecision.mode == FullPageImageDecisionMode.FloatingCover
+        val standaloneSize = if (fullPageDecision.mode.standalone && bitmap != null) {
+            originalFacts?.intrinsicSize ?: IntSize(bitmap.width, bitmap.height)
+        } else null
+        val accepted = !fullPageDecision.mode.standalone || standaloneSize != null &&
+            (!floating || fullPageDecision.acceptsCoverSize(standaloneSize, chapter.spineIndex))
+        if (!fixedImageMissing && accepted) {
             val flags = chapter.spineProperties
             val display = when {
                 fallback != null -> fullPageDecision.copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center)
@@ -213,11 +219,8 @@ internal suspend fun paginateChapterCooperatively(
                     !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen -> fullPageDecision.copy(fill = true)
                 else -> fullPageDecision
             }
-            val cssFullPageSize = if (cssFullPage && bitmap != null) {
-                originalFacts?.intrinsicSize ?: IntSize(bitmap.width, bitmap.height)
-            } else null
             val geometry = if (bitmap != null) {
-                fullPageImageGeometry(cssFullPageSize?.width ?: bitmap.width, cssFullPageSize?.height ?: bitmap.height,
+                fullPageImageGeometry(standaloneSize?.width ?: bitmap.width, standaloneSize?.height ?: bitmap.height,
                     viewportWidth, viewportHeight, display)
             } else {
                 FullPageImageGeometry(Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()))
@@ -226,7 +229,7 @@ internal suspend fun paginateChapterCooperatively(
                 anchorOffset = 0, domPath = sourcePath, cfi = imageCfi, resourcePath = resourcePath,
                 rect = geometry.rect, bitmap = bitmap, drawRect = geometry.drawRect, drawMissingPlaceholder = false,
                 fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill,
-                    cssFullPageSize = cssFullPageSize),
+                    floating = floating, standaloneSize = standaloneSize),
             )
             val page = chapter.artworkPage(styledRoot, IntSize(viewportWidth, viewportHeight), image)
             checkCancellation()
@@ -329,7 +332,8 @@ private fun fullPageImageGeometry(
         return FullPageImageGeometry(viewport, Rect(left, top, left + width, top + height))
     }
 
-    val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight)
+    val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight) *
+        if (decision.mode == FullPageImageDecisionMode.FloatingCover) FLOATING_COVER_SCALE else 1f
     val width = imageWidth * scale
     val height = imageHeight * scale
     val left = (viewportWidth - width) / 2f

@@ -44,21 +44,24 @@ class FullPageImageDecisionTest {
     }
 
     @Test
-    fun 语义标签文件名与替代文字不指定版式() {
+    fun 标题包图需要首章封面替代文字或标题自身的封面语义() {
         val book = chapter(EpubLayoutType.Reflow).copy(
             resourcePaths = EpubResourcePaths(listOf("EPUB/book.jpg", "EPUB/art.jpg", "EPUB/cover.jpg")),
         )
         val later = book.copy(spineIndex = 1)
         val art = image(attributes = mapOf("src" to "art.jpg", "alt" to "封面"))
+        val floating = FullPageImageDecisionMode.FloatingCover
         for (tag in listOf("h1", "h2", "h3", "h4", "h5", "h6")) {
             val page = root(element(tag, listOf(art)), element("script"))
-            assertNull(decision(book, page))
+            assertEquals(floating, decision(book, page)?.mode)
             assertNull(decision(later, page))
         }
-        for (marker in listOf("title" to "第二卷封面", "class" to "chapter front-cover", "id" to "cover",
-            "role" to "doc-cover", "epub:type" to "cover")) {
+        for (marker in listOf("title" to "第二卷封面", "role" to "doc-cover", "epub:type" to "cover")) {
             val page = root(element("h2", listOf(image("art.jpg")), attributes = mapOf(marker)))
-            assertNull(decision(later, page))
+            assertEquals(floating, decision(later, page)?.mode)
+        }
+        for (name in listOf("id", "class")) {
+            assertNull(decision(book, root(element("h2", listOf(image("art.jpg")), attributes = mapOf(name to "cover")))))
         }
         assertNull(decision(later, root(element("h1", listOf(image("book.jpg"))))))
         assertNull(decision(book, root(element("h1", listOf(image("art.jpg"))))))
@@ -68,6 +71,8 @@ class FullPageImageDecisionTest {
         assertNull(decision(book, root(element("h1", listOf(art, StyledText("图注"))))))
         assertNull(decision(book, root(element("h1", listOf(element("a", listOf(art)))))))
         assertNull(decision(book, root(element("h1", listOf(art), attributes = mapOf("onclick" to "open()")))))
+        assertNull(decision(book, root(element("h1", listOf(art, art)))))
+        assertNull(decision(book, root(element("h1", listOf(art)), element("p", listOf(StyledText("正文"))))))
     }
 
     @Test
