@@ -32,6 +32,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.isFixedCover
 import dev.composeepub.demo.css.isFixedIntroduction
 import dev.composeepub.demo.css.isFullscreenDescription
 import dev.composeepub.demo.css.isStandaloneGallery
@@ -160,6 +161,7 @@ internal suspend fun paginateChapterCooperatively(
     checkpoint: (suspend () -> Unit)? = null,
     devicePixelRatio: Float = 1f,
     nestedCheckpoint: (suspend () -> Unit)? = null,
+    safeTop: Float = 0f,
     imageFor: (String) -> ImageBitmap?,
 ): List<ReaderPage> {
     checkCancellation()
@@ -252,7 +254,7 @@ internal suspend fun paginateChapterCooperatively(
         !it.isEmpty && (openingBody != null || background?.isVolumeOpening() == true)
     }
     val flowRoot = when {
-        openingBody != null && openingPaper != null -> styledFlow.fitOpeningBody(openingBody)
+        openingBody != null && openingPaper != null -> styledFlow.fitOpeningBody(openingBody, openingPaper.width, safeTop)
         chapter.layoutExtension.isFixedLike -> styledFlow
         else -> styledFlow.fitPageFrame(viewportWidth.toFloat(), viewportHeight.toFloat())
     }
@@ -352,14 +354,20 @@ private fun EpubChapter.artworkPage(root: StyledElement, viewport: IntSize, imag
     backgrounds = emptyList(), textSlices = emptyList(),
 ).withPointerExclusions(root.excludedPointerPaths)
 
-private fun StyledElement.fitOpeningBody(body: StyledElement): StyledElement {
+private fun StyledElement.fitOpeningBody(body: StyledElement, paperWidth: Float, safeTop: Float): StyledElement {
     val style = body.style
     val resized = when {
         // 100vh 已按版心换算为像素。让居中简介和百分比遮罩改用整纸高度。
         style.display == CssDisplay.Flex -> body.copy(style = style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
         body.isFixedIntroduction() -> body.withIntroductionLines()
-        // 制作信息卡片已有底部内边距，外层页尾空白不足时不能把末行挤到下一页。
-        else -> body.copy(style = style.copy(padding = style.padding.copy(bottom = CssLength(0f))))
+        else -> {
+            // 固定底图仍覆盖整纸。安全区放在制作卡片的外层，保留作者的上外边距和命中坐标。
+            val top = if (safeTop > 0f && style.isFixedCover()) {
+                CssLength(style.padding.top.resolve(paperWidth) + safeTop)
+            } else style.padding.top
+            // 卡片已有底部内边距，外层页尾空白不足时不能把末行挤到下一页。
+            body.copy(style = style.copy(padding = style.padding.copy(top = top, bottom = CssLength(0f))))
+        }
     }
     return if (this === body) resized else copy(children = children.map { if (it === body) resized else it })
 }

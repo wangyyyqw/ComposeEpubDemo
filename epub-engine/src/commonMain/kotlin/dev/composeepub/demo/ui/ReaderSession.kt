@@ -89,7 +89,8 @@ private const val TurnReservePages = 4
 
 private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
-    val layoutContract: ChapterLayoutContract, val paper: Rect?, val dark: Boolean = false,
+    val layoutContract: ChapterLayoutContract, val paper: Rect? = null, val dark: Boolean = false,
+    val safeTop: Float = 0f,
 )
 private class ChapterReadFailure(cause: okio.IOException) : okio.IOException(cause.message.orEmpty(), cause)
 
@@ -813,25 +814,27 @@ class ReaderSession internal constructor(
     fun setEpubContentSize(
         contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
         paper: Rect?, dark: Boolean,
+    ) = setEpubContentSize(contentSize, measurer, readerStyle, devicePixelRatio, paper, dark, safeTop = 0f)
+
+    /** safeTop 是从整纸顶部量起的安全区高度，单位为 CSS 像素，不含页眉和正文边距。 */
+    fun setEpubContentSize(
+        contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
+        paper: Rect?, dark: Boolean, safeTop: Float,
     ) {
+        require(safeTop.isFinite() && safeTop >= 0f)
         val viewport = if (contentSize.width > 0 && contentSize.height > 0)
             IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
-        setPagination(viewport, measurer, readerStyle, devicePixelRatio,
-            ChapterLayoutContract.FrozenPublication, paper, dark)
+        setPagination(Pagination(viewport, measurer, readerStyle, devicePixelRatio,
+            ChapterLayoutContract.FrozenPublication, paper, dark, safeTop))
     }
 
     fun setViewport(
         viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
-    ) = setPagination(viewport, measurer, readerStyle, devicePixelRatio,
-        ChapterLayoutContract.RawViewport)
+    ) = setPagination(Pagination(viewport, measurer, readerStyle, devicePixelRatio, ChapterLayoutContract.RawViewport))
 
-    private fun setPagination(
-        viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
-        layoutContract: ChapterLayoutContract, paper: Rect? = null, dark: Boolean = false,
-    ) {
-        require(devicePixelRatio.isFinite() && devicePixelRatio > 0f)
-        val request = if (viewport.width > 0 && viewport.height > 0)
-            Pagination(viewport, measurer, readerStyle, devicePixelRatio, layoutContract, paper, dark) else null
+    private fun setPagination(layout: Pagination) {
+        require(layout.devicePixelRatio.isFinite() && layout.devicePixelRatio > 0f)
+        val request = layout.takeIf { it.viewport.width > 0 && it.viewport.height > 0 }
         if (pagination == request) return
         if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) flushScrollPosition()
         // 首次取得实测尺寸仍可使用磁盘提示；同会话发生实变则按稳定 CFI 重排。
@@ -1475,6 +1478,7 @@ class ReaderSession internal constructor(
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
             if (request.dark) append(";dark")
+            if (request.safeTop > 0f) append(";safeTop=").append(request.safeTop)
             val style = request.readerStyle
             append(';').append(style != null)
             if (style != null) {
@@ -1630,7 +1634,7 @@ class ReaderSession internal constructor(
                 fullscreenVariant = images?.fullscreenVariant,
                 layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
                 paragraphCache = paragraphCache, paragraphFontKey = paragraphFontKey,
-                devicePixelRatio = request.devicePixelRatio,
+                devicePixelRatio = request.devicePixelRatio, safeTop = request.safeTop,
                 resume = resume, onResumePoints = if (paginationCache == null) null else { points -> content.resumePoints = points },
                 checkpoint = {
                     // 只在已交付稳定页后挂起构流，等待期间归还 IO 线程。

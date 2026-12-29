@@ -1,5 +1,6 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.Font
@@ -22,6 +23,7 @@ import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.ReaderSourceMarkerKind
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.navigation.ReaderNavigationState
@@ -52,6 +54,37 @@ import kotlin.math.roundToInt
 
 /** 从正式 EPUB 打开和会话入口验证位置提交、重排、预取及取消，不读取会话私有状态。 */
 class ReaderSessionTest {
+    @Test
+    fun `整纸制作卡片仅随顶部安全区平移并保留作者外边距和文字命中`() = withSession(
+        listOf("<div><h2>制作说明</h2><p>云海</p><p>星河</p></div>"),
+        """
+            body{margin:0 1%;background:url(marker0.png) no-repeat bottom center fixed;background-size:cover}
+            div{margin:.5em 3em 0 1em;padding:1em 0;background:white;border:1px solid black;border-radius:28px}
+            h2,p{text-align:center}
+        """,
+    ) { reader, book, measurer ->
+        val paper = Rect(-10f, -83.2f, 374f, 770.13f)
+        val viewport = IntSize(364, 715)
+        val style = CssReaderStyle(fontSize = 20f)
+        reader.setEpubContentSize(viewport, measurer, style, 2.8125f, paper, false)
+        val original = awaitPage(reader)
+        val card = original.borders.single().rect
+        assertEquals(paper.top + 10f, card.top, .02f)
+        val safeTop = 150f / 2.8125f
+        reader.setEpubContentSize(viewport, measurer, style, 2.8125f, paper, false, safeTop)
+        val page = awaitPage(reader)
+        assertTrue(page.fullPageArtwork)
+        assertEquals(paper, page.openingPaper)
+        val moved = page.borders.single().rect
+        assertEquals(card.top + safeTop, moved.top, .02f)
+        assertEquals(card.bottom + safeTop, moved.bottom, .02f)
+        assertEquals(paper.left + 23.84f, moved.left, .02f)
+        assertEquals(paper.right - 63.84f, moved.right, .02f)
+        val heading = page.lines.first().rect
+        assertEquals(original.lines.first().rect.top + safeTop, heading.top, .02f)
+        assertNotNull(page.hitTest(heading.center, ChapterCfiIndex(book.loadChapter(0))))
+    }
+
     @Test
     fun `四角阅读值使用当前Session页序和实际全书进度`() = withSession(
         listOf("<p>${"页序验证文本。".repeat(600)}</p>", "<p>第二章正文。</p>"),

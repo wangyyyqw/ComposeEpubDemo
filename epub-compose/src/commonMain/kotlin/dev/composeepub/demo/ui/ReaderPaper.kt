@@ -205,13 +205,14 @@ private fun rememberPaperGeometry(
         val layout = layoutForSize(size)
         val window = Rect(-safeOrigin, Offset(size.width.toFloat(), size.height.toFloat()) + windowEndInsets)
             .translate(-layout.contentOrigin)
-        layout.viewport to Rect(window.topLeft / density, window.bottomRight / density)
+        // 纸面原点还包含正文边距和页眉，整页卡片只需避开设备安全区。
+        Triple(layout.viewport, Rect(window.topLeft / density, window.bottomRight / density), safeOrigin.y / density)
     }
     LaunchedEffect(reader, turn, measuredSize, readerStyle, density, dark, measurer) {
         // 布局回调一旦给出尺寸即可排版。实际零尺寸仍通知会话暂停，首次尚未测量时保留已有分页。
-        snapshotFlow { measuredSize.value?.let(measurement) }.filterNotNull().collect { (viewport, paper) ->
+        snapshotFlow { measuredSize.value?.let(measurement) }.filterNotNull().collect { (viewport, paper, safeTop) ->
             turn.reset()
-            reader.setEpubContentSize(viewport, measurer, readerStyle, density, paper, dark)
+            reader.setEpubContentSize(viewport, measurer, readerStyle, density, paper, dark, safeTop)
         }
     }
     return layoutForSize(measuredSize.value ?: IntSize.Zero)

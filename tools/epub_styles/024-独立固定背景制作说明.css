@@ -46,6 +46,7 @@ body.zhizuobA1 {
 }
 
 div.zhizuodA1 {
+  /* 阅读器在固定背景上为内容预留设备顶部安全区，卡片自身仍只留原书的 0.5em。 */
   margin: 0.5em 3em 0em 1em;
   padding: 1em 0em 1em 0em;
   background-color: rgba(247, 250, 249, 0.9);
