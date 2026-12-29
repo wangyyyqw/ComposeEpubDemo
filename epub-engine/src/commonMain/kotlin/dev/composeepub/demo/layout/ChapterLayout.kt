@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -32,7 +33,8 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
-import dev.composeepub.demo.css.isFixedCover
+import dev.composeepub.demo.css.authorPageBackgroundRoot
+import dev.composeepub.demo.css.usesFixedCanvas
 import dev.composeepub.demo.css.isFixedIntroduction
 import dev.composeepub.demo.css.isFullscreenDescription
 import dev.composeepub.demo.css.isStandaloneGallery
@@ -242,7 +244,8 @@ internal suspend fun paginateChapterCooperatively(
             return listOf(page)
         }
     }
-    val standalone = if (chapter.layoutExtension.isFixedLike) null else styledRoot.standaloneOpeningBody(viewportHeight.toFloat())
+    val standalone = if (chapter.layoutExtension.isFixedLike) null else
+        styledRoot.standaloneOpeningBody(viewportHeight.toFloat(), checkCancellation)
     val styledFlow = if (standalone == null && layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
@@ -250,11 +253,14 @@ internal suspend fun paginateChapterCooperatively(
     val openingBody = standalone ?: background?.takeIf {
         !chapter.layoutExtension.isFixedLike && it.isFullscreenDescription(viewportHeight.toFloat())
     }
-    val openingPaper = paperBounds?.takeIf {
-        !it.isEmpty && (openingBody != null || background?.isVolumeOpening() == true)
-    }
+    val openingPaper = paperBounds?.takeIf { !it.isEmpty && openingBody != null }
+    val fixedCanvas = openingPaper != null && openingBody?.usesFixedCanvas(background) == true
+    // 仅收窄文流的可用高度。每页从安全区下沿开始，画布和作者盒模型不变。
+    val flowBounds = if (fixedCanvas && openingPaper != null) {
+        openingPaper.copy(top = openingPaper.top + safeTop)
+    } else openingPaper
     val flowRoot = when {
-        openingBody != null && openingPaper != null -> styledFlow.fitOpeningBody(openingBody, openingPaper.width, safeTop)
+        openingBody != null && openingPaper != null -> styledFlow.fitOpeningBody(openingBody, fixedCanvas)
         chapter.layoutExtension.isFixedLike -> styledFlow
         else -> styledFlow.fitPageFrame(viewportWidth.toFloat(), viewportHeight.toFloat())
     }
@@ -265,9 +271,9 @@ internal suspend fun paginateChapterCooperatively(
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
-    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow && !styledFlow.isStandaloneGallery()
+    val trimFlowTextEdges = trimTextEdges && !fixedCanvas && !hasFloatFlow && !styledFlow.isStandaloneGallery()
     val pageWidth = openingPaper?.width?.roundToInt() ?: viewportWidth
-    val pageHeight = openingPaper?.height?.roundToInt() ?: viewportHeight
+    val pageHeight = flowBounds?.height?.roundToInt()?.coerceAtLeast(1) ?: viewportHeight
     val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
         backgroundRoot?.style?.readerBackgroundGradient(), backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
@@ -276,11 +282,11 @@ internal suspend fun paginateChapterCooperatively(
         preserveScrollViewport = fullPageDecision?.mode == FullPageImageDecisionMode.FixedLayout ||
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
-        initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths, openingPaper = openingPaper)
+        initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths,
+        openingPaper = openingPaper, flowOrigin = flowBounds?.topLeft ?: Offset.Zero)
     // 非整数密度下保留整纸的亚像素尺寸，避免遮罩在屏幕末行露底。
-    val canvas = openingPaper.takeIf { openingBody != null }
-    val height = canvas?.height ?: pageHeight.toFloat()
-    val rootBox = FlowBox(0f, canvas?.width ?: pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
+    val height = flowBounds?.height ?: pageHeight.toFloat()
+    val rootBox = FlowBox(0f, openingPaper?.width ?: pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
         initialOffset = resumeOffset, layoutContract = layoutContract)
     // 画廊、定位块和栏内子布局共享计数，避免每个子块都争用调度锁。
@@ -354,20 +360,15 @@ private fun EpubChapter.artworkPage(root: StyledElement, viewport: IntSize, imag
     backgrounds = emptyList(), textSlices = emptyList(),
 ).withPointerExclusions(root.excludedPointerPaths)
 
-private fun StyledElement.fitOpeningBody(body: StyledElement, paperWidth: Float, safeTop: Float): StyledElement {
+private fun StyledElement.fitOpeningBody(body: StyledElement, fixedCanvas: Boolean): StyledElement {
     val style = body.style
     val resized = when {
         // 100vh 已按版心换算为像素。让居中简介和百分比遮罩改用整纸高度。
         style.display == CssDisplay.Flex -> body.copy(style = style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
         body.isFixedIntroduction() -> body.withIntroductionLines()
-        else -> {
-            // 固定底图仍覆盖整纸。安全区放在制作卡片的外层，保留作者的上外边距和命中坐标。
-            val top = if (safeTop > 0f && style.isFixedCover()) {
-                CssLength(style.padding.top.resolve(paperWidth) + safeTop)
-            } else style.padding.top
-            // 卡片已有底部内边距，外层页尾空白不足时不能把末行挤到下一页。
-            body.copy(style = style.copy(padding = style.padding.copy(top = top, bottom = CssLength(0f))))
-        }
+        fixedCanvas -> return this
+        // 制作信息卡片已有底部内边距，外层页尾空白不足时不能把末行挤到下一页。
+        else -> body.copy(style = style.copy(padding = style.padding.copy(bottom = CssLength(0f))))
     }
     return if (this === body) resized else copy(children = children.map { if (it === body) resized else it })
 }
@@ -1593,19 +1594,6 @@ private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buil
         }
     }
     appendNode(this@rubyText)
-}
-
-internal fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit): StyledElement? {
-    checkCancellation()
-    if (style.display == CssDisplay.None) return null
-    // 根元素有非透明底色或图层时优先传播，body 样式仍按普通内容盒绘制。
-    if (source == dev.composeepub.demo.css.StyledElementSource.Document && (tag == "html" || tag == "body")) {
-        val paints = (style.backgroundColor?.shr(24) ?: 0u) != 0u ||
-            style.backgroundLayers.any { it.url != null || it.gradient != null }
-        if (style.visibility == CssVisibility.Visible && paints) return this
-        if (tag == "body") return null
-    }
-    return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
 }
 
 private fun StyledElement.isEllipsePanel(): Boolean {

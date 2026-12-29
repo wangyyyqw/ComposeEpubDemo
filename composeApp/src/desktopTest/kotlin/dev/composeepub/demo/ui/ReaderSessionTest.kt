@@ -55,6 +55,49 @@ import kotlin.math.roundToInt
 /** 从正式 EPUB 打开和会话入口验证位置提交、重排、预取及取消，不读取会话私有状态。 */
 class ReaderSessionTest {
     @Test
+    fun `固定画布保留一次安全区且百分比外边距不受页眉和正文边距影响`() = withSession(
+        listOf("<p>山中来信<br/>河面微明<br/>归鸟过桥</p>"),
+        """
+            body{margin:0 1%;background:url(marker0.png) top center/cover no-repeat fixed}
+            p{margin:80% 0;text-align:center;font-size:75%;line-height:130%}
+        """,
+    ) { reader, book, measurer ->
+        val safeTop = 150f / 2.8125f
+        val style = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.8f, paragraphSpacing = 30f)
+        for ((side, header) in listOf(10f to 30f, 22f to 8f)) {
+            val paper = Rect(-side, -safeTop - header, 384f - side, 800f - header)
+            val viewport = IntSize((384 - side * 2).toInt(), (745 - header).toInt())
+            reader.setEpubContentSize(viewport, measurer, style, 2.8125f, paper, false, safeTop)
+            val page = awaitPage(reader)
+            assertTrue(page.fullPageArtwork)
+            assertEquals(3, page.lines.size)
+            page.lines.forEachIndexed { i, line ->
+                assertEquals(safeTop + 384f * .98f * .8f + 19.5f * i, line.rect.top - paper.top, .03f)
+                assertEquals(paper.center.x, line.rect.center.x, .1f)
+                assertEquals(19.5f, line.rect.height, .03f)
+            }
+            assertNotNull(page.hitTest(page.lines.last().rect.center, ChapterCfiIndex(book.loadChapter(0))))
+        }
+    }
+
+    @Test
+    fun `固定背景跨页时每页避让安全区且保留连续原文`() = withSession(
+        listOf("<p>一二三四</p>".repeat(12)),
+        "html{background:url(marker0.png) fixed center/cover}p{line-height:24px}",
+    ) { reader, _, measurer ->
+        val paper = Rect(-10f, -50f, 190f, 150f)
+        reader.setEpubContentSize(IntSize(180, 120), measurer, null, 1f, paper, false, safeTop = 30f)
+        val first = awaitPage(reader)
+        val second = awaitPage(reader, PageTarget(0, 1))
+        for (page in listOf(first, second)) {
+            assertEquals(paper.top + 30f, page.lines.first().rect.top, .03f)
+            assertTrue(page.lines.last().rect.bottom <= paper.bottom)
+        }
+        assertEquals(first.endOffset, second.firstOffset)
+        assertEquals("一二三四".repeat(12), first.sourceText + second.sourceText)
+    }
+
+    @Test
     fun `整纸制作卡片仅随顶部安全区平移并保留作者外边距和文字命中`() = withSession(
         listOf("<div><h2>制作说明</h2><p>云海</p><p>星河</p></div>"),
         """

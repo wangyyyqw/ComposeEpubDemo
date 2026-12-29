@@ -6,6 +6,7 @@ import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.authorPageBackgroundRoot
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubImageMetadata
@@ -13,7 +14,6 @@ import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.decodeEpubDataImage
 import dev.composeepub.demo.epub.parseEpubDataImage
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
-import dev.composeepub.demo.layout.authorPageBackgroundRoot
 import dev.composeepub.demo.epub.ValidatedEpubDataImage
 import dev.composeepub.demo.layout.FullPageImageDecision
 import dev.composeepub.demo.layout.FullPageImageDecisionMode

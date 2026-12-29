@@ -6,11 +6,11 @@ import dev.composeepub.demo.concurrent.ReaderLock
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.authorPageBackgroundRoot
 import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
-import dev.composeepub.demo.layout.authorPageBackgroundRoot
 import dev.composeepub.demo.layout.ReaderPage
 import dev.composeepub.demo.layout.samplingWidth
 import dev.composeepub.demo.layout.withImages

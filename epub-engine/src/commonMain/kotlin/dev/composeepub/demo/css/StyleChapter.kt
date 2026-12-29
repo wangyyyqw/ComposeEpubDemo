@@ -13,38 +13,35 @@ internal fun StyledElement.documentBody(): StyledElement? = if (tag == "body") t
     it is StyledElement && it.tag == "body"
 } as? StyledElement
 
-/** 独立介绍、献词和制作信息页共用整纸排版，仅根字号跟随阅读设置。 */
-internal fun StyledElement.standaloneOpeningBody(viewportHeight: Float?): StyledElement? {
+internal fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Unit): StyledElement? {
+    checkCancellation()
+    if (style.display == CssDisplay.None) return null
+    // 根元素有非透明底色或图层时优先传播，body 样式仍按普通内容盒绘制。
+    if (source == StyledElementSource.Document && (tag == "html" || tag == "body")) {
+        val paints = (style.backgroundColor?.shr(24) ?: 0u) != 0u ||
+            style.backgroundLayers.any { it.url != null || it.gradient != null }
+        if (style.visibility == CssVisibility.Visible && paints) return this
+        if (tag == "body") return null
+    }
+    return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
+}
+
+/** 横排块流和固定铺满画布的背景共用同一视口。局部盒的固定背景不改变页面宽度。 */
+internal fun StyledElement.usesFixedCanvas(background: StyledElement?) =
+    style.display == CssDisplay.Block && style.writingMode == CssWritingMode.HorizontalTb &&
+        background?.style?.isFixedCover() == true
+
+internal fun StyledElement.standaloneOpeningBody(viewportHeight: Float?, checkCancellation: () -> Unit): StyledElement? {
     val body = documentBody() ?: return null
-    if (body.isFixedIntroduction() || body.isFlexIntroduction(viewportHeight)) return body
+    if (body.usesFixedCanvas(authorPageBackgroundRoot(checkCancellation)) || body.isFlexIntroduction(viewportHeight)) return body
     if (body.style.isCenteredFlex(CssFlexDirection.Column)) {
         val full = CssLength(100f, CssLengthUnit.Percent)
         return body.takeIf { style.height == full && body.style.height == full && body.isShortDedication() }
     }
-    if (body.style.display != CssDisplay.Block) return null
-    val fixed = body.style.isFixedCover() && body.style.writingMode == CssWritingMode.HorizontalTb
-    if (!fixed && body.style.textAlign != CssTextAlign.Center) return null
+    if (body.style.display != CssDisplay.Block || body.style.textAlign != CssTextAlign.Center) return null
     val frame = body.children.singleOrNull { it.hasContent() } as? StyledElement ?: return null
     if (frame.tag !in DESCRIPTION_CONTAINERS || frame.style.writingMode != CssWritingMode.HorizontalTb) return null
-    if (fixed && frame.isFixedCreditsCard()) return body
-    return body.takeIf {
-        body.style.textAlign == CssTextAlign.Center && frame.style.isCenteredFrame() && frame.hasShortDescription(0..1) &&
-            frame.hasCreditsLayout()
-    }
-}
-
-/** 固定底图上的制作说明按整纸排版，左右外边距由作者控制。 */
-private fun StyledElement.isFixedCreditsCard(): Boolean {
-    if (style.display != CssDisplay.Block || !style.hasBorderRadius || (style.backgroundColor?.shr(24) ?: 0u) == 0u ||
-        style.padding.top.value + style.padding.bottom.value <= 0f
-    ) return false
-    val rows = children.filter { it.hasContent() }
-    val heading = rows.firstOrNull() as? StyledElement ?: return false
-    if (heading.tag !in DESCRIPTION_HEADINGS || rows.size < 3 || !hasShortDescription(0..0)) return false
-    return rows.all { row ->
-        row is StyledElement && (row === heading || row.tag == "p") &&
-            row.style.textAlign == CssTextAlign.Center && row.isShortCaption()
-    }
+    return body.takeIf { frame.style.isCenteredFrame() && frame.hasShortDescription(0..1) && frame.hasCreditsLayout() }
 }
 
 /** 横向居中的单张简介可在内容层外留空装饰块。普通弹性行、长文和图集仍按正文分页。 */
@@ -74,9 +71,9 @@ internal fun StyledElement.isFixedIntroduction(): Boolean {
     }
 }
 
-internal fun CssStyle.isFixedCover() = backgroundImageUrl != null &&
-    backgroundAttachment == CssBackgroundAttachment.Fixed && backgroundSize == CssBackgroundSize.Cover &&
-    backgroundRepeat == CssBackgroundRepeat.NoRepeat
+private fun CssStyle.isFixedCover() = backgroundLayers.any {
+    it.url != null && it.attachment == CssBackgroundAttachment.Fixed && it.size == CssBackgroundSize.Cover
+}
 
 private fun StyledElement.isIntroBanner(): Boolean {
     val image = children.singleOrNull { it.hasContent() } as? StyledElement ?: return false
@@ -603,7 +600,8 @@ private class ChapterStyler(
         counters.clear()
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
         if (readerStyle != null && popupContext == null && definitionPath == null &&
-            !index.chapter.layoutExtension.isFixedLike && (styled.standaloneOpeningBody(viewport?.size?.height?.toFloat()) != null ||
+            !index.chapter.layoutExtension.isFixedLike &&
+            (styled.standaloneOpeningBody(viewport?.size?.height?.toFloat(), checkCancellation) != null ||
                 styled.isStandaloneGallery() ||
                 viewport != null && styled.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl)) {
             // 只替换根字号，复用已解析的规则重新级联，保留作者字体、固定长度和自然行高。

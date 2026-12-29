@@ -1,6 +1,7 @@
 package dev.composeepub.demo.position
 
 import androidx.compose.ui.geometry.Offset
+import dev.composeepub.demo.layout.contentBounds
 import dev.composeepub.demo.layout.expandedTo
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssWritingMode
@@ -33,7 +34,7 @@ private class PageHitTest(
     private var best: ReaderPageHit? = null
     private var groupId: Int? = null
     private var order = 0
-    private val viewport = page.viewport
+    private val viewport = page.contentBounds
 
     fun find(): ReaderPageHit? {
         if (viewport.contains(position)) {
@@ -127,7 +128,7 @@ private class PageHitTest(
 /** 取得章内 UTF-16 半开区间覆盖的字形和行内图片框，按原文顺序返回。 */
 fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
     if (start >= end) return emptyList()
-    val viewport = viewport
+    val viewport = contentBounds
     val sourceLines = positionLines()
     val ordered = mutableListOf<Pair<Int, Rect>>()
     for (line in sourceLines) {
@@ -157,7 +158,7 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
 
 /** 原文区间按节点相交，图片使用元素锚点；换行没有可绘制字形，不虚构矩形。 */
 internal fun ReaderPage.boundsForDocumentRange(range: DocumentRange): List<Rect> {
-    val viewport = viewport
+    val viewport = contentBounds
     val ordered = mutableListOf<Pair<DocumentPoint, Rect>>()
     for (line in positionLines()) {
         line.visitSourceGlyphs(range = range) { run, delta, bounds ->
@@ -221,8 +222,6 @@ private fun DocumentPoint.sourceOrder(path: List<Int>, at: Int): Int {
     val depth = sourcePath.size.compareTo(path.size)
     return if (depth != 0) depth else (offset ?: 0).compareTo(at)
 }
-
-private val ReaderPage.viewport: Rect get() = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
 
 /** 先排除无关来源，再取字形框。跨节点折叠的空格按各自片段判交，不能包含中间隐藏的节点。 */
 private fun DocumentRange.intersects(run: ReaderSourceRun): Boolean =

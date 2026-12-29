@@ -1,0 +1,43 @@
+/* 原书 fonts.css 使用 ../Fonts/cc.ttf。样书沿用 cc 族名，由测试字体绘制“甲”。 */
+@font-face {
+  font-family: "cc";
+  src: url("Fonts/probe.ttf");
+}
+
+body {
+  padding: 0%;
+  margin-top: 0%;
+  margin-bottom: 0%;
+  margin-left: 1%;
+  margin-right: 1%;
+  line-height: 130%;
+  text-align: justify;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+p {
+  text-align: justify;
+  text-indent: 2em;
+  line-height: 130%;
+  margin-right: 1%;
+  margin-left: 1%;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+/* 原书使用 ../Images/fm02.jpg，测试图保持相同宽高比。 */
+body.Preface2 {
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  background-position: top center;
+  background-image: url(Images/tide.png);
+}
+
+p.PrefacepB1 {
+  margin: 80% 0;
+  font-family: "cc", "黑体", sans-serif;
+  font-size: 75%;
+  text-align: center;
+  text-indent: 0em;
+  color: #000;
+}

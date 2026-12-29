@@ -328,9 +328,12 @@ class PageBleedTest {
         assertEquals(26f, page.lines.first().rect.height, .02f)
         assertEquals(16.9f, page.lines.last().rect.height, .02f)
         assertFalse(pages(html, css.replace("fixed", "scroll"), sheet, reader).first().fullPageArtwork)
-        assertFalse(pages(html + "<p>正文</p>", css, sheet, reader).first().fullPageArtwork)
-        assertFalse(pages(html.replace("星河", "文".repeat(601)), css, sheet, reader).first().fullPageArtwork)
-        assertFalse(pages(html.replace("星河", banner), css, sheet, reader).first().fullPageArtwork)
+        // 增删文字或图片不改变页面背景的传播，也不改变作者指定的卡片宽度。
+        for (content in listOf(html + "<p>正文</p>", html.replace("星河", "文".repeat(601)), html.replace("星河", banner))) {
+            val first = pages(content, css, sheet, reader).first()
+            assertEquals(sheet, first.openingPaper)
+            assertEquals(card.width, first.borders.first().rect.width, .02f)
+        }
     }
 
     @Test
@@ -360,11 +363,14 @@ class PageBleedTest {
     }
 
     @Test
-    fun 普通正文和非固定背景不套用介绍页占位() {
+    fun 画布宽度由背景的固定定位和覆盖方式决定() {
         assertFalse(introduction("body{background-attachment:scroll}").first().fullPageArtwork)
         assertFalse(introduction("body{background-size:contain}").first().fullPageArtwork)
-        assertFalse(introduction(after = "<p>后续正文</p>").first().fullPageArtwork)
-        assertFalse(introduction(after = "<p class='quote'>下一段</p>").first().fullPageArtwork)
+        for (extra in listOf("<p>后续正文</p>", "<p class='quote'>下一段</p>")) {
+            val page = introduction(after = extra).single()
+            assertEquals(384f, page.contentBounds.width, .01f)
+            assertTrue(page.sourceText.endsWith(if ("quote" in extra) "下一段" else "后续正文"))
+        }
     }
 
     private fun introduction(extra: String = "", after: String = "", image: Boolean = false): List<ReaderPage> {
@@ -414,7 +420,9 @@ class PageBleedTest {
         assertNotNull(page.hitTest(page.lines.last().rect.center, index))
         val custom = pages(html, css + "hr{border-bottom:4px solid red}", reader = reader).single()
         assertEquals(4f, custom.borders.single().rect.height)
-        val ordinary = pages(html + "<p>正文</p>", css, reader = reader).first()
+        val mixed = pages(html + "<p>正文</p>", css, reader = reader).first()
+        assertEquals(paper.width, mixed.backgrounds.first().rect.width, .01f)
+        val ordinary = pages(html + "<p>正文</p>", css + "body{background-attachment:scroll}", reader = reader).first()
         assertFalse(ordinary.fullPageArtwork)
         assertEquals(216f, ordinary.backgrounds.first().rect.width, .01f)
     }
@@ -467,16 +475,38 @@ class PageBleedTest {
     }
 
     @Test
-    fun 整页背景图上的居中引文保留按版心宽度计算的百分比上边距() {
+    fun 固定背景下的百分比外边距按整纸内的包含块宽度计算() {
         val body = "<p>第一行<br/>第二行<br/>第三行</p>"
         val background = "body{margin:0 1%;background:url(banner.png) top center/cover no-repeat fixed}"
         val quote = "p{margin:80% 0;text-align:center;font-size:75%;line-height:130%}"
         val page = pages(body, background + quote, reader = CssReaderStyle(fontSize = 20f)).single()
         assertNotNull(page.authorPageBackgroundImage)
         assertEquals(3, page.lines.size)
-        assertEquals(216f * .98f * .8f, page.lines.first().rect.top, .1f)
-        assertTrue(page.lines.all { it.rect.bottom <= 344f })
+        assertEquals(paper, page.openingPaper)
+        assertEquals(paper.top + paper.width * .98f * .8f, page.lines.first().rect.top, .1f)
+        for (line in page.lines) {
+            assertEquals(paper.center.x, line.rect.center.x, .1f)
+            assertEquals(19.5f, line.rect.height, .1f)
+        }
         assertEquals(0f, pages(body, quote).single().lines.first().rect.top, .1f)
+    }
+
+    @Test
+    fun 固定底图仅在传播到画布时使用整纸且嵌套百分比仍取父盒宽度() {
+        val css = "{background:url(banner.png) center/cover fixed}"
+        val spacing = "section{width:60%}div{margin:25% 0;text-align:left}"
+        val html = "<section><div>风</div><div>雪</div></section>"
+        for (root in listOf("html", "body")) {
+            val page = pages(html, root + css + spacing).single()
+            val line = page.lines.first()
+            assertEquals(paper, page.openingPaper)
+            assertEquals(paper.left, line.rect.left, .1f)
+            assertEquals(paper.top + paper.width * .6f * .25f, line.rect.top, .1f)
+            assertNotNull(page.hitTest(line.rect.center, index))
+        }
+        for (local in listOf("section", "html{background:white}body")) {
+            assertFalse(pages(html, local + css + spacing).single().fullPageArtwork)
+        }
     }
 
     @Test

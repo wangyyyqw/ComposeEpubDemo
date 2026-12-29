@@ -5,7 +5,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDirection
-import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssOverflow
 import dev.composeepub.demo.css.CssBorderCollapse
@@ -187,6 +186,7 @@ internal class PageComposer(
     private val pageBreaks: TextPageBreaks? = null,
     private val excludedPointerPaths: Set<List<Int>> = emptySet(),
     private val openingPaper: Rect? = null,
+    private val flowOrigin: Offset = Offset.Zero,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -245,13 +245,6 @@ internal class PageComposer(
     fun beginBlock(box: PreparedBox) {
         checkCancellation()
         check(fitPolicy != ChapterFitPolicy.Pending)
-        // 整页背景上的居中文字用百分比上边距避开装饰，保留已折叠的留白，不再叠加。
-        if (pages.isEmpty() && !draft.hasContent && authorPageBackgroundImage?.size == CssBackgroundSize.Cover &&
-            box.node.style.textAlign == CssTextAlign.Center
-        ) {
-            val margin = box.node.style.margin.top
-            if (margin.unit == CssLengthUnit.Percent && margin.value > 0f) draft.keepOpeningMargin = true
-        }
         val startLeading = leading + pendingMargin
         if (!publicationSpecialAxis && box.insetTop > 0f) {
             leading += pendingMargin + box.insetTop
@@ -2347,7 +2340,7 @@ internal class PageComposer(
         placePositioned()
         placeStretchBorders(scrollRects)
         // 整纸卷首回到阅读区坐标后再发布，让文字、注音、装饰与命中位置一致。
-        val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups, openingPaper?.topLeft ?: Offset.Zero)
+        val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups, flowOrigin)
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null &&
                 (band.border == null || band.backgroundBox?.decoration == null)) null
