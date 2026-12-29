@@ -447,12 +447,14 @@ internal data class ReaderImageFit(
     val objectFit: CssObjectFit,
     val objectPosition: CssObjectPosition,
     val intrinsicSize: Size?,
+    val icon: SvgPathIcon?,
 )
 
 internal fun ResolvedImage.readerImageFit(): ReaderImageFit? {
     // 拉伸后两轴的剩余空间均为零，纯百分比定位仍可沿用直接绘制。
-    if (objectFit == CssObjectFit.Fill && objectPosition.x.resolve(0f) == 0f && objectPosition.y.resolve(0f) == 0f) return null
-    return ReaderImageFit(objectFit, objectPosition, intrinsicSize)
+    if (icon == null && objectFit == CssObjectFit.Fill &&
+        objectPosition.x.resolve(0f) == 0f && objectPosition.y.resolve(0f) == 0f) return null
+    return ReaderImageFit(objectFit, objectPosition, intrinsicSize, icon)
 }
 
 /** 记录相对图像内容盒的纵向距离，随滚动和浮动平移共用。 */
@@ -1380,6 +1382,7 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, paint: ReaderPagePaint
 
 private fun DrawScope.drawImageContent(image: ReaderImage, paint: ReaderPagePaint?, clip: ReaderBlockImageClip?) {
     val rect = image.contentRect
+    image.imageFit?.icon?.let { return drawSvgPathIcon(it, rect) }
     val renderer = paint?.decorations?.image
     if (renderer != null) {
         var handled = false

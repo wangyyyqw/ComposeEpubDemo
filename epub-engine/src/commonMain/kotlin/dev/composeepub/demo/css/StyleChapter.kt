@@ -14,10 +14,10 @@ internal fun StyledElement.documentBody(): StyledElement? = if (tag == "body") t
 } as? StyledElement
 
 /** 独立介绍、献词和制作信息页共用整纸排版，仅根字号跟随阅读设置。 */
-internal fun StyledElement.standaloneOpeningBody(): StyledElement? {
+internal fun StyledElement.standaloneOpeningBody(viewportHeight: Float?): StyledElement? {
     val body = documentBody() ?: return null
-    if (body.isFixedIntroduction()) return body
-    if (body.style.isCenteredColumn()) {
+    if (body.isFixedIntroduction() || body.isFlexIntroduction(viewportHeight)) return body
+    if (body.style.isCenteredFlex(CssFlexDirection.Column)) {
         val full = CssLength(100f, CssLengthUnit.Percent)
         return body.takeIf { style.height == full && body.style.height == full && body.isShortDedication() }
     }
@@ -25,9 +25,24 @@ internal fun StyledElement.standaloneOpeningBody(): StyledElement? {
     val frame = body.children.singleOrNull { it.hasContent() } as? StyledElement ?: return null
     return body.takeIf {
         frame.tag in DESCRIPTION_CONTAINERS && frame.style.isCenteredFrame() &&
-            frame.style.writingMode == CssWritingMode.HorizontalTb && frame.hasShortDescription(singleImage = true) &&
+            frame.style.writingMode == CssWritingMode.HorizontalTb && frame.hasShortDescription(0..1) &&
             frame.hasCreditsLayout()
     }
+}
+
+/** 横向居中的单张简介可在内容层外留空装饰块。普通弹性行、长文和图集仍按正文分页。 */
+private fun StyledElement.isFlexIntroduction(viewportHeight: Float?): Boolean {
+    if (viewportHeight == null || style.minHeight?.resolve(viewportHeight) != viewportHeight ||
+        style.writingMode != CssWritingMode.HorizontalTb || !style.isCenteredFlex(CssFlexDirection.Row)
+    ) return false
+    val card = children.singleOrNull { it.hasContent() } as? StyledElement ?: return false
+    if (card.tag !in DESCRIPTION_CONTAINERS || !card.style.isPaddedFrame() ||
+        (card.style.backgroundColor?.shr(24) ?: 0u) == 0u) return false
+    val content = card.children.singleOrNull {
+        it.hasContent() && !(it is StyledElement && it.tag == "div" && it.children.none { child -> child.hasContent() })
+    } as? StyledElement
+    val frame = content?.takeIf { it.tag in DESCRIPTION_CONTAINERS } ?: card
+    return frame.hasShortDescription(1..1)
 }
 
 /** 按作者声明和结构识别固定背景介绍页。背景或装饰图缺失不改变页面身份。 */
@@ -120,23 +135,24 @@ internal fun StyledElement.isFullscreenDescription(viewportHeight: Float): Boole
     return frame.tag in DESCRIPTION_CONTAINERS && frame.style.isDescriptionBox() && frame.hasShortDescription()
 }
 
-private fun CssStyle.isCenteredColumn() =
-    display == CssDisplay.Flex && flexDirection == CssFlexDirection.Column &&
+private fun CssStyle.isCenteredFlex(direction: CssFlexDirection) =
+    display == CssDisplay.Flex && flexDirection == direction &&
         justifyContent == CssJustifyContent.Center && alignItems == CssAlignItems.Center
 
 private fun CssStyle.isFullscreenFlex(viewportHeight: Float) =
-    isCenteredColumn() &&
+    isCenteredFlex(CssFlexDirection.Column) &&
         backgroundImageUrl != null && backgroundSize == CssBackgroundSize.Cover &&
         backgroundAttachment == CssBackgroundAttachment.Fixed && minHeight?.resolve(viewportHeight) == viewportHeight
 
-private fun CssStyle.isCenteredFrame() =
+private fun CssStyle.isPaddedFrame() =
     display == CssDisplay.Block && width?.unit == CssLengthUnit.Percent &&
-        margin.left == autoMargin && margin.right == autoMargin &&
         padding.left.value + padding.right.value > 0f && padding.top.value + padding.bottom.value > 0f
+
+private fun CssStyle.isCenteredFrame() = isPaddedFrame() && margin.left == autoMargin && margin.right == autoMargin
 
 private fun CssStyle.isDescriptionBox() = isCenteredFrame() && (backgroundColor?.shr(24) ?: 0u) != 0u
 
-private fun StyledElement.hasShortDescription(singleImage: Boolean = false): Boolean {
+private fun StyledElement.hasShortDescription(imageCount: IntRange = 0..Int.MAX_VALUE): Boolean {
     var length = 0
     var images = 0
     fun fits(node: StyledNode): Boolean = when (node) {
@@ -145,12 +161,12 @@ private fun StyledElement.hasShortDescription(singleImage: Boolean = false): Boo
             length <= 600
         }
         is StyledElement -> {
-            if (singleImage && node.tag == "img") images++
-            images <= 1 && node.children.all(::fits)
+            if (node.tag == "img") images++
+            images <= imageCount.last && node.children.all(::fits)
         }
     }
     return children.any { it is StyledElement && it.tag in DESCRIPTION_HEADINGS } &&
-        children.any { it is StyledElement && it.tag == "p" } && fits(this)
+        children.any { it is StyledElement && it.tag == "p" } && fits(this) && images in imageCount
 }
 
 /**
@@ -525,7 +541,7 @@ private class ChapterStyler(
         counters.clear()
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
         if (readerStyle != null && popupContext == null && definitionPath == null &&
-            !index.chapter.layoutExtension.isFixedLike && (styled.standaloneOpeningBody() != null ||
+            !index.chapter.layoutExtension.isFixedLike && (styled.standaloneOpeningBody(viewport?.size?.height?.toFloat()) != null ||
                 viewport != null && styled.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl)) {
             // 只替换根字号，复用已解析的规则重新级联，保留作者字体、固定长度和自然行高。
             val initial = defaults.copy(style = defaults.style.copy(lineHeight = null), lineHeight = null)

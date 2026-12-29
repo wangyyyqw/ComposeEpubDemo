@@ -239,7 +239,7 @@ internal suspend fun paginateChapterCooperatively(
             return listOf(page)
         }
     }
-    val standalone = if (chapter.layoutExtension.isFixedLike) null else styledRoot.standaloneOpeningBody()
+    val standalone = if (chapter.layoutExtension.isFixedLike) null else styledRoot.standaloneOpeningBody(viewportHeight.toFloat())
     val styledFlow = if (standalone == null && layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot

@@ -18,7 +18,7 @@ import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.epub.EpubResourcePaths
 
 internal fun StyledElement.isImage(): Boolean =
-    tag == "img" || tag == "image" ||
+    tag == "img" || tag == "image" || (tag == "svg" && isPathIcon()) ||
         (tag == "object" && attributes["data"]?.isNotBlank() == true)
 
 internal fun StyledElement.isZhangyueNote() = tag == "img" && !attributes["zy-footnote"].isNullOrBlank()
@@ -43,6 +43,11 @@ internal class ChapterImages(
     }
 
     fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
+        if (node.tag == "svg") {
+            val icon = node.svgPathIcon() ?: return ResolvedImage(null, null, Size.Zero)
+            val size = imageSize(node.style, containingBox, icon.viewBox.size)
+            return ResolvedImage(null, null, size, intrinsicSize = icon.viewBox.size, icon = icon)
+        }
         val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
             ?: (if (node.tag == "object") node.attributes["data"] else null)
         val reference = href?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths) }

@@ -9,6 +9,7 @@ import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
@@ -279,10 +280,10 @@ internal class TableCellContentBuilder(
             width == null && node.attributes["width"]?.trim()?.endsWith('%') == true
         ) relativeImages = true
         else fixedImageWidth = maxOf(fixedImageWidth, image.size.width + margins.left + margins.right)
-        inline(paragraphStyle).addImage(
-            image, span(node.style, background), node.sourcePath,
-            current.objectAlignment(image.size.height) { span(it, null).span }, margins,
-        )
+        // 图标独占弹性格时已按自身尺寸对齐，不能再沿文字基线下移。
+        val alignment = if (scope == null && image.icon != null) InlineImageAlignment(CssVerticalAlign.Top)
+            else current.objectAlignment(image.size.height) { span(it, null).span }
+        inline(paragraphStyle).addImage(image, span(node.style, background), node.sourcePath, alignment, margins)
     }
 
     /** 块级子元素各自成段；首段顶部和末段底部消费该块外边距。 */

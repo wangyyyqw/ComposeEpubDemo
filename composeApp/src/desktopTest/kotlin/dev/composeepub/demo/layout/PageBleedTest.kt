@@ -165,6 +165,62 @@ class PageBleedTest {
     }
 
     @Test
+    fun 独立横向弹性简介按整纸居中且封面随内容宽度等比缩放() {
+        val styles = """
+            *{box-sizing:border-box}
+            body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:5px}
+            section{width:95%;background:white;padding:20px;overflow:hidden;border-radius:16px}
+            img{display:block;width:40%;height:auto;border:2px solid gray;margin:6px auto 12px}
+            h1{font-size:24px}p{font-size:14px;line-height:1.3}footer{font-size:12px}
+        """
+        val html = "<section><div></div><div>$banner<h1>山中</h1><p>简介</p><footer>制作</footer></div></section>"
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f, paragraphSpacing = 10f)
+        for (sheet in listOf(paper, Rect(-10f, -83.2f, 374f, 770.13f))) {
+            val page = pages(html, styles, sheet, reader, IntSize(1297, 1920)).single()
+            assertTrue(page.fullPageArtwork)
+            val card = page.backgrounds.single { it.color == Color.White }.rect
+            assertEquals(sheet.center.x, card.center.x, .05f)
+            assertEquals(sheet.center.y, card.center.y, .05f)
+            assertEquals((sheet.width - 10f) * .95f, card.width, .05f)
+            val cover = page.images.single().contentRect
+            assertEquals((card.width - 40f) * .4f - 4f, cover.width, .05f)
+            assertEquals(1920f / 1297, cover.height / cover.width, .001f)
+            val lines = page.lines + page.tableLines
+            fun line(text: String) = lines.single { it.textLayout.layoutInput.text.text == text }
+            assertEquals(24f, line("山中").textLayout.layoutInput.style.fontSize.value)
+            assertTrue(line("山中").rect.height < 48f)
+            assertEquals(18.2f, line("简介").rect.height, .01f)
+            assertTrue(line("制作").rect.bottom < card.bottom)
+        }
+        for (other in listOf(html + "<p>正文</p>", html.replace("简介", "文".repeat(601)), html.replace(banner, banner.repeat(2)))) {
+            assertFalse(pages(other, styles, reader = reader).first().fullPageArtwork)
+        }
+        assertFalse(pages(html, styles.replace("100vh", "50vh"), reader = reader).first().fullPageArtwork)
+    }
+
+    @Test
+    fun 来源行内的路径图标按视框绘制并保留间距() {
+        val html = """<div><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M18,2H6A2,2 0 0,0 4,4V20H20V4Z M18,12H6V8H18V12Z" fill="#7d7d7d"/>
+            </svg><span>来源</span></div>"""
+        val style = "div{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:20px}" +
+            "svg{width:12px;height:12px}span{font-size:12px}"
+        val page = pages(html, style).single()
+        val icon = page.images.single().contentRect
+        assertEquals(Size(12f, 12f), icon.size)
+        val label = page.tableLines.single { it.textLayout.layoutInput.text.text == "来源" }.rect
+        assertEquals(8f, label.left - icon.right, .5f)
+        assertEquals(label.center.y, icon.center.y, .5f)
+        val rect = icon.translate(-paper.topLeft)
+        pixels(page) { color ->
+            val x = rect.center.x.toInt()
+            val y = rect.top.toInt()
+            assertEquals(Color(0xFF7D7D7D), color(x, y + 2))
+            assertEquals(Color.White, color(x, y + 5))
+        }
+    }
+
+    @Test
     fun 全屏简介遮罩与卡片共用整纸且保留作者行高和封面比例() {
         val styles = """
             body{background:url(page.png) fixed center/cover;position:relative;overflow:hidden;

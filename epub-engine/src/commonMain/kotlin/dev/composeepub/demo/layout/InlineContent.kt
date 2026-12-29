@@ -130,6 +130,7 @@ internal data class ResolvedImage(
     val objectFit: CssObjectFit = CssObjectFit.Fill,
     val objectPosition: CssObjectPosition = CssObjectPosition(),
     val intrinsicSize: Size? = null,
+    val icon: SvgPathIcon? = null,
 )
 
 internal data class InlineStyle(
