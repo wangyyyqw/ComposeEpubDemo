@@ -32,6 +32,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.isFullscreenDescription
 import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBlockMargins
@@ -253,17 +254,24 @@ internal suspend fun paginateChapterCooperatively(
     val styledFlow = if (layoutContract == ChapterLayoutContract.FrozenPublication) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
-    val flowRoot = if (chapter.layoutExtension.isFixedLike) styledFlow else
-        styledFlow.fitPageFrame(viewportWidth.toFloat(), viewportHeight.toFloat())
+    val background = styledFlow.authorPageBackgroundRoot(checkCancellation)
+    val description = background?.takeIf {
+        !chapter.layoutExtension.isFixedLike && it.isFullscreenDescription(viewportHeight.toFloat())
+    }
+    val openingPaper = paperBounds?.takeIf { !it.isEmpty && (description != null || background?.isVolumeOpening() == true) }
+    val flowRoot = when {
+        description != null && openingPaper != null -> styledFlow.fitDescriptionHeight(description)
+        chapter.layoutExtension.isFixedLike -> styledFlow
+        else -> styledFlow.fitPageFrame(viewportWidth.toFloat(), viewportHeight.toFloat())
+    }
     val resumeOffset = if (resume == null) 0 else {
         (resumeBlock(flowRoot, resume) ?: throw ChapterResumeRejected()).sourceOffset
     }
-    val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
+    val backgroundRoot = if (flowRoot === styledFlow) background else flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
     val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
-    val openingPaper = paperBounds?.takeIf { !it.isEmpty && backgroundRoot?.isVolumeOpening() == true }
     val pageWidth = openingPaper?.width?.roundToInt() ?: viewportWidth
     val pageHeight = openingPaper?.height?.roundToInt() ?: viewportHeight
     val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,
@@ -275,8 +283,10 @@ internal suspend fun paginateChapterCooperatively(
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
         initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths, openingPaper = openingPaper)
-    val rootBox = FlowBox(0f, pageWidth.toFloat(), pageHeight.toFloat(), trimFlowTextEdges,
-        definiteHeight = pageHeight.toFloat())
+    // 非整数密度下保留整纸的亚像素尺寸，避免遮罩在屏幕末行露底。
+    val canvas = openingPaper.takeIf { description != null }
+    val height = canvas?.height ?: pageHeight.toFloat()
+    val rootBox = FlowBox(0f, canvas?.width ?: pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
         initialOffset = resumeOffset, layoutContract = layoutContract)
     // 画廊、定位块和栏内子布局共享计数，避免每个子块都争用调度锁。
@@ -314,6 +324,12 @@ internal suspend fun paginateChapterCooperatively(
     } finally {
         try { prepared.clear() } catch (error: Throwable) { if (failure == null) throw error }
     }
+}
+
+// 100vh 已按版心换算为像素。改用整纸作为高度基准，让 Flex 居中和百分比遮罩共用同一包含块。
+private fun StyledElement.fitDescriptionHeight(body: StyledElement): StyledElement {
+    val resized = body.copy(style = body.style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
+    return if (this === body) resized else copy(children = children.map { if (it === body) resized else it })
 }
 
 /** 在折叠外边距前重排独占正文的超宽居中页面框，让百分比按实际宽度计算，高度随内容变化。 */

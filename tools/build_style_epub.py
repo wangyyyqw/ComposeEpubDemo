@@ -2,17 +2,26 @@
 """把使用说明和全部成对的 CSS、HTML 记录合成一本样式回归 EPUB。"""
 
 import argparse
+from base64 import b64decode
 from html import escape
 from pathlib import Path
 import re
 from xml.etree import ElementTree
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from css_compatibility import CONTAINER, NAV, OPF, ROOT, xhtml
 
 
 STYLES = Path(__file__).with_name("epub_styles")
 GUIDE = "000-使用说明"
+LARGE_FONT = "Fonts/large-probe.ttf"
+
+
+def large_test_font():
+    """复用项目自制的多边形字形，在字体表后补零以跨过普通资源的 32 MiB 限额。"""
+    source = ROOT / "composeApp/src/commonTest/kotlin/dev/composeepub/demo/epub/SyntheticEpubFonts.kt"
+    data = source.read_text(encoding="utf-8").split("fun syntheticTrueTypeFont()", 1)[1].split('"""', 2)[1]
+    return b64decode(data).ljust(33 * 1024 * 1024, b"\0")
 
 
 def chapters(directory):
@@ -56,6 +65,9 @@ def build(path, directory=STYLES):
         svg = ' properties="svg"' if has_svg else ''
         manifest.append(f'<item id="ch{number}" href="{href}" media-type="application/xhtml+xml"{svg}/>')
         manifest.append(f'<item id="css{number}" href="{number}/author.css" media-type="text/css"/>')
+        if LARGE_FONT in css:
+            files[f"EPUB/{number}/{LARGE_FONT}"] = large_test_font()
+            manifest.append(f'<item id="font{number}" href="{number}/{LARGE_FONT}" media-type="font/ttf"/>')
         for index, asset in enumerate(sorted((directory / name).glob("*.png"))):
             path_in_book = f"{number}/Images/{asset.name}"
             files[f"EPUB/{path_in_book}"] = asset.read_bytes()
@@ -80,7 +92,7 @@ def build(path, directory=STYLES):
     )
     with ZipFile(path, "x") as archive:
         for entry, content in files.items():
-            archive.writestr(ZipInfo(entry), content)
+            archive.writestr(ZipInfo(entry), content, compress_type=ZIP_DEFLATED if entry.endswith(".ttf") else None)
     return len(spine) - 1
 
 

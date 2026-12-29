@@ -14,6 +14,9 @@ data class EpubFontRef(val path: String, val mediaType: String)
 /** 已读到的非空字体字节；媒体类型为空表示还原后结构损坏或无法识别，仍保留来源已选中的状态。 */
 data class EpubFont(val path: String, val mediaType: String?, val bytes: ByteArray)
 
+// 完整中文字库可能超过普通资源限额，仅清单登记的字体可使用独立限额。
+private const val MAX_EPUB_FONT_BYTES = 64L * 1024 * 1024
+
 internal class EpubFonts(
     val refs: List<EpubFontRef>,
     private val protection: Map<String, EpubFontProtection>,
@@ -30,7 +33,7 @@ internal class EpubFonts(
         if (path !in fontPaths) return null
         val scheme = protection[path]
         val key = scheme?.let { keys[it] ?: return null }
-        val bytes = zip.readOptionalEpubEntry(path, MAX_EPUB_RESOURCE_BYTES) ?: return null
+        val bytes = zip.readOptionalEpubEntry(path, MAX_EPUB_FONT_BYTES) ?: return null
         if (bytes.isEmpty()) return null
         if (scheme != null && key != null) {
             for (index in 0 until minOf(bytes.size, scheme.prefixSize)) {

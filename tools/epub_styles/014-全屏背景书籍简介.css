@@ -1,0 +1,139 @@
+/* 原书的 url 指向 fonts/汇文明朝体GBK.ttf。回归书改用自制大字体检查读取和缺字回退。 */
+@font-face {
+  font-family: "汇文明朝体GBK";
+  src: local("汇文明朝体GBK"), url("Fonts/large-probe.ttf");
+}
+
+body.Introduction {
+  padding: 0;
+  min-height: 100vh;
+  background-image: url("../011/Images/night.png");
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  font-family: "汇文明朝体GBK", serif;
+}
+
+body.Introduction::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(128, 128, 128, 0.7);
+  z-index: 1;
+}
+
+.Introduction > * {
+  position: relative;
+  z-index: 2;
+}
+
+.Introduction1 {
+  border: 1px solid #6a3f39;
+  border-radius: 15px;
+  background: rgba(40, 30, 28, 0.7);
+  padding: 1em;
+  margin: 10px auto;
+  width: 80%;
+  position: relative;
+}
+
+.cover {
+  text-align: center;
+  margin: 10px auto;
+}
+
+.cover img {
+  width: 100px;
+  border: 2px solid #6a3f39;
+}
+
+.Title {
+  font-family: "汇文明朝体GBK", serif;
+  color: #F0F8FF;
+  text-align: center;
+  margin: 0.5em 0;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.4);
+  letter-spacing: 4px;
+}
+
+.author {
+  font-family: "汇文明朝体GBK", serif;
+  font-size: 0.95em;
+  color: #d7c4b6;
+  text-align: center;
+  margin: 0.2em 0 1em 0;
+  letter-spacing: 1px;
+  text-indent: 0;
+}
+
+.dividing {
+  border-top: 2px dashed #6a3f39;
+  margin: 0.5em auto;
+  width: 95%;
+}
+
+table.tag {
+  width: 95%;
+  margin: 0.5em 0.5em;
+  text-align: center;
+}
+
+table.tag td, table.tag th {
+  padding: 0px;
+}
+
+.tag1 {
+  font-family: "汇文明朝体GBK", serif;
+  color: #e9d5c7;
+  font-size: 0.9em;
+  margin: 0 0 1em 0;
+}
+
+.tag2 {
+  font-family: "汇文明朝体GBK", serif;
+  color: #c4aba1;
+  font-size: 0.5em;
+  margin: 0.5em 0 0 0;
+}
+
+.Overview {
+  font-family: "汇文明朝体GBK", serif;
+  font-size: 0.8em;
+  color: #f0d8c4;
+  margin: 0.8em 0.8em 0.8em 0.8em;
+  text-indent: 0em;
+}
+
+.Overview1 {
+  font-family: "汇文明朝体GBK", serif;
+  color: #d2bfb3;
+  font-size: 0.8em;
+  text-indent: 2em;
+  margin: 0em 2.5% 0em 2.5%;
+  line-height: 1.1;
+}
+
+h2 {
+  text-align: left;
+  line-height: 1.1;
+  margin: -2em 0 3em 0em;
+  padding: 0;
+}
+
+p {
+  text-indent: 2em;
+  text-align: justify;
+}
+
+div {
+  margin: 0;
+}

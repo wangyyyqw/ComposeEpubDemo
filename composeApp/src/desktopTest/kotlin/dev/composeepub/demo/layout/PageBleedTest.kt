@@ -91,6 +91,43 @@ class PageBleedTest {
     }
 
     @Test
+    fun 全屏简介遮罩与卡片共用整纸且保留作者行高和封面比例() {
+        val styles = """
+            body{background:url(page.png) fixed center/cover;position:relative;overflow:hidden;
+                 min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center}
+            body::before{content:'';position:absolute;top:0;left:0;width:100%;height:100%;background:#808080;z-index:1}
+            section{position:relative;z-index:2;padding:6px;margin:10px auto;width:80%;background:#fff}
+            img{width:50%}h1{line-height:1.1;font-size:1.2em}p{font-size:.8em}
+        """
+        val html = "<section>$banner<h1>书名</h1><p>作者</p></section>"
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.8f, paragraphSpacing = 10f)
+        val page = pages(html, styles, reader = reader).single()
+        assertTrue(page.fullPageArtwork)
+        assertEquals(paper, page.backgrounds.first().rect)
+        val card = page.backgrounds.last().rect
+        assertEquals(paper.center.x, card.center.x, .01f)
+        assertEquals(paper.center.y, card.center.y, .01f)
+        val image = page.images.single().contentRect
+        assertEquals(96f, image.width, .01f)
+        assertEquals(48f, image.height, .01f)
+        val title = page.tableLines.single { it.textLayout.layoutInput.text.text == "书名" }
+        assertEquals(26.4f, title.rect.height, .01f)
+        assertTrue(page.tableLines.last().rect.height < 16f * 1.8f)
+        val fractional = paper.copy(right = 228.3f, bottom = 368.3f)
+        val mask = pages(html, styles, fractional, reader).single().backgrounds.first().rect
+        assertEquals(fractional.right, mask.right, .01f)
+        assertEquals(fractional.bottom, mask.bottom, .01f)
+        pixels(page) { color ->
+            for (x in listOf(0, 239)) for (y in listOf(0, 399)) assertEquals(Color(0xFF808080), color(x, y))
+        }
+        val mixed = pages(html + "<p>正文</p>", styles, reader = reader).first()
+        assertFalse(mixed.fullPageArtwork)
+        assertEquals(216f, mixed.backgrounds.first().rect.width, .01f)
+        val long = html.replace("作者", "文".repeat(601))
+        assertFalse(pages(long, styles, reader = reader).first().fullPageArtwork)
+    }
+
+    @Test
     fun 独立卷首按整纸排版且分隔线尊重作者覆盖() {
         val css = "body{background:url(page.png) no-repeat fixed center bottom;background-size:cover}" +
             "h1{background:url(frame.png) no-repeat center;background-size:contain;text-align:center;" +

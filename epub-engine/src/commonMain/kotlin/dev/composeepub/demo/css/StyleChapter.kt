@@ -7,7 +7,44 @@ import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.epub.ChapterDocumentIndex
 
 private val DESCRIPTION_CONTAINERS = setOf("div", "section", "article", "aside")
-private val DESCRIPTION_TITLES = setOf("p", "h1", "h2", "h3", "h4", "h5", "h6")
+private val DESCRIPTION_HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+
+/** 固定底图上的单张简介卡片。定位遮罩不占文流，封面和信息表可与短简介共存。 */
+internal fun StyledElement.isFullscreenDescription(viewportHeight: Float): Boolean {
+    if (tag != "body" || !style.isFullscreenFlex(viewportHeight)) return false
+    val frame = children.singleOrNull {
+        when (it) {
+            is StyledText -> it.text.isNotBlank()
+            is StyledElement -> it.style.display != CssDisplay.None &&
+                (it.source == StyledElementSource.Document || it.style.position != CssPosition.Absolute)
+        }
+    } as? StyledElement ?: return false
+    return frame.tag in DESCRIPTION_CONTAINERS && frame.style.isDescriptionBox() && frame.hasShortDescription()
+}
+
+private fun CssStyle.isFullscreenFlex(viewportHeight: Float) =
+    display == CssDisplay.Flex && flexDirection == CssFlexDirection.Column &&
+        justifyContent == CssJustifyContent.Center && alignItems == CssAlignItems.Center &&
+        backgroundImageUrl != null && backgroundSize == CssBackgroundSize.Cover &&
+        backgroundAttachment == CssBackgroundAttachment.Fixed && minHeight?.resolve(viewportHeight) == viewportHeight
+
+private fun CssStyle.isDescriptionBox() =
+    display == CssDisplay.Block && width?.unit == CssLengthUnit.Percent &&
+        margin.left == autoMargin && margin.right == autoMargin && (backgroundColor?.shr(24) ?: 0u) != 0u &&
+        padding.left.value + padding.right.value > 0f && padding.top.value + padding.bottom.value > 0f
+
+private fun StyledElement.hasShortDescription(): Boolean {
+    var length = 0
+    fun fits(node: StyledNode): Boolean = when (node) {
+        is StyledText -> {
+            length += node.text.trim().length
+            length <= 600
+        }
+        is StyledElement -> node.children.all(::fits)
+    }
+    return children.any { it is StyledElement && it.tag in DESCRIPTION_HEADINGS } &&
+        children.any { it is StyledElement && it.tag == "p" } && fits(this)
+}
 
 /**
  * 计算章节样式并保留 EPUB 原始节点和子节点下标。布局遍历应在 display: none 处跳过子树。
@@ -388,7 +425,14 @@ private class ChapterStyler(
     private fun finishReaderStyle(styled: StyledElement, defaults: ComputedCss): StyledElement {
         val reader = readerStyle ?: return styled
         val reading = resolveReaderStyle(styled, reader)
-        return resolveReaderLineHeight(reading, defaults.lineHeight, defaults.lineHeight, emptyList())
+        val body = if (reading.tag == "body") reading else reading.children.firstOrNull {
+            it is StyledElement && it.tag == "body"
+        } as? StyledElement
+        // 独立简介页只继承阅读字号。作者未声明行高的部分回到字体度量，显式行高继续级联。
+        val height = defaults.lineHeight.takeUnless {
+            viewport != null && body?.isFullscreenDescription(viewport.size.height.toFloat()) == true
+        }
+        return resolveReaderLineHeight(reading, height, height, emptyList())
     }
 
     fun styleFootnote(context: CssElementContext, defaults: ComputedCss, html: EpubElement?): StyledElement {
@@ -550,7 +594,7 @@ private class ChapterStyler(
         if (blocks.size < 3) return false
         val first = blocks.first()
         val cover = if (first.tag == "img") first else first.children.filterIsInstance<EpubElement>().singleOrNull()
-        return cover?.tag == "img" && blocks[1].tag in DESCRIPTION_TITLES &&
+        return cover?.tag == "img" && (blocks[1].tag == "p" || blocks[1].tag in DESCRIPTION_HEADINGS) &&
             blocks.asSequence().drop(2).any { block -> block.children.any { it is EpubText && it.text.isNotBlank() } }
     }
 

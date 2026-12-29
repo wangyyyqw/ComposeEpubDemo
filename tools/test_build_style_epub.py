@@ -36,6 +36,18 @@ class StyleBookTest(unittest.TestCase):
             root = ElementTree.fromstring(archive.read("EPUB/001/chapter.xhtml"))
             self.assertEqual(["card"], [node.get("class") for node in root.iterfind(".//{*}body")])
 
+    def test_description_packs_large_font_and_shared_artwork(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            font = opf.find(".//{*}item[@id='font014']")
+            self.assertEqual("font/ttf", font.get("media-type"))
+            path = font.get("href")
+            self.assertIn(path.removeprefix("014/"), archive.read("EPUB/014/author.css").decode())
+            self.assertGreater(archive.getinfo(f"EPUB/{path}").file_size, 32 * 1024 * 1024)
+            self.assertIn("EPUB/006/Images/card.png", archive.namelist())
+            self.assertIn("EPUB/011/Images/night.png", archive.namelist())
+
     def test_every_pair_has_its_own_stylesheet_and_ordered_navigation(self):
         self.record("002-蓝色", "blue")
         self.record("001-红色", "red")

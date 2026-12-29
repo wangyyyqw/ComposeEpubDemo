@@ -1,6 +1,7 @@
 package dev.composeepub.demo.ui
 
 import dev.composeepub.demo.css.prepareChapterStyles
+import dev.composeepub.demo.epub.MAX_EPUB_RESOURCE_BYTES
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubBook
 import kotlin.test.Test
@@ -11,6 +12,16 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EpubBookFontsTest {
+    @Test
+    fun 清单内大字体允许按字体读取且不放宽普通资源上限() {
+        val path = "Fonts/good.ttf"
+        val large = syntheticTrueTypeFont().copyOf(MAX_EPUB_RESOURCE_BYTES.toInt() + 1)
+        withEpubBook(fontLeaseBook("") + (path to large)) { book ->
+            assertEquals(large.size, assertNotNull(book.readFont(path)).bytes.size)
+            assertNull(book.readResource(path))
+        }
+    }
+
     @Test
     fun `正式EPUB非空损坏首来源阻止第二URL旧声明和同名系统族复活`() {
         val entries = fontLeaseBook("""
