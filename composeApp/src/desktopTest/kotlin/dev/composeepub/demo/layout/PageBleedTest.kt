@@ -796,7 +796,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 弹性标题和正文根盒均按声明的盒模型计算高度() {
+    fun 单行弹性盒保留内容区居中且底部内边距不独占续页() {
         for (tag in listOf("body", "h1")) {
             val text = if (tag == "body") "<div>版权信息</div>" else "<h1>版权信息</h1>"
             val css = "$tag{display:flex;align-items:center;justify-content:center;height:100vh;" +
@@ -804,13 +804,38 @@ class PageBleedTest {
             val fitted = pages(text, "$css $tag{box-sizing:border-box}").single()
             assertEquals(172f, fitted.tableLines.single().rect.center.y, .1f)
             val content = pages(text, css)
-            assertEquals(2, content.size)
-            assertEquals("版权信息", content.joinToString("") { it.sourceText })
+            assertEquals(1, content.size)
+            assertEquals("版权信息", content.single().sourceText)
             val line = content.first().tableLines.single()
             assertEquals(192f, line.rect.center.y, .1f)
             assertNotNull(content.first().hitTest(line.rect.center, index))
             assertEquals(2, pages(text, "$css $tag{height:150vh}").size)
         }
+    }
+
+    @Test
+    fun 普通单行弹性块收尾后下一段正文正常换页() {
+        val css = "section{display:flex;height:100vh;padding:20px;align-items:center}"
+        val pages = pages("<section><div>卷一</div></section><p>正文</p>", css)
+        assertEquals(listOf("卷一", "正文"), pages.map { it.sourceText })
+        assertEquals(192f, pages.first().tableLines.single().rect.center.y, .1f)
+        assertEquals(0f, pages.last().lines.single().rect.top, .1f)
+    }
+
+    @Test
+    fun 弹性组件使用自然行高且祖先和局部声明优先于阅读倍率() {
+        val html = "<section><div><div>甲</div><div>乙</div><p>丙</p></div></section><p>丁</p>"
+        val css = "section{display:flex}section>div{display:flex;flex-direction:column}" +
+            "div>div{font-size:24px}div>div+div{font-size:16px}div>p{font-size:12px;line-height:1.5}"
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f)
+        fun heights(extra: String) = pages(html, css + extra, reader = reader).single().let { page ->
+            (page.tableLines + page.lines).map { it.rect.height }
+        }
+        val natural = heights("section{line-height:normal}")
+        assertEquals(natural, heights(""))
+        assertEquals(18f, natural[2], .1f)
+        assertEquals(40f, natural[3], .1f)
+        assertEquals(listOf(48f, 32f, 18f, 40f), heights("body{line-height:2}"))
     }
 
     @Test

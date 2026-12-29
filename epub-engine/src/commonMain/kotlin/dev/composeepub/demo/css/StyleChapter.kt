@@ -663,6 +663,7 @@ private class ChapterStyler(
         val local = text?.localLineHeight
         val authored = if (local == null) authoredParent else local.value
         val used = when {
+            text?.naturalFlexLineHeight == true -> null
             local == null && node.inheritsInlineLineHeight() -> usedParent
             else -> authored
         }

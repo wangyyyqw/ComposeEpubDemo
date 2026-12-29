@@ -1,0 +1,114 @@
+.calibre12 {
+  font-size: 0.75em;
+  line-height: 1.2;
+  vertical-align: super;
+}
+
+.calibre13 {
+  font-size: 1em;
+  line-height: 1.2;
+  margin-bottom: 0;
+  margin-top: 0;
+  text-align: left;
+  text-indent: 2em;
+}
+
+.calibre14 {
+  display: block;
+  font-size: 1em;
+  letter-spacing: 0;
+  line-height: 1.2;
+  text-align: left;
+  text-indent: 2em;
+  text-justify: inter-ideograph;
+  margin: 0;
+}
+
+.fnote {
+  font-size: 0.875em;
+  line-height: 1.2;
+  margin-bottom: 0;
+  margin-top: 1em;
+  padding-top: 0.5em;
+  text-align: left;
+  text-indent: 2em;
+  border-top: gray solid 1px;
+}
+
+/* 原书 cover.css，复用与原背景比例相同的测试图。 */
+.cover {
+  display: none;
+}
+
+.Brief {
+  background-image: url("../025/Images/tide.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: #f9f9f9;
+  margin: 0;
+  padding: 20px;
+  text-align: center;
+}
+
+.introduction {
+  background-color: rgba(255, 255, 255, 0.4);
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+  max-width: 600px;
+  width: 100%;
+  margin: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.title {
+  font-size: 24px;
+  font-weight: bold;
+  margin: 15px 0;
+  text-align: center;
+  font-family: "印品小标宋", "HYQiHei-50s";
+}
+
+.author {
+  font-size: 16px;
+  text-align: center;
+  font-family: "印品小标宋", "HYQiHei-50s";
+}
+
+.juanyu {
+  text-align: center;
+  text-indent: 0;
+  font-family: "印品小标宋", "HYQiHei-50s";
+  font-size: 12px;
+}
+
+h1 {
+  font-family: "印品小标宋", "HYQiHei-50s";
+  font-weight: bold;
+  font-size: 25px;
+  color: #333;
+  text-align: center;
+  margin-top: 100px;
+}
+
+p {
+  text-indent: 2em;
+  line-height: 1.5;
+}
+
+div {
+  margin-top: 10px;
+}
+
+/* 原书内嵌印品小标宋，样书用自制字形检查加载。 */
+@font-face {
+  font-family: "印品小标宋";
+  src: url("Fonts/probe.ttf");
+}

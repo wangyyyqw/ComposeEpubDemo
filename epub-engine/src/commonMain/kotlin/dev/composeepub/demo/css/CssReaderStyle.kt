@@ -14,6 +14,7 @@ data class CssReaderStyle(
 internal data class CssReaderTextStyle(
     val style: CssStyle,
     val localLineHeight: CssLocalLineHeight?,
+    val naturalFlexLineHeight: Boolean = false,
 )
 
 // 缺少局部值时继承父级，局部值为 null 时使用字体度量（normal）。
@@ -29,7 +30,8 @@ internal class CssReaderScope(
     private val css = authored.style
     private val spacing = reader.paragraphSpacing?.takeIf { element.tag == "p" && css.display == CssDisplay.Block }
     private val marginFont = authored.authorFont?.takeIf { element.isEmptyTextBlock() }
-    private val lineHeightDeclaration = cascade.unscaledWinner(CssProperty.LineHeight)
+    private val localLineHeight = authored.localReaderLineHeight(cascade.unscaledWinner(CssProperty.LineHeight))
+    private val hasLineHeight: Boolean = parent?.hasLineHeight == true || localLineHeight != null
     private val sizeDeclaration = cascade.unscaledWinner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
     private val relativeSizePx: Double? = when {
@@ -48,7 +50,9 @@ internal class CssReaderScope(
             relativeFontSizePx = relativeSizePx,
             scaledVerticalMargins = if (margin == css.margin) verticalMargins() else null,
             authoredProseStructured = false)
-        return CssReaderTextStyle(resolved, authored.localReaderLineHeight(lineHeightDeclaration))
+        // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
+        val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
+        return CssReaderTextStyle(resolved, localLineHeight, natural)
     }
 
     private fun readerMargins(): CssInsets {

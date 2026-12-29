@@ -323,6 +323,13 @@ internal class PageComposer(
         publishStable()
     }
 
+    // 单行 Flex 随已落页的行绘制尾部装饰，保留盒高。实际内容或声明高度超页时仍走分页。
+    private fun PreparedBox.keepsFlexTail(extent: Float): Boolean {
+        if (extent > insetBottom || node.style.display != CssDisplay.Flex || hasBlockChild) return false
+        val table = (lastContent as? PreparedTable)?.table ?: return false
+        return table.rowHeights.size == 1 && table.height <= height + fitPolicy.tolerance
+    }
+
     private fun blockTail(
         box: PreparedBox, difference: Float, pendingExtent: Float = 0f, prospective: Boolean = false,
     ): Float {
@@ -396,7 +403,8 @@ internal class PageComposer(
     private fun space(extent: Float, accepted: Boolean = false, endings: List<PreparedBox> = emptyList()) {
         var remaining = extent
         advanceLeading()
-        if (accepted && flowTop(false) + extent <= height + fitPolicy.tolerance) {
+        if (accepted && (flowTop(false) + extent <= height + fitPolicy.tolerance ||
+                activeBands.last().box.keepsFlexTail(extent))) {
             advanceSpace(extent, endings)
             return
         }
