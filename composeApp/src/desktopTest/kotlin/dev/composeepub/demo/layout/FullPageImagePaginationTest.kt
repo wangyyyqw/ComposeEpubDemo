@@ -91,7 +91,8 @@ class FullPageImagePaginationTest {
     fun 普通SVG不因内嵌图的原始尺寸改变版心() {
         val paper = Rect(-10f, -83.2f, 374f, 770.13f)
         val sampled = ImageBitmap(500, 722)
-        for (book in listOf(svgTitlePage(), svgTitlePage(image = mapOf("width" to "100%", "height" to "100%")))) {
+        for (book in listOf(svgTitlePage(), svgTitlePage(svg = mapOf("preserveAspectRatio" to "none")),
+            svgTitlePage(image = mapOf("width" to "100%", "height" to "100%")))) {
             val page = paginateChapterWithImageMetadata(
                 book, styleChapter(book), 364, 715, measurer, checkCancellation = {}, paperBounds = paper,
                 layoutContract = ChapterLayoutContract.FrozenPublication,
@@ -107,17 +108,41 @@ class FullPageImagePaginationTest {
     }
 
     @Test
+    fun 只有占满视框且指向声明资源的SVG单图才作为封面() {
+        val paths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/other/plate.jpeg"), declaredCoverPath = "OPS/plate.jpeg")
+        val portrait = ImageBitmap(600, 800)
+        val paper = Rect(-10f, -83f, 710f, 1517f)
+        for (book in listOf(svgTitlePage(), svgTitlePage(svg = mapOf("preserveAspectRatio" to "none")),
+            svgTitlePage(image = mapOf("width" to "100%", "height" to "100%")))) {
+            val page = paginate(book.copy(resourcePaths = paths)) { portrait }.single()
+            assertTrue(page.isStandaloneImage && !page.isCssFullPageImage)
+            val image = page.images.single()
+            assertNotNull(image.cfi)
+            assertEquals("OPS/plate.jpeg", image.resourcePath)
+            val rect = image.bitmapDestination(portrait, paper)
+            assertEquals(612f, rect.width, .001f)
+            assertEquals(816f, rect.height, .001f)
+            assertEquals(paper.center, rect.center)
+        }
+        val missing = paginate(svgTitlePage().copy(resourcePaths = paths)) { null }.single()
+        assertFalse(missing.isStandaloneImage)
+    }
+
+    @Test
     fun SVG局部插图偏移裁切图注不进入独立扉页() {
         val portrait = ImageBitmap(1000, 1443)
+        val paths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/other/plate.jpeg"), declaredCoverPath = "OPS/plate.jpeg")
         for (book in listOf(
             svgTitlePage(image = mapOf("width" to "950")), svgTitlePage(image = mapOf("height" to "1200")),
             svgTitlePage(image = mapOf("x" to "12")), svgTitlePage(image = mapOf("transform" to "scale(.9)")),
             svgTitlePage(svg = mapOf("width" to "90%")), svgTitlePage(svg = mapOf("height" to "85%")),
-            svgTitlePage(svg = mapOf("preserveAspectRatio" to "none")),
+            svgTitlePage(image = mapOf("preserveAspectRatio" to "none")),
+            svgTitlePage(image = mapOf("xlink:href" to "other/plate.jpeg")),
+            svgTitlePage(image = mapOf("xlink:href" to "missing/plate.jpeg")),
             svgTitlePage(svg = mapOf("preserveAspectRatio" to "xMidYMid slice")),
             svgTitlePage(svg = mapOf("viewBox" to "10 0 1000 1443")),
-            svgTitlePage(caption = "图注"), svgTitlePage(),
-        )) assertTrue(paginate(book) { portrait }.none { it.fullPageArtwork })
+            svgTitlePage(caption = "图注"),
+        )) assertTrue(paginate(book.copy(resourcePaths = paths)) { portrait }.none { it.fullPageArtwork })
         assertFalse(paginate(svgTitlePage()) { ImageBitmap(300, 433) }.first().fullPageArtwork)
     }
 

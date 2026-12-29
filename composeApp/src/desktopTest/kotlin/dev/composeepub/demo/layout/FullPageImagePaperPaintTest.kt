@@ -28,6 +28,7 @@ import dev.composeepub.demo.ui.DisplayBoxBookSpec
 import dev.composeepub.demo.ui.ReaderContentMargins
 import dev.composeepub.demo.ui.ReaderCornerInfo
 import dev.composeepub.demo.ui.displayBoxEntries
+import dev.composeepub.demo.ui.displayBoxPng
 import dev.composeepub.demo.ui.drawPaperPage
 import dev.composeepub.demo.ui.readerPaperGeometry
 import java.awt.image.BufferedImage
@@ -145,6 +146,29 @@ class FullPageImagePaperPaintTest {
             for (size in listOf(IntSize(180, 120), IntSize(180, 300), IntSize(240, 120))) {
                 val actual = raster(size, 1f) { drawPaperPage(page, 0f, Offset(12f, 28f), paint) }
                 assertImageGeometry(reference(page, size, FitSpec(contain = true)), actual)
+            }
+        }
+    }
+
+    @Test
+    fun 两种OPF声明可识别SVG封面而书脊回退图保留普通布局() {
+        val markup = """<div><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+            width="100%" height="100%" viewBox="0 0 600 800" preserveAspectRatio="none">
+            <image width="600" height="800" xlink:href="images/a%20b.png"/></svg></div>"""
+        val files = displayBoxEntries(DisplayBoxBookSpec(markup, picture = displayBoxPng(150, 200))).toMutableMap()
+        files["OPS/images/a b.png"] = files.remove("OPS/picture.png")!!
+        val opf = files.getValue("OPS/book.opf").decodeToString()
+        for (version in listOf(2, 3, null)) {
+            val meta = if (version == 2) "<metadata><meta name='cover' content='art'/></metadata>" else ""
+            val flag = if (version == 3) "properties='cover-image'" else ""
+            val item = "<item id='art' href='images/a%20b.png' media-type='image/png' $flag/>"
+            files["OPS/book.opf"] = opf.replace("<manifest>", "$meta<manifest>$item").encodeToByteArray()
+            withEpubBook(files) { book ->
+                assertEquals("OPS/images/a b.png", book.coverPath)
+                val page = pages(book, 0, viewport).single()
+                assertEquals(book.coverPath, page.images.single().resourcePath)
+                assertEquals(version != null, page.isStandaloneImage)
+                if (version != null) assertNoWhiteEdge(paint(page, paperSize, 1f, Offset(16f, 24f)))
             }
         }
     }

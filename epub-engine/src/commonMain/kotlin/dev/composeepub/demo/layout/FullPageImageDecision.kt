@@ -59,7 +59,7 @@ internal fun decideFullPageImage(
     val mode = when {
         fixedLayout -> FullPageImageDecisionMode.FixedLayout
         properties.fullScreen || properties.fitWindow -> FullPageImageDecisionMode.ExplicitOpfFlag
-        layout == EpubLayoutType.Reflow -> return styledRoot.standaloneImage(chapter.spineIndex)
+        layout == EpubLayoutType.Reflow -> return styledRoot.standaloneImage(chapter)
         else -> return null
     }
     val visibleOnly = fixedLayout || properties.interactiveFullScreen
@@ -98,16 +98,17 @@ private fun StyledElement.isFirstCover(index: Int) = index == 0 && attributes["a
 private fun StyledElement.isMarkedCoverHeading() = attributes["title"].isCoverLabel() ||
     attributes["epub:type"].isCoverLabel() || attributes["role"].hasCssToken("doc-cover")
 
-/** 首章明确标注的封面可能只有低分辨率版本，其余卷封须为大图。始终检查采样前的尺寸。 */
+/** OPF 封面和首章标注的封面允许低分辨率原图，其他卷封须为大图。 */
 internal fun FullPageImageDecision.acceptsCoverSize(size: IntSize, index: Int): Boolean =
-    size.width <= size.height * .9 && (image.isFirstCover(index) || minOf(size.width, size.height) >= 600)
+    size.width <= size.height * .9 && (image.tag == "image" || image.isFirstCover(index) || minOf(size.width, size.height) >= 600)
 
 /** 只沿唯一可见内容向下查找，遇到混排、生成内容或交互元素立即保留原文流。 */
-private fun StyledElement.standaloneImage(index: Int): FullPageImageDecision? {
+private fun StyledElement.standaloneImage(chapter: EpubChapter): FullPageImageDecision? {
     var node = this
     var heading: StyledElement? = null
     var simple = true
     while (node.tag != "img") {
+        if (node.tag == "svg") return if (simple) node.declaredSvgCover(chapter) else null
         if (!node.isPlainImageContainer()) return null
         if (node.tag in HEADINGS) {
             if (heading != null) return null
@@ -117,20 +118,46 @@ private fun StyledElement.standaloneImage(index: Int): FullPageImageDecision? {
             node.style.writingMode == CssWritingMode.HorizontalTb
         node = node.onlyVisibleChild() ?: return null
     }
-    val attrs = node.attributes
-    if (attrs["src"].isNullOrBlank() || "width" in attrs || "height" in attrs || node.isZhangyueNote()) return null
-    val style = node.style
-    if (style.position != CssPosition.Static || !node.allowsFullPageImage()) return null
+    return node.standaloneHtmlImage(chapter.spineIndex, heading, simple)
+}
+
+private fun StyledElement.standaloneHtmlImage(index: Int, heading: StyledElement?, simple: Boolean): FullPageImageDecision? {
+    if (attributes["src"].isNullOrBlank() || "width" in attributes || "height" in attributes || isZhangyueNote()) return null
+    if (style.position != CssPosition.Static || !allowsFullPageImage()) return null
     val mode = when {
         style.width == fullSize && style.height == fullSize && (heading == null || heading.style.margin == zeroInsets) ->
             FullPageImageDecisionMode.CssFullPage
-        simple && heading != null && (node.isFirstCover(index) || heading.isMarkedCoverHeading()) &&
+        simple && heading != null && (isFirstCover(index) || heading.isMarkedCoverHeading()) &&
             (style.width == null || style.width == fullSize) && (style.height == null || style.height == fullSize) &&
             style.objectFit != CssObjectFit.Cover -> FullPageImageDecisionMode.FloatingCover
         else -> return null
     }
-    return FullPageImageDecision(node, true, FullPageImageAlignment.Center, mode)
+    return FullPageImageDecision(this, true, FullPageImageAlignment.Center, mode)
 }
+
+/** 只有单图占满整个视框时才可去掉 SVG 包装。局部插图、叠图和裁切仍由原文流排版。 */
+private fun StyledElement.declaredSvgCover(chapter: EpubChapter): FullPageImageDecision? {
+    val image = onlyVisibleChild()?.takeIf { it.tag == "image" } ?: return null
+    if (chapter.resourcePaths?.matchesDeclaredCover(chapter.path, image.imageSource()) != true) return null
+    if (style.width != fullSize || style.height != null && style.height != fullSize) return null
+    if (!isPlainSvgLayer() || !image.isPlainSvgLayer()) return null
+    val box = svgViewBox() ?: return null
+    if (box.left != 0f || box.top != 0f) return null
+    if (image.style.width?.resolveOrNull(box.width) != box.width ||
+        image.style.height?.resolveOrNull(box.height) != box.height) return null
+    return FullPageImageDecision(image, true, FullPageImageAlignment.Center, FullPageImageDecisionMode.FloatingCover)
+}
+
+private fun StyledElement.isPlainSvgLayer(): Boolean {
+    if (!allowsFullPageImage() || style.position != CssPosition.Static || style.objectFit == CssObjectFit.Cover) return false
+    if ("transform" in attributes || "mask" in attributes || "clip-path" in attributes || "filter" in attributes) return false
+    if (attributes["x"].hasSvgOffset() || attributes["y"].hasSvgOffset()) return false
+    val fit = attributes.entries.firstOrNull { it.key.equals("preserveAspectRatio", true) }?.value?.trim()?.lowercase()
+    // 部分导出工具在外层写 none，悬浮前景始终使用实际位图的宽高比。
+    return fit == null || fit == "xmidymid" || fit == "xmidymid meet" || tag == "svg" && fit == "none"
+}
+
+private fun String?.hasSvgOffset() = this != null && trim().removeSuffix("px").removeSuffix("%").toFloatOrNull() != 0f
 
 private fun StyledElement.onlyVisibleChild(): StyledElement? {
     var single: StyledElement? = null
@@ -146,7 +173,7 @@ private fun StyledElement.onlyVisibleChild(): StyledElement? {
 }
 
 private fun StyledElement.isPlainImageContainer(): Boolean {
-    if (tag == "a" || tag == "svg" || tag == "object" || hasDuokanGalleryClass()) return false
+    if (tag == "a" || tag == "object" || hasDuokanGalleryClass()) return false
     if (style.position != CssPosition.Static &&
         (style.position != CssPosition.Relative || style.positionOffsets != null)) return false
     return (style.width == null || style.width == fullSize) &&

@@ -28,12 +28,16 @@ internal fun StyledElement.isPathIcon(): Boolean =
 
 internal class SvgPathIcon(val viewBox: Rect, val paths: List<Pair<Path, Color>>)
 
-internal fun StyledElement.svgPathIcon(): SvgPathIcon? {
+internal fun StyledElement.svgViewBox(): Rect? {
     val raw = attributes.entries.firstOrNull { it.key.equals("viewBox", true) }?.value ?: return null
     val values = raw.trim().split(Regex("""[\s,]+"""), limit = 5)
         .map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return null }
     if (values.size != 4 || values[2] <= 0f || values[3] <= 0f) return null
-    val viewBox = Rect(Offset(values[0], values[1]), Size(values[2], values[3]))
+    return Rect(Offset(values[0], values[1]), Size(values[2], values[3]))
+}
+
+internal fun StyledElement.svgPathIcon(): SvgPathIcon? {
+    val viewBox = svgViewBox() ?: return null
     val paths = children.filterIsInstance<StyledElement>().mapNotNull { it.filledPath(attributes["fill"]) }
     return SvgPathIcon(viewBox, paths)
 }

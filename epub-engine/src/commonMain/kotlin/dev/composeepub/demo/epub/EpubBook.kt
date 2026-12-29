@@ -252,7 +252,8 @@ class EpubBook private constructor(
                     zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
                 }.filter { zip.metadataOrNull("/$it".toPath())?.isRegularFile == true }
                 val title = publication.title ?: file.name.substringBeforeLast('.').ifEmpty { "未命名书籍" }
-                return EpubBook(zip, title, publication, EpubResourcePaths(resourceNames, publication.resourceAliases))
+                val paths = EpubResourcePaths(resourceNames, publication.resourceAliases, publication.declaredCoverPath)
+                return EpubBook(zip, title, publication, paths)
             } catch (error: Throwable) {
                 zip.close()
                 throw error
