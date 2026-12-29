@@ -37,6 +37,7 @@ import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBlockMargins
 import dev.composeepub.demo.css.resolveBoxHeight
+import dev.composeepub.demo.css.withHeightBasis
 import dev.composeepub.demo.css.fitContentWidth
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveContentWidth
@@ -532,7 +533,10 @@ private class ChapterFlow(
         val verticalText = node.isCenteredVerticalText()
         val table = if (gallery || verticalText) null else when (style.display) {
             CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
-            CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset, parent.width)
+            CssDisplay.Flex -> {
+                val flex = if (box.style === style) node else node.copy(style = box.style)
+                flexes.measure(flex, box.content, prepared.offset, parent.width)
+            }
             else -> null
         }
         val activeBox = if (table != null && table.width != box.content.width) {
@@ -878,10 +882,7 @@ private class ChapterFlow(
         if (pages.size > 1 && (singleImage || style.height != null || style.maxHeight != null ||
             style.overflow.clipsY || style.minHeight != null)) return false
         val page = pages.first()
-        // 包含块高度不确定时，浮动图片容器的百分比高度由图片自然高度决定。
-        val sizing = if (singleImage && parent.definiteHeight == null && style.height?.unit == CssLengthUnit.Percent)
-            style.copy(height = null) else style
-        val contentHeight = sizing.resolveBoxHeight(parent.width, page.flowExtent, parent.definiteHeight)
+        val contentHeight = style.resolveBoxHeight(parent.width, page.flowExtent, parent.definiteHeight)
         val paintedHeight = top + box.insetTop + contentHeight + box.insetBottom
         if (contentHeight + .01f < page.flowExtent || paintedHeight + maxOf(0f, bottom) > viewportHeight + .01f ||
             singleImage && paintedHeight + bottom <= 0f) return false
@@ -1406,17 +1407,17 @@ private class BlockBox(
     promoted: Boolean = false,
     topMargin: Float? = null,
 ) {
-    private val style = node.style
+    private val replaced = image != null
+    private val containingHeight = if (replaced) parent.height else parent.definiteHeight
+    val style = node.style.withHeightBasis(containingHeight)
     val border get() = style.border
     val containingWidth = parent.width
-    private val containingHeight = parent.height
-    private val replaced = image != null
     private val insets = BoxInsets(style, parent.width)
     private val paddingLeft get() = insets.paddingLeft
     private val paddingRight get() = insets.paddingRight
     val insetTop get() = insets.top
     val insetBottom get() = insets.bottom
-    private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.height) }
+    private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, containingHeight) }
 
     private val ratio = style.aspectRatio?.takeIf { !replaced && style.display == CssDisplay.Block }?.let {
         CssRatioBox(it, style.boxSizing, paddingLeft + paddingRight + style.border.horizontal, insetTop + insetBottom)
@@ -1428,7 +1429,7 @@ private class BlockBox(
         else -> style.resolveBoxWidth(parent.width)
     }
     private val ratioHeight = if (specifiedHeight == null) ratio?.heightFrom(contentWidth)?.let {
-        style.resolveBoxHeight(parent.width, it, parent.height)
+        style.resolveBoxHeight(parent.width, it, containingHeight)
     } else null
     val borderWidth = paddingLeft + contentWidth + paddingRight + style.border.horizontal
     val margin = style.resolveBlockMargins(parent.width, borderWidth, replaced).let {
@@ -1460,7 +1461,7 @@ private class BlockBox(
         parent.ancestorExtent + if (node.isGalleryRetainedContainer(promoted)) {
             insetTop + insetBottom + style.margin.top.resolve(parent.width) + style.margin.bottom.resolve(parent.width)
         } else 0f,
-        definiteHeight = ratioHeight ?: style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
+        definiteHeight = ratioHeight ?: specifiedHeight,
         pageInsets = parent.pageInsets + insetTop + insetBottom,
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
         rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),

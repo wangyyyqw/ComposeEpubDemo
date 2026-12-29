@@ -25,6 +25,7 @@ private data class CssCandidate<T : CssParsedDeclaration>(
 internal interface CssReaderWinners {
     fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration?
     fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean
+    fun hasScopedWinner(property: CssProperty): Boolean
 }
 
 internal class CssCascade(
@@ -177,6 +178,8 @@ internal class CssCascade(
     override fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
         winningCandidate(property, logical).isAuthor()
 
+    override fun hasScopedWinner(property: CssProperty): Boolean = winningCandidate(property, null).isScoped()
+
     fun hasExplicitColorWinner(): Boolean {
         val winner = winningCandidate(Color, null) ?: return false
         // 上标链接的默认蓝色也要传给绘制层，否则会被正文主题色替换。
@@ -201,6 +204,9 @@ internal class CssCascade(
         override fun unscaledWinner(property: CssProperty, logical: CssProperty?): CssDeclaration? =
             winningCandidate(slots, defaults, property, logical)?.declaration
 
+        override fun hasScopedWinner(property: CssProperty): Boolean =
+            winningCandidate(slots, defaults, property, null).isScoped()
+
         override fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
             winningCandidate(slots, defaults, property, logical).isAuthor()
     }
@@ -217,6 +223,9 @@ internal class CssCascade(
             val ua = best(defaults[property], logical?.let { defaults[it] })
             return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
         }
+
+        fun CssCandidate<CssDeclaration>?.isScoped(): Boolean = this != null &&
+            (origin == CssOrigin.Inline || origin == CssOrigin.Author && (specificity.ids > 0 || specificity.classes > 0))
 
         fun CssCandidate<CssDeclaration>?.isAuthor(): Boolean =
             this != null && (origin == CssOrigin.Inline || origin == CssOrigin.Author)

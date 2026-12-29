@@ -1,0 +1,99 @@
+/* 背景、图标与字体使用回归书资源，保持原背景宽高比。 */
+
+@font-face { font-family: "zt3"; src: url("Fonts/probe.ttf"); }
+
+body {
+	padding: 0px;
+	margin-top: 0px;
+	margin-bottom: 0px;
+	margin-left: 10px;
+	margin-right: 10px;
+	line-height: 130%;
+	text-align: justify;
+	font-family: "zw","宋体","明体","明朝",serif;
+	font-size: 97%;
+}
+
+div {
+	margin: 0px;
+	padding: 0px;
+	line-height: 130%;
+	text-align: center;
+	font-family: "zw";
+}
+
+p {
+	text-align: justify;
+	text-indent: 2em;
+	duokan-text-indent: 2em;
+	line-height: 130%;
+	margin-right: 0.5%;
+	margin-left: 0.5%;
+}
+
+.fanwaiziti {
+  font-family: "zt3";
+  font-weight: 200;
+}
+
+span.num2 {
+  font-family: "zt3", "kt", "楷体", "楷体_gb2312";
+  color: #8b2b22;
+  font-size: 1.05em;
+  font-weight: bold;
+}
+
+span.num3 {
+  font-family: "zt3", "kt", "楷体", "楷体_gb2312";
+  color: #4169E1;
+  font-size: 1.1em;
+  font-weight: bold;
+}
+
+body.jieshao {
+   background-repeat: no-repeat;
+	background-size: cover;
+	background-position: center center;
+	background-image: url(../025/Images/tide.png);
+	background-color: #FCEDCE;
+	border: 0;
+}
+
+div.zhangyue-bg {
+  background: rgba(255, 255, 255, 0.8);
+  border-radius: 0.3em;
+  border: 0.05em solid #dcdcdc;
+  padding: 0.5em;
+  height: 300%;
+  margin: 0em -5px;
+}
+
+div.logo00 {
+    text-align:left;
+    text-indent: 0em;
+    margin: 0em 0em 0em 0em;
+    duokan-text-indent: 0em;
+}
+
+img.logo00 {
+    width: 45%;
+}
+
+h2.jieshaobiaoti {
+    text-align: right;
+    font-weight:900;
+    font-size: 0.9em;
+    margin: -0.5em 1em 2em 0em;
+    color:#708090;
+    line-height: 160%;
+}
+
+h2.jieshaobiaoti b {
+    font-size: 1.1em;
+    border-radius: 1px;
+    font-weight:900;
+    padding: 1.6px;
+    color:#9b95c9;
+    border-bottom: 1px solid #2F4F4F;
+    border-top: 1px solid #2F4F4F;
+}

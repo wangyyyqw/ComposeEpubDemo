@@ -105,6 +105,28 @@ class PageEndMarginTest {
         assertEquals(1, pages.last().images.size)
     }
 
+    @Test
+    fun 自动高度中间盒切断百分比基准且末行和边框一起收尾() {
+        val body = "<section><div>" + "甲乙丙丁".map { "<p>$it</p>" }.joinToString("") + "</div></section>"
+        val css = "html,body{height:100%}div{border:1px solid;padding:3px;background:rgba(255,255,255,.8)}"
+        for (size in listOf("height:300%", "height:calc(50% + 150px)", "min-height:200%", "max-height:10%")) {
+            val result = pages(body, "$css div{$size}", 70)
+            assertEquals(listOf("甲乙丙", "丁"), result.map { it.sourceText }, size)
+            val last = result.last()
+            assertTrue(last.borders.single().ends)
+            assertEquals(last.lines.last().rect.bottom + 4f, last.borders.single().rect.bottom, .1f)
+        }
+    }
+
+    @Test
+    fun 百分比沿确定高度链求值且百分比内距仍基于宽度() {
+        val body = "<section><div><p>甲</p></div></section>"
+        val css = "html,body{height:100%}section{height:80%}div{height:50%;padding:5%;border:1px solid}"
+        assertEquals(92f, pages(body, css, 200).single().borders.single().rect.height, .1f)
+        val auto = pages(body, css + "section{height:auto}", 200).single()
+        assertEquals(32f, auto.borders.single().rect.height, .1f)
+    }
+
     private fun pages(body: String, css: String, height: Int): List<ReaderPage> {
         val reset = "html,body,div,p{margin:0;padding:0}body{font-size:16px;line-height:20px}"
         lateinit var result: List<ReaderPage>

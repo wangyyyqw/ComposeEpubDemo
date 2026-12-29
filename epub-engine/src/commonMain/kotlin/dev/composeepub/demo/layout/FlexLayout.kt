@@ -26,6 +26,7 @@ import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.alignSelf
 import dev.composeepub.demo.css.autoMargin
+import dev.composeepub.demo.css.isPercentBased
 import dev.composeepub.demo.css.overflow
 import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.css.zIndex
@@ -450,8 +451,6 @@ internal class FlexLayout(
         css.height.isPercentBased() || css.minHeight.isPercentBased() || css.maxHeight.isPercentBased() ||
             css.display == CssDisplay.Inline && child.hasRelativeHeightChild()
     }
-
-    private fun CssLength?.isPercentBased() = this?.unit == CssLengthUnit.Percent || this?.calculation?.hasPercent == true
 
     /** 百分比缩进依赖分配后的宽度，不参与弹性项的自然宽计算。 */
     private fun TableCellParagraph.flexContentWidth(): Float {

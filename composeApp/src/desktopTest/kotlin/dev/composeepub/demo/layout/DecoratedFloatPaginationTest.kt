@@ -276,10 +276,10 @@ class DecoratedFloatPaginationTest {
     }
 
     @Test
-    fun `浮动百分比高取直接包含块确定高或自动盒宽度`() {
+    fun `浮动百分比高只取直接包含块的确定高度`() {
         val cases = listOf(
-            "" to 128f,
-            "body {height:200px}" to 128f,
+            "" to 0f,
+            "body {height:200px}" to 0f,
             ".parent {height:200px}" to 80f,
             "html {height:100%} body {height:50%} .parent {height:100%}" to 80f,
             ".parent {height:0}" to 0f,
@@ -292,12 +292,12 @@ class DecoratedFloatPaginationTest {
         }
         val cut = render("<div class='outer'><div><div class='float'></div></div></div>",
             ".outer {height:200px} .float {float:left;width:60px;height:40%;background:blue}")
-        assertEquals(128f, cut.pages.single().backgrounds.single().rect.height, .01f)
+        assertEquals(0f, cut.pages.single().backgrounds.single().rect.height, .01f)
     }
 
     @Test
     fun `直接body浮动的百分比高和borderBox使用正式包含块`() {
-        for ((parentCss, expected) in listOf("" to 128f, "body {height:200px}" to 80f,
+        for ((parentCss, expected) in listOf("" to 8f, "body {height:200px}" to 80f,
             "html {height:100%} body {height:50%}" to 80f)) {
             val page = render("<div class='float'></div>",
                 ".float {float:left;width:60px;height:40%;box-sizing:border-box;padding:2px;" +
@@ -308,7 +308,7 @@ class DecoratedFloatPaginationTest {
 
     @Test
     fun `浮动百分比最小最大高在自动高父盒中不用页高`() {
-        for ((constraint, expected) in listOf("min-height:25%" to 80f, "max-height:1%" to 3.2f)) {
+        for ((constraint, expected) in listOf("min-height:25%" to 20f, "max-height:1%" to 20f)) {
             val page = render("<div class='float'><br/></div>",
                 ".float {float:left;width:60px;$constraint;background:blue}").pages.single()
             assertEquals(expected, page.backgrounds.single().rect.height, .01f, constraint)

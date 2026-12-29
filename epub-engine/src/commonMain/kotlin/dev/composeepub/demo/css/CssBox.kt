@@ -110,10 +110,26 @@ internal val CssStyle.canGrowForReaderText: Boolean
         writingMode == CssWritingMode.HorizontalTb && !overflow.clipsY && clipPath == null &&
         (height != null || maxHeight != null)
 
-/** 百分比内边距基于包含块宽；未确定的包含块高度沿用原引擎的宽度基准。 */
+internal fun CssLength?.isPercentBased() = this?.unit == CssLengthUnit.Percent || this?.calculation?.hasPercent == true
+
+/** 普通流的百分比高度只沿确定高度链求值，自动高度中间盒切断该链。 */
+internal fun CssStyle.withHeightBasis(containingHeight: Float?): CssStyle {
+    if (containingHeight != null ||
+        !height.isPercentBased() && !minHeight.isPercentBased() && !maxHeight.isPercentBased()
+    ) return this
+    return copy(
+        height = height.takeUnless { it.isPercentBased() },
+        minHeight = minHeight.takeUnless { it.isPercentBased() },
+        maxHeight = maxHeight.takeUnless { it.isPercentBased() },
+    )
+}
+
+/** 百分比内边距仍基于包含块宽，缺少高度基准时按内容高度布局。 */
 fun CssStyle.resolveBoxHeight(containingWidth: Float, measuredHeight: Float, containingHeight: Float? = null): Float {
     val inset = padding.top.resolve(containingWidth) + padding.bottom.resolve(containingWidth) + border.vertical
-    return CssBoxAxis(containingHeight ?: containingWidth, inset, boxSizing).resolve(height, measuredHeight, minHeight, maxHeight)
+    val sizing = withHeightBasis(containingHeight)
+    return CssBoxAxis(containingHeight ?: 0f, inset, boxSizing)
+        .resolve(sizing.height, measuredHeight, sizing.minHeight, sizing.maxHeight)
 }
 
 internal class CssBoxAxis(

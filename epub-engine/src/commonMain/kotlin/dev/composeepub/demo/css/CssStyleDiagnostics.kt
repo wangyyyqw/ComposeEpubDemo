@@ -53,7 +53,8 @@ internal class CssStyleDiagnostics(
         property in listOf(MarginTop, MarginBottom) && text?.style?.read(property) != computed.read(property) &&
             text != null -> CssStyleDecision.ReaderParagraphSpacing
         effective != computed.read(property) && text != null &&
-            (property != LineHeight || text.localLineHeight != null || text.naturalFlexLineHeight) -> CssStyleDecision.ReaderCompatibility
+            (property != LineHeight || text.localLineHeight != null || text.naturalFlexLineHeight ||
+                text.proseLineHeight != null) -> CssStyleDecision.ReaderCompatibility
         declaration.inherits(property) && (source != StyledElementSource.Document || path.isNotEmpty()) -> CssStyleDecision.Inherited
         declaration.inherits(property) && (property == FontSize && reader?.fontSize != null ||
             property == LineHeight && reader?.lineHeightMultiplier != null) -> CssStyleDecision.ReadingBase

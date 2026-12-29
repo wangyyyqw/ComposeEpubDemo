@@ -141,7 +141,7 @@ class CssBoxStyleTest {
     ) { body ->
         val style = body.element().style
         assertEquals(126f, style.resolveBoxHeight(200f, 50f, containingHeight = 300f))
-        assertEquals(76f, style.resolveBoxHeight(200f, 50f))
+        assertEquals(50f, style.resolveBoxHeight(200f, 50f))
         assertEquals(0f, style.resolveBoxHeight(200f, 50f, containingHeight = 0f))
     }
 

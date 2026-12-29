@@ -1,20 +1,23 @@
 package dev.composeepub.demo.css
 
-/** 阅读排版预设。默认字体参与继承，行高倍率仅提供继承初值。 */
+/** 阅读排版预设。普通正文使用阅读字号和行高，局部作者声明及独立排版组件保留原样。 */
 data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
     val justifyUnspecifiedProse: Boolean = true,
-    /** 阅读基础字号只决定初始值，作者声明的 CSS 像素不随之缩放。 */
+    /** 普通正文的阅读字号，单位为 CSS px。 */
     val fontSize: Float? = null,
     /** 段落缺省上下段距，单位为 CSS px。每一侧的作者声明都优先。 */
     val paragraphSpacing: Float? = null,
-)
+) {
+    internal val overrideHeight = lineHeightMultiplier?.let { CssLineHeight(it, proportional = true) }
+}
 
 internal data class CssReaderTextStyle(
     val style: CssStyle,
     val localLineHeight: CssLocalLineHeight?,
     val naturalFlexLineHeight: Boolean = false,
+    val proseLineHeight: CssLineHeight? = null,
 )
 
 // 缺少局部值时继承父级，局部值为 null 时使用字体度量（normal）。
@@ -30,10 +33,29 @@ internal class CssReaderScope(
     private val css = authored.style
     private val spacing = reader.paragraphSpacing?.takeIf { element.tag == "p" && css.display == CssDisplay.Block }
     private val marginFont = authored.authorFont?.takeIf { element.isEmptyTextBlock() }
-    private val localLineHeight = authored.localReaderLineHeight(cascade.unscaledWinner(CssProperty.LineHeight))
+    private val lineDeclaration = cascade.unscaledWinner(CssProperty.LineHeight)
+    private val localLineHeight = authored.localReaderLineHeight(lineDeclaration)
+    private val keepLineHeight: Boolean = if (localLineHeight == null) parent?.keepLineHeight == true
+        else lineDeclaration?.important == true || (lineDeclaration?.value as? CssMeasure)?.unit == CssUnit.Px ||
+            cascade.hasScopedWinner(CssProperty.LineHeight)
     private val hasLineHeight: Boolean = parent?.hasLineHeight == true || localLineHeight != null
     private val sizeDeclaration = cascade.unscaledWinner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
+    private val ordinary: Boolean = parent?.ordinary != false && css.display == CssDisplay.Block &&
+        css.position != CssPosition.Absolute && css.position != CssPosition.Fixed && css.float == CssFloat.None &&
+        css.writingMode == CssWritingMode.HorizontalTb && css.columnWidth == null && (css.columnCount ?: 1) == 1 &&
+        element.tag !in NON_PROSE_CONTAINERS
+    private val prose = ordinary && element.isProseBlock()
+    private val scopedSize: Boolean = parent?.scopedSize == true || css.hasExplicitFontSize &&
+        (element.tag !in PROSE_BASES || cascade.hasScopedWinner(CssProperty.FontSize))
+    private val readingSize: Float? = when {
+        prose && !scopedSize -> reader.fontSize
+        css.display != CssDisplay.Inline || parent?.readingSize == null -> null
+        sizeDeclaration.inherits(CssProperty.FontSize) -> parent.readingSize
+        fontMeasure?.unit == CssUnit.Em || fontMeasure?.unit == CssUnit.Percent ->
+            fontMeasure.length(parent.readingSize, 0f).resolve(parent.readingSize)
+        else -> null
+    }
     private val relativeSizePx: Double? = when {
         fontMeasure?.unit == CssUnit.Em -> {
             val reference = parent?.relativeSizePx
@@ -46,13 +68,22 @@ internal class CssReaderScope(
 
     fun textStyle(): CssReaderTextStyle {
         val margin = readerMargins()
+        val size = readingSize ?: css.fontSize
+        val indent = if (size == css.fontSize) css.textIndentLength else readerIndent(size)
         val resolved = css.copy(margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
-            relativeFontSizePx = relativeSizePx,
+            fontSize = size, textIndentLength = indent, textIndent = if (indent.unit == CssLengthUnit.Px) indent.value else 0f,
+            relativeFontSizePx = relativeSizePx.takeIf { size == css.fontSize },
             scaledVerticalMargins = if (margin == css.margin) verticalMargins() else null,
             authoredProseStructured = false)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
-        return CssReaderTextStyle(resolved, localLineHeight, natural)
+        val height = reader.overrideHeight.takeIf { prose && !keepLineHeight }
+        return CssReaderTextStyle(resolved, localLineHeight, natural, height)
+    }
+
+    private fun readerIndent(size: Float): CssLength {
+        val measure = cascade.unscaledWinner(CssProperty.TextIndent)?.value as? CssMeasure
+        return if (measure?.unit == CssUnit.Em) CssLength(measure.value * size) else css.textIndentLength
     }
 
     private fun readerMargins(): CssInsets {
@@ -102,3 +133,26 @@ private val READER_PHYSICAL_MARGINS = listOf(
 private val READER_LOGICAL_MARGINS = listOf(
     CssProperty.MarginBlockStart, CssProperty.MarginBlockEnd, CssProperty.MarginInlineStart, CssProperty.MarginInlineEnd,
 )
+
+private val PROSE_BASES = setOf("html", "body", "p")
+private val NON_PROSE_CONTAINERS = setOf("pre", "code", "nav", "figure", "figcaption", "header", "footer", "aside")
+
+/** 只覆盖普通文本块，外层容器、居中标题和纯图片段落不参与正文排版。 */
+private fun StyledElement.isProseBlock(): Boolean {
+    if (tag != "p" && tag != "div" || style.whiteSpace != CssWhiteSpace.Normal ||
+        style.textAlign == CssTextAlign.Center || style.textAlign == CssTextAlign.Right ||
+        style.border.horizontal > 0f || style.padding.left.value > 0f || style.padding.right.value > 0f
+    ) return false
+    var text = false
+    for (child in children) {
+        when (child) {
+            is StyledText -> if (child.text.isNotBlank()) text = true
+            is StyledElement -> {
+                if (child.style.display == CssDisplay.None) continue
+                if (child.tag == "br" || child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None) return false
+                if (child.children.isNotEmpty()) text = true
+            }
+        }
+    }
+    return text
+}

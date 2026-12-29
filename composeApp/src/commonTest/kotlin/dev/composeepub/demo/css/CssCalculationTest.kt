@@ -85,7 +85,7 @@ class CssCalculationTest {
         assertEquals(130f, styled.style.textIndentLength.resolve(300f))
         assertEquals(280f, styled.style.resolveBoxWidth(300f))
         assertEquals(240f, styled.style.resolveBoxHeight(300f, 1f, 500f))
-        assertEquals(140f, styled.style.resolveBoxHeight(300f, 1f))
+        assertEquals(1f, styled.style.resolveBoxHeight(300f, 1f))
         assertEquals(listOf(StyledText("前😀后", listOf(0, 0, 0))), styled.children)
         assertSame(original, source.root)
     }

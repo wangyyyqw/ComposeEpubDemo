@@ -633,9 +633,9 @@ class StyleChapterTest {
             val root = 20f
             assertEquals(base * 1.4f, heading.fontSize, 0.001f)
             assertEquals(base * 1.4f * 1.6f, assertNotNull(heading.lineHeight), 0.001f)
-            assertEquals(base, prose.fontSize)
-            assertEquals(base * 1.6f, assertNotNull(prose.lineHeight), 0.001f)
-            assertEquals(base * 2f, prose.textIndent, 0.001f)
+            assertEquals(target, prose.fontSize)
+            assertEquals(target * 1.6f, assertNotNull(prose.lineHeight), 0.001f)
+            assertEquals(target * 2f, prose.textIndent, 0.001f)
             assertEquals(base * .5f, prose.margin.top.value, 0.001f)
             assertEquals(root * .5f, panel.style.padding.top.value, 0.001f)
             assertEquals(base * .75f, panel.style.padding.left.value, 0.001f)
@@ -715,14 +715,14 @@ class StyleChapterTest {
     }
 
     @Test
-    fun 相对正文基准与后代共用相同字号和边距() {
+    fun 全局相对字号由普通正文覆盖而书内盒间距保持原值() {
         val chapter = chapter(
             "body { font-size: .75em; margin: 1em; } p { margin: 1em; }",
             node("p", EpubText("继承正文相对基准")),
         )
         val body = styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f).element(0)
         assertEquals(13.5f, body.style.margin.top.value)
-        assertEquals(13.5f, body.element(0).style.fontSize)
+        assertEquals(18f, body.element(0).style.fontSize)
         assertEquals(13.5f, body.element(0).style.margin.top.value)
     }
 
@@ -757,6 +757,29 @@ class StyleChapterTest {
         assertEquals(-15f, vertical.left.value)
         val keywords = body.element(2).style.margin
         assertEquals(CssInsets(CssLength(0f), CssLength(0f), CssLength(0f), CssLength(60f)), keywords)
+    }
+
+    @Test
+    fun 普通正文覆盖全局字号和行高并保留局部比例与内嵌字体() {
+        val css = "body{font-size:97%}div,p{line-height:130%}p{text-indent:2em;text-align:justify}" +
+            ".ink{font-family:BookFace;font-weight:200}.small{font-size:80%;line-height:125%}"
+        val text = node("p", EpubText("正文"), node("b", EpubText("重点")), attributes = mapOf("class" to "ink"))
+        val small = node("p", EpubText("小字"), attributes = mapOf("class" to "small"))
+        val source = chapter(css, node("div", text, small))
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
+        val panel = styleChapter(source, reader).element(0).element(0)
+        val first = panel.element(0)
+        assertEquals(20f, first.style.fontSize)
+        assertEquals(32f, first.style.lineHeight)
+        assertEquals(40f, first.style.textIndent)
+        assertEquals(listOf("BookFace"), first.style.fontFamilies)
+        assertEquals(200, first.style.fontWeight)
+        assertEquals(20f, first.element(1).style.fontSize)
+        assertEquals(32f, first.element(1).style.lineHeight)
+        assertEquals(15.52f, panel.element(1).style.fontSize, .01f)
+        assertEquals(19.4f, assertNotNull(panel.element(1).style.lineHeight), .01f)
+        val raw = styleChapter(source, baseFontSize = 20f).element(0).element(0).element(0)
+        assertEquals(25.22f, assertNotNull(raw.style.lineHeight), .01f)
     }
 
     private fun node(tag: String, vararg children: EpubNode, attributes: Map<String, String> = emptyMap()) =
