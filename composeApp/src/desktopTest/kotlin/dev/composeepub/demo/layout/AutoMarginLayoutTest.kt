@@ -290,6 +290,33 @@ class AutoMarginLayoutTest {
     }
 
     @Test
+    fun 居中定宽先扣边框内距再限宽且保留最小宽度与单侧溢出() {
+        val css = "section{width:600px;margin:auto;padding:0 8px;border:2px solid}div{margin:0 5%;background:blue}"
+        val body = "<section><div>甲</div></section>"
+        val narrow = layout(body, css, 320).first
+        assertEquals(320f, narrow.borders.single().rect.width, .01f)
+        assertEquals(25f, narrow.backgrounds.single().rect.left, .01f)
+        assertEquals(295f, narrow.backgrounds.single().rect.right, .01f)
+        assertEquals(40f, layout(body, css, 700).first.borders.single().rect.left, .01f)
+        for ((extra, expected) in listOf("min-width:350px" to 370f, "margin-left:0" to 620f, "width:110%" to 372f)) {
+            val page = layout(body, css + "section{$extra}", 320).first
+            assertEquals(expected, page.borders.single().rect.width, .01f, extra)
+        }
+    }
+
+    @Test
+    fun 定高流式外框多余补白不挤走末行且可容纳的定高仍留位() {
+        val css = "section{height:800px}div{margin:12% 5%;padding:4px;border:1px solid}" +
+            "p{margin:0;line-height:20px}"
+        val body = "<section><div><p>甲</p><p>乙</p></div></section>"
+        val page = layout(body, css, 320).first
+        assertEquals("甲乙", page.sourceText)
+        assertEquals(page.lines.last().rect.bottom + 5f, page.borders.single().rect.bottom, .1f)
+        val short = layout(body + "<p>丙</p>", css + "section{height:200px}div{margin:0}", 320).first
+        assertEquals(200f, short.lines.last().rect.top, .1f)
+    }
+
+    @Test
     fun 超宽居中页面外框随屏宽重排且不按固定高度追加空页() {
         val text = "制作说明中的文字应当完整显示在页面内。".repeat(3)
         val body = "<div class='frame'><div class='panel'>$text</div></div>"

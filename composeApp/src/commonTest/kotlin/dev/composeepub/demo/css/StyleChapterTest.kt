@@ -760,6 +760,25 @@ class StyleChapterTest {
     }
 
     @Test
+    fun 紧凑祖先下的小字段落保留书内行高和缩进且普通正文仍用阅读行高() {
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
+        fun paragraph(line: String, size: String): CssStyle {
+            val css = "section{line-height:$line}div{line-height:150%}p{line-height:130%;text-indent:2em}" +
+                ".note{font-size:$size;font-family:BookFace}"
+            val text = node("p", EpubText("说明"), attributes = mapOf("class" to "note"))
+            val source = chapter(css, node("section", node("div", text)))
+            return styleChapter(source, reader).element(0).element(0).element(0).element(0).style
+        }
+        val small = paragraph("105%", "80%")
+        assertEquals(16f, small.fontSize)
+        assertEquals(20.8f, assertNotNull(small.lineHeight), .01f)
+        assertEquals(32f, small.textIndent)
+        assertEquals(listOf("BookFace"), small.fontFamilies)
+        assertEquals(28.8f, assertNotNull(paragraph("100%", "90%").lineHeight), .01f)
+        assertEquals(25.6f, assertNotNull(paragraph("110%", "80%").lineHeight), .01f)
+    }
+
+    @Test
     fun 普通正文覆盖全局字号和行高并保留局部比例与内嵌字体() {
         val css = "body{font-size:97%}div,p{line-height:130%}p{text-indent:2em;text-align:justify}" +
             ".ink{font-family:BookFace;font-weight:200}.small{font-size:80%;line-height:125%}"

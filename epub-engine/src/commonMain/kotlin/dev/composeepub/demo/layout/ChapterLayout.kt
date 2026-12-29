@@ -40,6 +40,7 @@ import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.withHeightBasis
 import dev.composeepub.demo.css.fitContentWidth
 import dev.composeepub.demo.css.resolveBoxWidth
+import dev.composeepub.demo.css.resolveFlowWidth
 import dev.composeepub.demo.css.resolveContentWidth
 import dev.composeepub.demo.css.overflow
 import dev.composeepub.demo.css.clipOverflow
@@ -434,7 +435,7 @@ private class ChapterFlow(
         }
         val target = child ?: return null
         if (target.style.clear != CssClear.None) return null
-        val childWidth = style.resolveBoxWidth(width)
+        val childWidth = style.resolveFlowWidth(width)
         val own = target.style.margin.top.resolve(childWidth)
         if (own < 0f) return null
         val nextChain = mutableListOf<StyledElement>()
@@ -1426,7 +1427,7 @@ private class BlockBox(
         ratio != null && style.width == null && specifiedHeight != null -> style.resolveContentWidth(
             parent.width, paddingLeft + paddingRight + style.border.horizontal, ratio.widthFrom(specifiedHeight),
         )
-        else -> style.resolveBoxWidth(parent.width)
+        else -> style.resolveFlowWidth(parent.width)
     }
     private val ratioHeight = if (specifiedHeight == null) ratio?.heightFrom(contentWidth)?.let {
         style.resolveBoxHeight(parent.width, it, containingHeight)

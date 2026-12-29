@@ -6,6 +6,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDirection
 import dev.composeepub.demo.css.CssBleed
+import dev.composeepub.demo.css.canGrowForReaderText
+import dev.composeepub.demo.css.isPercentBased
 import dev.composeepub.demo.css.CssOverflow
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBorderSide
@@ -337,6 +339,11 @@ internal class PageComposer(
         val tail = if (prospective) (difference + box.insetBottom).coerceAtLeast(0f)
         else difference.coerceAtLeast(0f) + box.insetBottom
         val style = box.node.style
+        // 预排末行和实际收框共用同一预算。定高文字容器放不下的空白不参与分页，底边和内距仍留位。
+        if (difference > 0f && box.hasFlowText && box.hasBlockChild && style.display == CssDisplay.Block &&
+            style.canGrowForReaderText && style.height != null && !style.height.isPercentBased() && style.minHeight == null &&
+            flowTop(false) + pendingExtent + tail > height + fitPolicy.tolerance
+        ) return box.insetBottom
         if (pages.isNotEmpty() || !draft.hasContent || box.node.tag != "html" && box.node.tag != "body") return tail
         // 根元素的单页补白与折叠外边距合计可能超高，不能因此把末行挤到下一页。
         val declared = style.height

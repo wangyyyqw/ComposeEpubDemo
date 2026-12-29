@@ -45,7 +45,9 @@ internal class CssReaderScope(
         css.position != CssPosition.Absolute && css.position != CssPosition.Fixed && css.float == CssFloat.None &&
         css.writingMode == CssWritingMode.HorizontalTb && css.columnWidth == null && (css.columnCount ?: 1) == 1 &&
         element.tag !in NON_PROSE_CONTAINERS
-    private val prose = ordinary && element.isProseBlock()
+    private val tight: Boolean = parent?.tight == true || css.hasTightLineHeight
+    private val compact = parent?.tight == true && css.isSmallRelativeTo(parent.css)
+    private val prose = ordinary && !compact && element.isProseBlock()
     private val scopedSize: Boolean = parent?.scopedSize == true || css.hasExplicitFontSize &&
         (element.tag !in PROSE_BASES || cascade.hasScopedWinner(CssProperty.FontSize))
     private val readingSize: Float? = when {
@@ -74,7 +76,7 @@ internal class CssReaderScope(
             fontSize = size, textIndentLength = indent, textIndent = if (indent.unit == CssLengthUnit.Px) indent.value else 0f,
             relativeFontSizePx = relativeSizePx.takeIf { size == css.fontSize },
             scaledVerticalMargins = if (margin == css.margin) verticalMargins() else null,
-            authoredProseStructured = false)
+            authoredProseCompact = compact, authoredProseStructured = false)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
         val height = reader.overrideHeight.takeIf { prose && !keepLineHeight }
@@ -133,6 +135,9 @@ private val READER_PHYSICAL_MARGINS = listOf(
 private val READER_LOGICAL_MARGINS = listOf(
     CssProperty.MarginBlockStart, CssProperty.MarginBlockEnd, CssProperty.MarginInlineStart, CssProperty.MarginInlineEnd,
 )
+
+internal val CssStyle.hasTightLineHeight: Boolean get() = lineHeight?.let { it <= fontSize * 1.05f } == true
+internal fun CssStyle.isSmallRelativeTo(parent: CssStyle): Boolean = fontSize < parent.fontSize * .9f
 
 private val PROSE_BASES = setOf("html", "body", "p")
 private val NON_PROSE_CONTAINERS = setOf("pre", "code", "nav", "figure", "figcaption", "header", "footer", "aside")

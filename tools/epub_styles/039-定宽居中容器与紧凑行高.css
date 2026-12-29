@@ -1,0 +1,59 @@
+/* 原书的标题和说明分别使用 frui、qfs。样书换用自制字形和等比背景。 */
+@font-face {
+  font-family: "frui";
+  src: url("Fonts/upper-probe.ttf");
+}
+@font-face {
+  font-family: "qfs";
+  src: url("Fonts/probe.ttf");
+}
+
+p {
+  text-align: justify;
+  text-indent: 2em;
+  line-height: 130%;
+  margin: 0.6em 0em;
+  font-family: "DK-SONGTI", "方正宋三简体", "方正书宋", "宋体", 明朝;
+}
+
+div {
+  margin: 0px;
+  padding: 0px;
+  line-height: 100%;
+  text-align: justify;
+  font-family: "zw";
+}
+
+.frame {
+  width: 600px;
+  height: 800px;
+  margin: auto;
+  padding: auto;
+}
+
+/*制作说明页*/
+.oval {
+  padding: 24px 0.8em 0.5em 0.8em;
+  margin: 12% 5%;
+  border: 2px solid #D6F1E0;
+  background-color: rgba(49,44,41,0.8);
+  border-radius: 2px;
+  box-shadow: 0px 0px 2px #111;
+}
+.ovaltitle {
+  font-family: "frui", "DK-XIAOBIAOSONG", 华文中宋, serif;
+  font-size: 130%;
+  color: #EFC78C;
+  text-align: center;
+  text-shadow: 0 1px 1px #111;
+}
+.ovaltxt {
+  font-family: "qfs", "DK-FANGSONG", 仿宋, "fangsong", sans-serif;
+  font-size: 80%;
+  color: #C9E0DD;
+  margin: 1.2em;
+}
+.speci {
+  background: #f3f8f1 url("../025/Images/tide.png") no-repeat center bottom;
+  background-size: cover;
+}

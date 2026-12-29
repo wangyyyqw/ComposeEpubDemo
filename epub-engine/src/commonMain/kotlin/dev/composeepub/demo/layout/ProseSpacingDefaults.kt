@@ -16,7 +16,9 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.cssFontValueTrim
+import dev.composeepub.demo.css.hasTightLineHeight
 import dev.composeepub.demo.css.isRubyAnnotation
+import dev.composeepub.demo.css.isSmallRelativeTo
 
 /** 一次遍历确定正文补齐资格、对齐和标点默认值。独立块读取作者链，行内后缀读取最终父值。 */
 internal fun applyProseSpacingDefaults(
@@ -27,9 +29,9 @@ internal fun applyProseSpacingDefaults(
 /** 只保留后代判定所需的祖先信息，子节点不再复制或回扫整条祖先链。 */
 private class ProseContext(node: StyledElement, parent: ProseContext?) {
     private val css = node.style
-    private val tight: Boolean = parent?.tight == true || css.lineHeight?.let { it <= css.fontSize * 1.05f } == true
+    private val tight: Boolean = parent?.tight == true || css.hasTightLineHeight
     private val special: Boolean = parent?.special == true || specialElement(node)
-    private val compact = parent?.tight == true && css.fontSize < parent.css.fontSize * .9f
+    private val compact = css.authoredProseCompact ?: (parent?.tight == true && css.isSmallRelativeTo(parent.css))
     private val role = node.flowRole(parent?.inlineDepth ?: 0)
     private val inlineDepth: Int = if (role == FlowRole.Inline) (parent?.inlineDepth ?: 0) + 1 else 0
     val inline get() = role == FlowRole.Inline
@@ -43,7 +45,7 @@ private class ProseContext(node: StyledElement, parent: ProseContext?) {
         ordinaryFlow && (css.readerTypographyApplied ?: (tag !in HEADINGS && !compact && !structured))
 
     fun allowsDefaults(structured: Boolean): Boolean =
-        !(css.authoredProseCompact ?: compact) && !(css.authoredProseStructured ?: structured)
+        !compact && !(css.authoredProseStructured ?: structured)
 }
 
 private class ProseSpacingProjection(private val checkCancellation: () -> Unit) {
