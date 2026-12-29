@@ -94,7 +94,7 @@ class AndroidBookFontFilesTest {
     fun `N1两个local黑体真实返回单一sans尾链且不误报后续文件族`() {
         val fixture = LocalChainFonts()
         val chapter = localMixedChapter("黑体").copy(fontFaces = listOf("H1", "H2").map {
-            CssFontFace(it, listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("unused.ttf")))
+            CssFontFace(it, listOf(CssFontSource.Local("黑体")))
         })
         val lease = fixture.lease(chapter)
         try {
@@ -262,8 +262,8 @@ private fun localMixedChapter(alias: String): StyledChapter = StyledChapter(
     StyledElement("body", emptyMap(), CssStyle(), localChainStyles.drop(1).map { (weight, style) ->
         StyledElement("span", emptyMap(), CssStyle(fontWeight = weight, italic = style == FontStyle.Italic), emptyList())
     }), listOf(
-        CssFontFace("混合", listOf(CssFontSource.Local(alias), CssFontSource.Resource("unused.ttf"))),
-        CssFontFace("混合", listOf(CssFontSource.Resource("bold.ttf")), 700..700),
+        CssFontFace("混合", listOf(CssFontSource.Local(alias))),
+        CssFontFace("混合", listOf(CssFontSource.Local(alias), CssFontSource.Resource("bold.ttf")), 700..700),
         CssFontFace("混合", listOf(CssFontSource.Local(alias)), style = CssFontFaceStyle.Italic),
         CssFontFace("下一族", listOf(CssFontSource.Resource("next.ttf"))),
     ),

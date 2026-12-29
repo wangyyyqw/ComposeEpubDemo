@@ -200,7 +200,7 @@ internal val UA_RULES: List<CssRule> = buildList {
         hr, main, menu, nav, ol, p, pre, section, summary, ul { display: block }
         head, base, link, meta, title, style, script, noscript, template, area, param, rp, col, colgroup, noembed,
         [hidden], input[type=hidden i], dialog:not([open]) { display: none }
-        hr { border: 1px inset }
+        hr { border: 1px inset; margin-block: 0.5em }
         p, dl, pre, ul, ol, menu { margin-block: 1em }
         blockquote, figure { margin: 1em 40px }
         ul, ol, menu { padding-inline-start: 40px }

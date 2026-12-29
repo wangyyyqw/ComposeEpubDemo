@@ -15,13 +15,15 @@ from css_compatibility import CONTAINER, NAV, OPF, ROOT, xhtml
 STYLES = Path(__file__).with_name("epub_styles")
 GUIDE = "000-使用说明"
 LARGE_FONT = "Fonts/large-probe.ttf"
+PROBE_FONT = "Fonts/probe.ttf"
 
 
-def large_test_font():
-    """复用项目自制的多边形字形，在字体表后补零以跨过普通资源的 32 MiB 限额。"""
+def probe_font(large):
+    """复用项目自制的多边形字形，仅在大型字体样例中补零至 33 MiB。"""
     source = ROOT / "composeApp/src/commonTest/kotlin/dev/composeepub/demo/epub/SyntheticEpubFonts.kt"
     data = source.read_text(encoding="utf-8").split("fun syntheticTrueTypeFont()", 1)[1].split('"""', 2)[1]
-    return b64decode(data).ljust(33 * 1024 * 1024, b"\0")
+    font = b64decode(data)
+    return font.ljust(33 * 1024 * 1024, b"\0") if large else font
 
 
 def chapters(directory):
@@ -67,9 +69,14 @@ def build(path, directory=STYLES):
         svg = ' properties="svg"' if has_svg else ''
         manifest.append(f'<item id="ch{number}" href="{href}" media-type="application/xhtml+xml"{svg}/>')
         manifest.append(f'<item id="css{number}" href="{number}/author.css" media-type="text/css"/>')
-        if LARGE_FONT in css:
-            files[f"EPUB/{number}/{LARGE_FONT}"] = large_test_font()
-            manifest.append(f'<item id="font{number}" href="{number}/{LARGE_FONT}" media-type="font/ttf"/>')
+        for font, prefix in ((LARGE_FONT, "font"), (PROBE_FONT, "probe")):
+            if font in css:
+                files[f"EPUB/{number}/{font}"] = probe_font(font == LARGE_FONT)
+                manifest.append(f'<item id="{prefix}{number}" href="{number}/{font}" media-type="font/ttf"/>')
+        for index, asset in enumerate(sorted((directory / name).glob("*.m4a"))):
+            path_in_book = f"{number}/Audio/{asset.name}"
+            files[f"EPUB/{path_in_book}"] = asset.read_bytes()
+            manifest.append(f'<item id="audio{number}-{index}" href="{escape(path_in_book)}" media-type="audio/mp4"/>')
         for index, asset in enumerate(sorted((directory / name).glob("*.png"))):
             path_in_book = f"{number}/Images/{asset.name}"
             files[f"EPUB/{path_in_book}"] = asset.read_bytes()

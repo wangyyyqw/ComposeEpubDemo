@@ -165,6 +165,53 @@ class PageBleedTest {
     }
 
     @Test
+    fun 独立图集保留章首标题上距和继承行高且不改变普通章节() {
+        val styles = """
+            body{line-height:130%}
+            h2{font-size:.95em;margin:1em 0;text-align:center}
+            p{font-size:.85em;line-height:1.2;margin-bottom:.5em;text-align:center}
+            .duokan-image-single{margin:0 .5em;text-align:center}
+            img{width:20%}
+            hr{height:1px;border:none;border-top:1px dashed #2b0606}
+            audio{width:24px}
+        """
+        val images = "<img src='art.jpg'/> ".repeat(4)
+        val grid = "<div class='duokan-image-single img0'>$images</div>".repeat(2)
+        val audio = "<audio class='duokan-audio' placeholder='play.png'><source src='track.mp3'/></audio>"
+        val html = "<h2>画册</h2><p>海报</p>$grid<hr/><p>主题曲</p><table><tr><th>$audio</th></tr></table>"
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.8f)
+        val page = pages(html, styles, reader = reader).single()
+        assertFalse(page.fullPageArtwork)
+        val title = page.lines.first().rect
+        assertEquals(19f, title.top, .01f)
+        assertEquals(26f, title.height, .01f)
+        val posters = page.images.filter { it.resourcePath?.endsWith("art.jpg") == true }
+        assertEquals(8, posters.size)
+        val first = posters.first().contentRect
+        assertEquals(39.2f, first.width, .01f)
+        assertEquals(2f, first.width / first.height, .01f)
+        assertEquals(24f, page.images.single { it.resourcePath?.endsWith("play.png") == true }.contentRect.width, .01f)
+        val mixed = pages(html + "<p style='text-align:left'>正文</p>", styles, reader = reader).first()
+        assertEquals(0f, mixed.lines.first().rect.top, .01f)
+        val custom = pages(html, styles + "h2{margin-top:7px;line-height:25px}", reader = reader).single()
+        assertEquals(7f, custom.lines.first().rect.top, .01f)
+        assertEquals(25f, custom.lines.first().rect.height, .01f)
+    }
+
+    @Test
+    fun 分隔线默认上下间距各半个字且作者可以覆盖() {
+        val html = "<p>甲</p><hr/><p>乙</p>"
+        val styles = "hr{font-size:18px;height:1px;border:none;border-top:1px dashed red}"
+        val page = pages(html, styles).single()
+        val line = page.borders.single().rect
+        assertEquals(9f, line.top - page.lines.first().rect.bottom, .01f)
+        assertEquals(9f, page.lines.last().rect.top - line.bottom, .01f)
+        val custom = pages(html, styles + "hr{margin:0 0 3px}").single()
+        assertEquals(custom.lines.first().rect.bottom, custom.borders.single().rect.top, .01f)
+        assertEquals(3f, custom.lines.last().rect.top - custom.borders.single().rect.bottom, .01f)
+    }
+
+    @Test
     fun 独立横向弹性简介按整纸居中且封面随内容宽度等比缩放() {
         val styles = """
             *{box-sizing:border-box}

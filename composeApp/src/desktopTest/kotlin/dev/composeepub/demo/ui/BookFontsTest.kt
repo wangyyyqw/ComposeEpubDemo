@@ -55,10 +55,14 @@ class BookFontsTest {
     }
 
     @Test
-    fun `可用local终止src而近似别名和缺失字体继续读取后续来源`() {
+    fun `local别名只在书内来源不可用时回退到首个匹配族`() {
         val cases = listOf(
-            listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("1")) to emptyList(),
-            listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("1")) to emptyList(),
+            listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("1")) to listOf("1"),
+            listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("1")) to listOf("1"),
+            listOf(CssFontSource.Local("Heiti"), CssFontSource.Local("DK-XIAOBIAOSONG"),
+                CssFontSource.Resource("1"), CssFontSource.Resource("2")) to listOf("1"),
+            listOf(CssFontSource.Local("Heiti"), CssFontSource.Local("宋体"),
+                CssFontSource.Resource("missing")) to listOf("missing"),
             listOf(CssFontSource.Local("楷体"), CssFontSource.Resource("1")) to listOf("1"),
             listOf(CssFontSource.Local("DK-FANGSONG"), CssFontSource.Local("仿宋"),
                 CssFontSource.Resource("1")) to listOf("1"),
@@ -67,7 +71,7 @@ class BookFontsTest {
             listOf(CssFontSource.Local("builtin_song"), CssFontSource.Resource("1")) to listOf("1"),
             listOf(CssFontSource.Resource("1"), CssFontSource.Local("宋体")) to listOf("1"),
             listOf(CssFontSource.Resource("missing"), CssFontSource.Resource("empty"), CssFontSource.Resource("throws"),
-                CssFontSource.Local("黑体"), CssFontSource.Resource("1")) to listOf("missing", "empty", "throws"),
+                CssFontSource.Local("黑体"), CssFontSource.Resource("1")) to listOf("missing", "empty", "throws", "1"),
         )
         for ((sources, expected) in cases) {
             val tracker = FontTracker()
@@ -89,6 +93,7 @@ class BookFontsTest {
                 if (expected.lastOrNull() != "1") {
                     assertEquals("声明身份", assertNotNull(local).family)
                     assertTrue(local.defaultCovered)
+                    if (sources.first() == CssFontSource.Local("Heiti")) assertEquals("builtin_hei", local.alias)
                 } else assertNull(local)
             } finally { lease.close(); fonts.close() }
         }
@@ -100,7 +105,7 @@ class BookFontsTest {
         var chain: BookFontChain? = null
         val fonts = BookFonts({ chain = it; FontFamily.Cursive }, tracker::load)
         val styled = chapter(CssFontFace("楷声明", listOf(CssFontSource.Local("楷体"))),
-            CssFontFace("混合", listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("9"))), face("混合", 7, 700..700),
+            CssFontFace("混合", listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("missing"))), face("混合", 7, 700..700),
             CssFontFace("混合", listOf(CssFontSource.Local("黑体")), style = CssFontFaceStyle.Italic), face("下一族", 2))
         val reads = mutableListOf<String>()
         val lease = fonts.chapterLease(styled) { reads += it; readFont(it) }
@@ -116,7 +121,7 @@ class BookFontsTest {
             assertEquals(7, (actual.facesFor(FontWeight(523), FontStyle.Normal).first() as TestBookFont).id)
             assertTrue(actual.facesFor(FontWeight(523), FontStyle.Italic).first() is LocalBookFont)
             assertEquals(2, (actual.facesFor(FontWeight.Bold, FontStyle.Normal).last() as TestBookFont).id)
-            assertEquals(listOf("2", "7"), reads)
+            assertEquals(listOf("2", "7", "missing"), reads)
         } finally { lease.close(); fonts.close() }
         assertEquals(tracker.loaded, tracker.released)
     }
@@ -136,7 +141,7 @@ class BookFontsTest {
 
     @Test
     fun `跳过明确不支持的URL格式并保留local平台拒绝策略`() {
-        val tracker = FontTracker(rejected = setOf(0))
+        val tracker = FontTracker(rejected = setOf(0, 9))
         val fonts = BookFonts(loadFont = tracker::load)
         val lease = fonts.chapterLease(chapter(
             CssFontFace("拒绝", listOf(CssFontSource.Resource("0"), CssFontSource.Local("黑体"), CssFontSource.Resource("9"))),
@@ -145,12 +150,12 @@ class BookFontsTest {
         ), ::readFont)
         try {
             assertSame(FontFamily.SansSerif, lease.resolve(listOf("拒绝")))
-            assertEquals(listOf(0), tracker.requests.map { it.bytes.single().toInt() })
+            assertEquals(listOf(0, 9), tracker.requests.map { it.bytes.single().toInt() })
             assertNotNull(lease.resolve(listOf("格式提示")))
             assertEquals("builtin_hei", lease.resolutions.last().locals.single().alias)
             assertSame(FontFamily.SansSerif, lease.resolve(listOf("倾斜")))
             assertEquals(CssFontFaceStyle.Oblique, lease.resolutions.last().locals.single().style)
-            assertEquals(listOf(0), tracker.requests.map { it.bytes.single().toInt() })
+            assertEquals(listOf(0, 9), tracker.requests.map { it.bytes.single().toInt() })
         } finally { lease.close(); fonts.close() }
     }
 

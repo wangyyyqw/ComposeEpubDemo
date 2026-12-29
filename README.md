@@ -167,7 +167,7 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 
 1. 在 [tools/epub_styles](tools/epub_styles) 中按顺序新增一对同名文件，例如 `001-标题居中.css` 和 `001-标题居中.html`。从 `001` 开始，每种独立场景一个三位编号。`000` 是使用说明，不计入适配记录。
 2. CSS 保留复现所需的选择器、声明顺序和媒体条件。HTML 写符合 XHTML 语法的正文片段，保留必要的祖先结构、类名和行内样式，用原创短文替换原书内容。涉及整页选择器时可保留完整的 `<body>` 元素。在片段开头用 HTML 注释写明复现条件和预期效果。
-3. 需要测试归档内选图时，将原创 PNG 放在与记录同名的目录中，HTML 用 `Images/文件名.png` 引用。全书唯一的 `cover.png` 会标为 OPF 封面，`cover~slim.png` 只作为候选资源打包。
+3. 将原创 PNG 和静音 M4A 放在与记录同名的目录中，HTML 用 `Images/文件名.png` 和 `Audio/文件名.m4a` 引用。全书唯一的 `cover.png` 会标为 OPF 封面，`cover~slim.png` 只作为候选资源打包。CSS 引用 `Fonts/probe.ttf` 可使用项目自制的多边形字形。
 4. 在仓库根目录运行以下命令。[生成脚本](tools/build_style_epub.py) 按编号把全部记录合入一本 EPUB，每条记录有独立的章节、样式表和目录入口。缺少配对文件、内容为空或编号重复时生成失败。
 
 ```sh
@@ -200,6 +200,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 020 | 固定背景内容介绍 · [CSS](tools/epub_styles/020-固定背景内容介绍.css) · [HTML](tools/epub_styles/020-固定背景内容介绍.html) | 384 × 853、字号 20px。缺图时保持白底，头图父行高 26px，空标题的换行和带内边距的空行内盒均占位，保留三个空段。红色引文按整纸宽度排成 14 字和 8 字两行，保留 2em 首行缩进，不显示阅读状态栏。样书使用原创文字和后备字体，原书复核内嵌字体。 |
 | 021 | 逐字粗体标题与上标链接 · [CSS](tools/epub_styles/021-逐字粗体标题与上标链接.css) · [HTML](tools/epub_styles/021-逐字粗体标题与上标链接.html) | 版心 364 × 715、字号 20px。整段逐字加粗的部标题、副标题为 19px，居中注号 15px，章标题 17px。苹方缺失时系统黑体以半粗显示粗体。正文随设置缩放，上标链接默认蓝色带下划线，作者可改色或取消下划线。 |
 | 022 | 独立横向 Flex 简介卡片 · [CSS](tools/epub_styles/022-独立横向Flex简介卡片.css) · [HTML](tools/epub_styles/022-独立横向Flex简介卡片.html) | 整纸 384 × 853、阅读字号 20px、行高 1.6 倍。无底图的单张卡片在一页内居中，隐藏阅读状态栏。保留作者字体，简介行高 1.3 倍，标题和署名用自然行高。封面含边框宽为内容区的 40%，图像等比缩放。来源前的 12px 内嵌 SVG 书形图标与文字间隔 8px，制作信息和底部圆角完整。 |
+| 023 | 独立图集与多看音频 · [CSS](tools/epub_styles/023-独立图集与多看音频.css) · [HTML](tools/epub_styles/023-独立图集与多看音频.html) | 版心 364 × 715、阅读字号 20px、行高 1.6 倍。标题“甲”显示书内多边形字形，`local()` 别名仅作后备。标题上距 19px、行高 26px。八张图分两行，每张宽 20% 且等比缩放。虚线上下各留 0.5em，保留两枚多看音频图标，样书使用半秒静音。 |
 
 ### 回归与对照采集
 

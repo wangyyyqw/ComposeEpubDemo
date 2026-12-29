@@ -1,0 +1,64 @@
+/* 原书 h2 的 local() 列表后是 url(../Fonts/h2.ttf)。样书用自制多边形字形检验“甲”。 */
+@font-face {
+  font-family: "h2";
+  src: local("方正大标宋_GBK"), local("方正大标宋简体"), local("方正大标宋繁体"),
+       local("Dabiaosong"), local("Heiti"), local("Heiti%20SC"), local("Heiti%20TC"),
+       local("DK-XIAOBIAOSONG"), url("Fonts/probe.ttf");
+}
+/* 原书提示文字另有 url(../Fonts/kt.ttf)，样书保留楷体别名作为无文件时的回退。 */
+@font-face {
+  font-family: "kt";
+  src: local("Caecilia"), local("楷体"), local("楷体_GB2312"), local("Kaiti"),
+       local("Kaiti%20SC"), local("Kaiti%20TC"), local("MKai%20PRC"),
+       local("MKaiGB18030C-Medium"), local("MKaiGB18030C-Bold"), local("DK-KAITI");
+}
+body {
+  padding: 0%;
+  margin: 0% 1%;
+  line-height: 130%;
+  text-align: justify;
+}
+h2.texthE3 {
+  font-family: "h2", "黑体", sans-serif;
+  font-size: 0.95em;
+  font-weight: 900;
+  color: #2b0606;
+  text-align: center;
+  margin: 1em 0;
+}
+p.jz {
+  font-family: "h2", "DK-XIAOBIAOSONG";
+  color: #3c1515;
+  font-weight: 600;
+  font-size: 0.85em;
+  text-align: center;
+  text-indent: 0;
+}
+.img0 {
+  margin: 1em;
+  text-align: center;
+  text-indent: 0;
+}
+img.pic1 { width: 20%; }
+.duokan-image-single {
+  margin: 0 0.5em;
+  text-align: center;
+  text-indent: 0;
+  duokan-text-indent: 0;
+  clear: both;
+}
+.mark2 {
+  text-indent: 0;
+  font-family: "kt";
+  text-align: center;
+  font-size: 0.6em;
+}
+p {
+  text-indent: 2em;
+  line-height: 1.2;
+  text-align: justify;
+  text-justify: inter-ideograph;
+  font-family: "DK-SONGTI", "st", "宋体", "zm", sans-serif;
+  margin: 0 0 0.5em;
+}
+table { text-align: center; }

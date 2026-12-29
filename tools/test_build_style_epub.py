@@ -48,6 +48,26 @@ class StyleBookTest(unittest.TestCase):
             self.assertIn("EPUB/006/Images/card.png", archive.namelist())
             self.assertIn("EPUB/011/Images/night.png", archive.namelist())
 
+    def test_gallery_packs_font_posters_and_audio(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            items = {node.get("href"): node.get("media-type") for node in opf.iterfind(".//{*}item")}
+            chapter = ElementTree.fromstring(archive.read("EPUB/023/chapter.xhtml"))
+            self.assertIn("Fonts/probe.ttf", archive.read("EPUB/023/author.css").decode())
+            self.assertEqual("font/ttf", items["023/Fonts/probe.ttf"])
+            self.assertLess(archive.getinfo("EPUB/023/Fonts/probe.ttf").file_size, 1024 * 1024)
+            icons = chapter.findall(".//{*}audio")
+            self.assertEqual(2, len(icons))
+            for icon in icons:
+                self.assertEqual(icon.get("placeholder"), icon.get("activestate"))
+                image = "023/" + icon.get("placeholder")
+                audio = "023/" + icon.find("{*}source").get("src")
+                self.assertEqual("image/png", items[image])
+                self.assertEqual("audio/mp4", items[audio])
+                self.assertIn("EPUB/" + image, archive.namelist())
+                self.assertIn("EPUB/" + audio, archive.namelist())
+
     def test_picture_chapters_have_distinct_paths_and_ordered_images(self):
         build(self.book)
         with ZipFile(self.book) as archive:

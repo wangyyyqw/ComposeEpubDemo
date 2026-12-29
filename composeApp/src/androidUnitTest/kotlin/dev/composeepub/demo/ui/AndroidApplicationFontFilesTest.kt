@@ -40,7 +40,7 @@ class AndroidApplicationFontFilesTest {
         val fonts = BookFonts(supply) { request -> cacheBookFont(directory, request.bytes) { Font(1, request.weight, request.style) } }
         try {
             val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), listOf(
-                CssFontFace("书内宋声明", listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("不能读.ttf"))),
+                CssFontFace("书内宋声明", listOf(CssFontSource.Local("宋体"))),
             ))
             val leases = List(2) { fonts.chapterLease(chapter) { error("不能读EPUB") } }
             leases.forEach { assertNotNull(it.resolve(listOf("书内宋声明"))) }

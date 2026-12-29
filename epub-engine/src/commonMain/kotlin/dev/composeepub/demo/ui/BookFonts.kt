@@ -723,12 +723,8 @@ internal class BookFonts(
                 resolve(key)?.let { return it }
                 if (systemFont != null && loaded[key]?.readable == true) return UnloadedBookFont(request.weight, request.style)
             }
-            is CssFontSource.Local -> {
-                val alias = FrozenFontRequest.localAlias(source.name) ?: continue
-                if (FrozenFontRequest.approximateLocalAlias(source.name) || alias == "builtin_kai") {
-                    if (pendingAlias == null) pendingAlias = alias
-                } else return localFont(face, alias, request, applicationFaces, resolve)
-            }
+            // 别名只表示相近的字体族。所有书内来源均不可用时，才回退到首个可识别的别名。
+            is CssFontSource.Local -> if (pendingAlias == null) pendingAlias = FrozenFontRequest.localAlias(source.name)
         }
         return pendingAlias?.let { localFont(face, it, request, applicationFaces, resolve) }
     }

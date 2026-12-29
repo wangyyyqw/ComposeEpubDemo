@@ -122,6 +122,51 @@ private fun StyledNode.hasContent() = when (this) {
     is StyledElement -> style.display != CssDisplay.None
 }
 
+/** 图集保留正文版心。仅在标题、图行和简短说明独占一章时保留页首间距。 */
+internal fun StyledElement.isStandaloneGallery(): Boolean {
+    val body = documentBody() ?: return false
+    if (body.style.display != CssDisplay.Block || body.style.writingMode != CssWritingMode.HorizontalTb) return false
+    val title = body.children.firstOrNull { it.hasContent() } as? StyledElement ?: return false
+    if (title.tag !in DESCRIPTION_HEADINGS || title.style.textAlign != CssTextAlign.Center) return false
+    var images = 0
+    for (child in body.children) {
+        if (child === title || !child.hasContent()) continue
+        if (child !is StyledElement) return false
+        images += child.galleryImageCount() ?: return false
+    }
+    return images > 1
+}
+
+private fun StyledElement.galleryImageCount(): Int? = when {
+    attributes["class"].hasCssToken("duokan-image-single") -> {
+        val row = children.filter { it.hasContent() }
+        row.size.takeIf { it > 0 && row.all { item -> item is StyledElement && item.tag == "img" } }
+    }
+    tag == "hr" -> 0
+    tag == "p" && style.textAlign == CssTextAlign.Center && isGalleryCaption() -> 0
+    tag == "table" && isAudioPanel() -> 0
+    else -> null
+}
+
+private fun StyledElement.isGalleryCaption(): Boolean {
+    var length = 0
+    fun caption(node: StyledNode): Boolean = when (node) {
+        is StyledText -> {
+            length += node.text.trim().length
+            length <= 40
+        }
+        is StyledElement -> node.style.display == CssDisplay.Inline && node.tag != "img" && node.children.all(::caption)
+    }
+    return children.all(::caption)
+}
+
+// 多看音频在级联后已转为带原始类名的占位图，含正文的表格仍走正常排版。
+private fun StyledElement.isAudioPanel(): Boolean {
+    if (tag == "img") return attributes["class"].hasCssToken("duokan-audio")
+    val items = children.filter { it.hasContent() }
+    return items.isNotEmpty() && items.all { it is StyledElement && it.isAudioPanel() }
+}
+
 /** 固定底图上的单张简介卡片。定位遮罩不占文流，封面和信息表可与短简介共存。 */
 internal fun StyledElement.isFullscreenDescription(viewportHeight: Float): Boolean {
     if (tag != "body" || !style.isFullscreenFlex(viewportHeight)) return false
@@ -542,6 +587,7 @@ private class ChapterStyler(
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
         if (readerStyle != null && popupContext == null && definitionPath == null &&
             !index.chapter.layoutExtension.isFixedLike && (styled.standaloneOpeningBody(viewport?.size?.height?.toFloat()) != null ||
+                styled.isStandaloneGallery() ||
                 viewport != null && styled.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl)) {
             // 只替换根字号，复用已解析的规则重新级联，保留作者字体、固定长度和自然行高。
             val initial = defaults.copy(style = defaults.style.copy(lineHeight = null), lineHeight = null)

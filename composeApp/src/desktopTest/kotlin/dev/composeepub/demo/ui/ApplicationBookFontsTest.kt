@@ -135,7 +135,7 @@ class ApplicationBookFontsTest {
             requests += request
             LoadedBookFont(ApplicationTestFont(request.bytes.last().toInt(), request.weight, request.style)) { releases++ }
         }
-        val sources = listOf(CssFontSource.Local("宋体"), CssFontSource.Resource("unused.ttf"))
+        val sources = listOf(CssFontSource.Local("宋体"))
         val styled = applicationChapter("builtin_song").copy(root = StyledElement("body", emptyMap(), CssStyle(fontWeight = 523, italic = true),
             listOf(400, 523, 700).map { StyledElement("span", emptyMap(), CssStyle(fontWeight = it), emptyList()) }), fontFaces = listOf(
             CssFontFace("声明宋", sources), CssFontFace("声明宋", sources, 700..700),
@@ -176,7 +176,7 @@ class ApplicationBookFontsTest {
         val fixture = ApplicationFontTracker()
         var bookReads = 0
         val chapter = applicationChapter("下一族").copy(fontFaces = listOf(
-            CssFontFace("黑声明", listOf(CssFontSource.Local("黑体"), CssFontSource.Resource("unused.ttf"))),
+            CssFontFace("黑声明", listOf(CssFontSource.Local("黑体"))),
             CssFontFace("楷声明", listOf(CssFontSource.Local("楷体"))),
         ) + applicationChapter("下一族").fontFaces)
         val lease = fixture.fonts.chapterLease(chapter) {

@@ -38,9 +38,6 @@ internal class FrozenFontRequest(
                 "notosanscjksc", "notosanscjk",
             ).forEach { put(it, "builtin_hei") }
         }
-        private val approximateAliases = setOf(
-            "仿宋", "fangsong", "dk-fangsong", "stfangsong", "华文仿宋", "dk-xiaobiaosong", "小标宋",
-        )
         private val whitespace = Regex("\\s+|[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")
 
         private fun mappedFamily(name: String): String = when (name.lowercase()) {
@@ -56,12 +53,6 @@ internal class FrozenFontRequest(
             val raw = name.trim { it.isWhitespace() || it == '\ufeff' }
             val lower = raw.lowercase()
             return aliases[raw] ?: aliases[lower] ?: aliases[lower.replace(whitespace, "")]
-        }
-
-        /** 仿宋和小标宋只能作为宋体回退，不能冒充同名 local 字面量阻断作者随书字体。 */
-        fun approximateLocalAlias(name: String): Boolean {
-            val normalized = name.trim { it.isWhitespace() || it == '\ufeff' }.lowercase().replace(whitespace, "")
-            return normalized in approximateAliases
         }
     }
 }

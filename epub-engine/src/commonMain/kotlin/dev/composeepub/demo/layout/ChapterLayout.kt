@@ -34,6 +34,7 @@ import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.isFixedIntroduction
 import dev.composeepub.demo.css.isFullscreenDescription
+import dev.composeepub.demo.css.isStandaloneGallery
 import dev.composeepub.demo.css.standaloneOpeningBody
 import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.autoMargin
@@ -262,7 +263,7 @@ internal suspend fun paginateChapterCooperatively(
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
-    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
+    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow && !styledFlow.isStandaloneGallery()
     val pageWidth = openingPaper?.width?.roundToInt() ?: viewportWidth
     val pageHeight = openingPaper?.height?.roundToInt() ?: viewportHeight
     val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,

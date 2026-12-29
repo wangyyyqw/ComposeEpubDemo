@@ -242,7 +242,7 @@ class DesktopBookFontsTest {
     }
 
     @Test
-    fun `未知及缺少字体的楷和仿宋local继续URL而可用黑体沿用本地来源`() {
+    fun `书内字体优先于黑体楷体和仿宋别名且共享同一来源`() {
         val fixture = DesktopFontFixture(frozenFonts(), withApplicationFonts = true)
         val faces = listOf(
             "未知" to "Definitely Missing Local", "黑" to "黑体", "楷" to "楷体",
@@ -255,7 +255,8 @@ class DesktopBookFontsTest {
         try {
             val black = assertNotNull(lease.resolve(listOf("黑")))
             fixture.assertPaint(black, "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
-            assertTrue(reads.isEmpty(), "可用黑体local不读取书内URL")
+            assertEquals(listOf("SourceHanSansSC-Regular.otf"), reads)
+            assertTrue(lease.resolutions.single().locals.isEmpty())
             fixture.assertPaint(assertNotNull(lease.resolve(listOf("楷"))), "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
             fixture.assertPaint(assertNotNull(lease.resolve(listOf("仿宋"))), "书黑", "甲", FontWeight.Normal, FontStyle.Normal)
             assertEquals(listOf("SourceHanSansSC-Regular.otf"), reads)
