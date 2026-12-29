@@ -107,7 +107,9 @@ internal fun EpubBook.paginateCaptureChapter(
         val worker = Mutex()
         runBlocking {
             try {
-                val images = resources.prepareWithMetadata(chapter, projected, size, DPR.toFloat(),
+                val paper = Rect(-INSET.toFloat(), -INSET.toFloat(),
+                    size.width + INSET.toFloat(), size.height + INSET.toFloat())
+                val images = resources.prepareWithMetadata(chapter, projected, size, DPR.toFloat(), paper = paper,
                     probeArchive = { path -> worker.withLock { probeImageResource(path) } },
                     readArchive = { path -> worker.withLock { readResource(path, resources.archiveImageByteLimit) } })
                 paginateChapterWithImageMetadata(
@@ -116,8 +118,7 @@ internal fun EpubBook.paginateCaptureChapter(
                     checkCancellation = {}, imageMetadataFor = images.metadata::get,
                     fullscreenVariant = images.fullscreenVariant,
                     layoutContract = ChapterLayoutContract.FrozenPublication,
-                    paperBounds = Rect(-INSET.toFloat(), -INSET.toFloat(),
-                        size.width + INSET.toFloat(), size.height + INSET.toFloat()),
+                    paperBounds = paper,
                 ) { path -> images.bitmaps[path] }
             } finally {
                 resources.close()
@@ -266,7 +267,7 @@ private fun captureChapters(
             fontFamilyFor = resolve)
         val styles = CaptureStyles(projected, fonts::resolutionFor, resolve as? FontRunResolver, viewport.width,
             fonts.embeddedNames(book.opfPath, styled, index))
-        val warnings = chapter.captureLayoutWarnings(projected, viewport.width)
+        val warnings = chapter.captureLayoutWarnings(projected)
         val record = captureChapter(chapter, pages, styles, warnings) { page, name ->
             paintPng(page, File(output, name), viewport.pageSize)
         }
@@ -335,13 +336,13 @@ private fun authorFields(css: CssStyle): CaptureJson = mapOf(
 private fun Enum<*>.authorToken(): String = name.replace(Regex("(?<=[a-z])([A-Z])"), "-$1").lowercase(Locale.ROOT)
 
 /** 章节只记录固定版布局降级，图片解码诊断由实际绘制页持有。 */
-internal fun EpubChapter.captureLayoutWarnings(styled: StyledChapter, width: Int): List<String> {
+internal fun EpubChapter.captureLayoutWarnings(styled: StyledChapter): List<String> {
     val layout = layoutExtension.layout
     if (layout == EpubLayoutType.Reflow) return emptyList()
     if (layout == EpubLayoutType.VerticalComic) return listOf(
         "E_DUOKAN_VERTICAL_COMIC_UNSUPPORTED: vertical-comic 暂不支持连续纵向画布，已回退到普通可读路径",
     )
-    val analysis = analyzeFullPageImageTree(styled.root, rendered = true, viewportWidth = width.toFloat())
+    val analysis = analyzeFullPageImageTree(styled.root, rendered = true)
     val source = analysis.imageSource
     val single = analysis.imageCount == 1 && !source.isNullOrEmpty()
     if (single && resourcePaths != null && resourcePaths.resolve(path, source) == null) {

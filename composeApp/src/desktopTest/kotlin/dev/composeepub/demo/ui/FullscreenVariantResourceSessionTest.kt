@@ -64,31 +64,22 @@ import org.jetbrains.skia.Surface
 
 class FullscreenVariantResourceSessionTest {
     @Test
-    fun 独立封面即使声明了宽高也优先同目录窄版并保留原图定位() {
+    fun 书架封面和同目录多格式窄图都不改变普通页() {
         val entries = coverEntries()
-        entries["OPS/elsewhere/cover~slim.png"] = entries.remove("OPS/cover~slim.png")!!
         entries["OPS/cover~slim.JPG"] = jpeg(5, 9)
-        entries["OPS/cover~slim.webp"] = byteArrayOf(1, 2, 3)
         fixture(entries) { book, resources ->
-            val viewport = IntSize(150, 100)
-            val prepared = prepare(book, resources, viewport)
-            assertEquals(setOf("OPS/cover~slim.JPG"), prepared.bitmaps.keys)
-            val page = pages(book, prepared, viewport).single()
-            val image = page.images.single()
-            assertEquals("OPS/cover.png", book.coverPath)
-            assertEquals("OPS/cover~slim.JPG", image.resourcePath)
-            assertTrue(page.fullPageArtwork)
-            assertTrue(assertNotNull(image.fullPagePaint).fill)
-            assertEquals(Size(150f, 100f), image.contentRect.size)
-            assertEquals(image.domPath, ChapterCfiIndex(book.loadChapter(0)).resolve(assertNotNull(image.cfi))?.sourcePath)
-            val raster = paint(page)
-            for (x in listOf(0, 149)) for (y in listOf(0, 99)) assertEquals(0xff000000.toInt(), raster.getRGB(x, y))
+            val prepared = prepare(book, resources)
+            assertEquals(setOf("OPS/cover.png"), prepared.bitmaps.keys)
+            assertNull(prepared.fullscreenVariant)
+            val page = pages(book, prepared).single()
+            assertEquals(book.coverPath, page.images.single().resourcePath)
+            assertFalse(page.fullPageArtwork)
         }
     }
 
     @Test
-    fun 封面按整纸比例选窄版且同等条件优先原扩展名() {
-        val entries = coverEntries()
+    fun 多看显式全屏按整纸比例选窄版且同等条件优先原扩展名() {
+        val entries = coverEntries(flags = "duokan-page-fullscreen")
         entries["OPS/cover~slim.jpg"] = jpeg(8, 8)
         fixture(entries) { book, resources ->
             val chapter = book.loadChapter(0)
@@ -108,19 +99,19 @@ class FullscreenVariantResourceSessionTest {
     }
 
     @Test
-    fun 普通单图按视口比例选图且横屏保留更匹配的原图() {
+    fun 普通单图横竖屏均保留原图() {
         val entries = bookEntries(flags = "").toMutableMap()
         entries["OPS/chapter.xhtml"] = "<html><body><img src='art.png'/></body></html>".encodeToByteArray()
         entries["OPS/art.png"] = entries.remove("OPS/cover.png")!!
         entries["OPS/art~slim.png"] = entries.remove("OPS/cover~slim.png")!!
         fixture(entries) { book, resources ->
             val portrait = pages(book, prepare(book, resources)).single().images.single()
-            assertEquals("OPS/art~slim.png", portrait.resourcePath)
-            assertTrue(assertNotNull(portrait.fullPagePaint).fill)
+            assertEquals("OPS/art.png", portrait.resourcePath)
+            assertNull(portrait.fullPagePaint)
             val viewport = IntSize(150, 100)
             val landscape = pages(book, prepare(book, resources, viewport), viewport).single().images.single()
             assertEquals("OPS/art.png", landscape.resourcePath)
-            assertTrue(assertNotNull(landscape.fullPagePaint).contain)
+            assertNull(landscape.fullPagePaint)
         }
     }
 
@@ -139,15 +130,15 @@ class FullscreenVariantResourceSessionTest {
     }
 
     @Test
-    fun 窄版不可解码时完整显示悬浮原封面() {
-        val entries = coverEntries()
+    fun 多看全屏窄版不可解码时回退原图() {
+        val entries = coverEntries(flags = "duokan-page-fullscreen")
         entries["OPS/cover~slim.png"] = entries.getValue("OPS/cover~slim.png").copyOf(24)
         fixture(entries) { book, resources ->
             val page = pages(book, prepare(book, resources)).single()
             val image = page.images.single()
             assertEquals("OPS/cover.png", image.resourcePath)
-            assertTrue(assertNotNull(image.fullPagePaint).floating)
-            assertEquals(85f, image.rect.width, .01f)
+            assertTrue(assertNotNull(image.fullPagePaint).contain)
+            assertEquals(100f, image.rect.width, .01f)
             assertEquals(0xff386641.toInt(), paint(page).getRGB(50, 100))
         }
     }
@@ -169,7 +160,7 @@ class FullscreenVariantResourceSessionTest {
     }
 
     @Test
-    fun 窗口适配与直引窄版分别保留原图和铺满() {
+    fun 窗口适配保留原图且直引窄版不隐式全屏() {
         fixture(coverEntries(flags = "duokan-page-fitwindow duokan-page-fullscreen")) { book, resources ->
             val image = pages(book, prepare(book, resources)).single().images.single()
             assertEquals("OPS/cover.png", image.resourcePath)
@@ -177,7 +168,8 @@ class FullscreenVariantResourceSessionTest {
         }
         fixture(coverEntries(svgCover.replace("cover.png", "cover~slim.png"))) { book, resources ->
             val image = pages(book, prepare(book, resources)).single().images.single()
-            assertTrue(assertNotNull(image.fullPagePaint).fill)
+            assertNull(image.fullPagePaint)
+            assertEquals("OPS/cover~slim.png", image.resourcePath)
         }
     }
 

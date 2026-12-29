@@ -63,7 +63,7 @@ class CaptureMetadataTest {
         withEpubBook(entries + ("OPS/icon.png" to byteArrayOf(1))) { book ->
             val chapter = book.loadChapter(0).copy(layoutExtension = EpubLayoutExtension(EpubLayoutType.FixedPage))
             val styled = prepareChapterStyles(chapter)
-            val warnings = chapter.captureLayoutWarnings(styled, 320)
+            val warnings = chapter.captureLayoutWarnings(styled)
             val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
             val pages = paginateChapter(chapter, styled.root, 320, 200, measurer) { ImageBitmap(12, 12) }
             val data = captureChapter(chapter, pages, CaptureStyles(styled), warnings) { _, _ -> }

@@ -54,7 +54,7 @@ def chapters(directory):
                 chapter = xhtml(name, "", stylesheet=True).replace("<body></body>", html)
         except ElementTree.ParseError as exc:
             raise ValueError(f"{name}.html 不是有效的 XHTML 片段，{exc}") from exc
-        # 分开命名纯图和正文样例，避免连续短章被阅读器判为整本扫描图。
+        # 保持已有回归书中的纯图章节路径。
         pictures = body.find(".//{*}img") is not None and not "".join(body.itertext()).strip()
         href = f"{number}/pictures.xhtml" if pictures else f"{number}/chapter.xhtml"
         yield number, name, href, chapter, css, root.find(".//{http://www.w3.org/2000/svg}svg") is not None
@@ -90,7 +90,10 @@ def build(path, directory=STYLES):
                 properties = ' properties="cover-image"'
             manifest.append(f'<item id="img{number}-{index}" href="{escape(path_in_book)}" '
                             f'media-type="image/png"{properties}/>')
-        spine.append(f'<itemref idref="ch{number}"/>')
+        declaration = directory / f"{name}.properties"
+        flags = declaration.read_text(encoding="utf-8").strip() if declaration.is_file() else ""
+        attributes = f' properties="{escape(flags)}"' if flags else ""
+        spine.append(f'<itemref idref="ch{number}"{attributes}/>')
         links.append(f'<li><a href="{href}">{escape(name)}</a></li>')
     files[NAV] = xhtml("目录", f'<nav epub:type="toc"><ol>{"".join(links)}</ol></nav>')
     files[OPF] = (

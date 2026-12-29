@@ -32,20 +32,19 @@ import org.jetbrains.skia.Image
 /** 冻结 Flutter 的全页背景块在连续模式保留正文视口高，普通作者尺寸图仍按流高紧凑。 */
 class FullPageImageScrollExtentTest {
     @Test
-    fun `正式ZIP自动横竖单图保留正文视口和真实图片来源`() {
+    fun `正式ZIP普通横竖单图沿用文流高度和真实图片来源`() {
         for (size in listOf(IntSize(100, 20), IntSize(100, 200))) {
             withEpubBook(scrollImageEntries(size)) { book ->
                 val chapter = book.loadChapter(0)
                 val page = paginateScrollImage(book, chapter)
                 val layout = ScrollChapterLayout.fromPages(0, listOf(page))
                 val segment = layout.segments.single()
-                assertEquals(180f, segment.extent)
-                assertEquals(180, segment.content.viewportHeight)
-                assertEquals(180f, layout.extent)
-                assertEquals(180f, layout.offsetOfPage(1))
-                assertEquals(0, layout.pageAtOffset(179.75f))
-                assertTrue(page.preserveScrollViewport)
-                if (size.width > size.height) assertTrue(page.images.single().rect.bottom < segment.extent)
+                val extent = page.images.single().contentRect.bottom
+                assertEquals(extent, segment.extent)
+                assertEquals(extent, layout.extent)
+                assertEquals(extent, layout.offsetOfPage(1))
+                assertEquals(0, layout.pageAtOffset(extent - .25f))
+                assertFalse(page.preserveScrollViewport)
                 assertScrollImageCoordinates(chapter, page, layout)
             }
         }

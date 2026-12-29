@@ -6,9 +6,6 @@ import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.epub.ChapterDocumentIndex
 
-private val DESCRIPTION_CONTAINERS = setOf("div", "section", "article", "aside")
-private val DESCRIPTION_HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
-
 internal fun StyledElement.documentBody(): StyledElement? = if (tag == "body") this else children.firstOrNull {
     it is StyledElement && it.tag == "body"
 } as? StyledElement
@@ -24,208 +21,6 @@ internal fun StyledElement.authorPageBackgroundRoot(checkCancellation: () -> Uni
         if (tag == "body") return null
     }
     return children.filterIsInstance<StyledElement>().firstNotNullOfOrNull { it.authorPageBackgroundRoot(checkCancellation) }
-}
-
-/** 横排块流和固定铺满画布的背景共用同一视口。局部盒的固定背景不改变页面宽度。 */
-internal fun StyledElement.usesFixedCanvas(background: StyledElement?) =
-    style.display == CssDisplay.Block && style.writingMode == CssWritingMode.HorizontalTb &&
-        background?.style?.isFixedCover() == true
-
-internal fun StyledElement.standaloneOpeningBody(viewportHeight: Float?, checkCancellation: () -> Unit): StyledElement? {
-    val body = documentBody() ?: return null
-    if (body.usesFixedCanvas(authorPageBackgroundRoot(checkCancellation)) || body.isFlexIntroduction(viewportHeight)) return body
-    if (body.style.isCenteredFlex(CssFlexDirection.Column)) {
-        val full = CssLength(100f, CssLengthUnit.Percent)
-        return body.takeIf { style.height == full && body.style.height == full && body.isShortDedication() }
-    }
-    if (body.style.display != CssDisplay.Block || body.style.textAlign != CssTextAlign.Center) return null
-    val frame = body.children.singleOrNull { it.hasContent() } as? StyledElement ?: return null
-    if (frame.tag !in DESCRIPTION_CONTAINERS || frame.style.writingMode != CssWritingMode.HorizontalTb) return null
-    return body.takeIf { frame.style.isCenteredFrame() && frame.hasShortDescription(0..1) && frame.hasCreditsLayout() }
-}
-
-/** 横向居中的单张简介可在内容层外留空装饰块。普通弹性行、长文和图集仍按正文分页。 */
-private fun StyledElement.isFlexIntroduction(viewportHeight: Float?): Boolean {
-    if (viewportHeight == null || style.minHeight?.resolve(viewportHeight) != viewportHeight ||
-        style.writingMode != CssWritingMode.HorizontalTb || !style.isCenteredFlex(CssFlexDirection.Row)
-    ) return false
-    val card = children.singleOrNull { it.hasContent() } as? StyledElement ?: return false
-    if (card.tag !in DESCRIPTION_CONTAINERS || !card.style.isPaddedFrame() ||
-        (card.style.backgroundColor?.shr(24) ?: 0u) == 0u) return false
-    val content = card.children.singleOrNull {
-        it.hasContent() && !(it is StyledElement && it.tag == "div" && it.children.none { child -> child.hasContent() })
-    } as? StyledElement
-    val frame = content?.takeIf { it.tag in DESCRIPTION_CONTAINERS } ?: card
-    return frame.hasShortDescription(1..1)
-}
-
-/** 按作者声明和结构识别固定背景介绍页。背景或装饰图缺失不改变页面身份。 */
-internal fun StyledElement.isFixedIntroduction(): Boolean {
-    if (tag != "body" || style.display != CssDisplay.Block || style.writingMode != CssWritingMode.HorizontalTb ||
-        !style.isFixedCover()
-    ) return false
-    val blocks = children.filter { it.hasContent() }.map { it as? StyledElement ?: return false }
-    if (blocks.size < 3 || !blocks.first().isIntroBanner() || !blocks[1].isSpacerHeading()) return false
-    return blocks.last().isIntroQuote() && blocks.subList(2, blocks.lastIndex).all { spacer ->
-        spacer.tag == "p" && (spacer.children.singleOrNull { it.hasContent() } as? StyledElement)?.tag == "br"
-    }
-}
-
-private fun CssStyle.isFixedCover() = backgroundLayers.any {
-    it.url != null && it.attachment == CssBackgroundAttachment.Fixed && it.size == CssBackgroundSize.Cover
-}
-
-private fun StyledElement.isIntroBanner(): Boolean {
-    val image = children.singleOrNull { it.hasContent() } as? StyledElement ?: return false
-    return tag == "div" && image.tag == "img" && image.attributes["alt"] == "" &&
-        image.style.display == CssDisplay.Inline && image.style.width == CssLength(100f, CssLengthUnit.Percent)
-}
-
-private fun StyledElement.isSpacerHeading(): Boolean {
-    if (tag !in DESCRIPTION_HEADINGS) return false
-    val items = children.filter { it.hasContent() }
-    return (items.firstOrNull() as? StyledElement)?.tag == "br" && items.all { item ->
-        item is StyledElement && item.style.display == CssDisplay.Inline && item.tag !in setOf("img", "svg", "object") &&
-            item.children.none { it.hasContent() }
-    }
-}
-
-private fun StyledElement.isIntroQuote(): Boolean {
-    if (tag != "p" || style.textAlign != CssTextAlign.Center) return false
-    val inline = children.singleOrNull { it.hasContent() }
-    val text = if (inline is StyledElement && inline.style.display == CssDisplay.Inline) inline.children.singleOrNull() else inline
-    return (text as? StyledText)?.text?.trim()?.length in 1..40
-}
-
-/** 允许空标题参与居中，排除带章节标题、长正文、图片或其他组件的页面。 */
-private fun StyledElement.isShortDedication(): Boolean {
-    if (style.writingMode != CssWritingMode.HorizontalTb) return false
-    val blocks = children.filter { it.hasContent() }
-    val heading = blocks.firstOrNull() as? StyledElement ?: return false
-    val start = if (heading.tag in DESCRIPTION_HEADINGS && heading.children.none { it.hasContent() }) 1 else 0
-    if (blocks.size - start !in 1..4) return false
-    return blocks.drop(start).all { block ->
-        block is StyledElement && block.tag == "p" && block.style.textAlign == CssTextAlign.Center &&
-            block.style.position == CssPosition.Static && block.style.float == CssFloat.None &&
-            (block.children.singleOrNull() as? StyledText)?.text?.trim()?.length in 1..40
-    }
-}
-
-private fun StyledElement.hasCreditsLayout(): Boolean {
-    val blocks = children.filter { it.hasContent() }
-    val cover = blocks.firstOrNull() as? StyledElement ?: return false
-    val image = if (cover.tag == "img") cover else cover.children.singleOrNull { it.hasContent() } as? StyledElement
-    if (image?.tag != "img" || (blocks.getOrNull(1) as? StyledElement)?.tag !in DESCRIPTION_HEADINGS) return false
-    var rows = 0
-    for (block in blocks.drop(2)) {
-        if (block !is StyledElement || block.tag != "p") return false
-        if (block.isCreditRow()) rows++
-        else if (block.style.textAlign != CssTextAlign.Center) return false
-    }
-    return rows >= 2
-}
-
-private fun StyledElement.isCreditRow(): Boolean {
-    val cells = children.filter { it.hasContent() }
-    return cells.size == 2 && (cells.first() as? StyledElement)?.style?.float == CssFloat.Left &&
-        (cells.last() as? StyledElement)?.style?.float == CssFloat.Right
-}
-
-private fun StyledNode.hasContent() = when (this) {
-    is StyledText -> text.isNotBlank()
-    is StyledElement -> style.display != CssDisplay.None
-}
-
-/** 图集保留正文版心。仅在标题、图行和简短说明独占一章时保留页首间距。 */
-internal fun StyledElement.isStandaloneGallery(): Boolean {
-    val body = documentBody() ?: return false
-    if (body.style.display != CssDisplay.Block || body.style.writingMode != CssWritingMode.HorizontalTb) return false
-    val title = body.children.firstOrNull { it.hasContent() } as? StyledElement ?: return false
-    if (title.tag !in DESCRIPTION_HEADINGS || title.style.textAlign != CssTextAlign.Center) return false
-    var images = 0
-    for (child in body.children) {
-        if (child === title || !child.hasContent()) continue
-        if (child !is StyledElement) return false
-        images += child.galleryImageCount() ?: return false
-    }
-    return images > 1
-}
-
-private fun StyledElement.galleryImageCount(): Int? = when {
-    attributes["class"].hasCssToken("duokan-image-single") -> {
-        val row = children.filter { it.hasContent() }
-        row.size.takeIf { it > 0 && row.all { item -> item is StyledElement && item.tag == "img" } }
-    }
-    tag == "hr" -> 0
-    tag == "p" && style.textAlign == CssTextAlign.Center && isShortCaption() -> 0
-    tag == "table" && isAudioPanel() -> 0
-    else -> null
-}
-
-private fun StyledElement.isShortCaption(): Boolean {
-    var length = 0
-    fun caption(node: StyledNode): Boolean = when (node) {
-        is StyledText -> {
-            length += node.text.trim().length
-            length <= 40
-        }
-        is StyledElement -> node.style.display == CssDisplay.Inline && node.tag != "img" && node.children.all(::caption)
-    }
-    return children.all(::caption)
-}
-
-// 多看音频在级联后已转为带原始类名的占位图，含正文的表格仍走正常排版。
-private fun StyledElement.isAudioPanel(): Boolean {
-    if (tag == "img") return attributes["class"].hasCssToken("duokan-audio")
-    val items = children.filter { it.hasContent() }
-    return items.isNotEmpty() && items.all { it is StyledElement && it.isAudioPanel() }
-}
-
-/** 固定底图上的单张简介卡片。定位遮罩不占文流，封面和信息表可与短简介共存。 */
-internal fun StyledElement.isFullscreenDescription(viewportHeight: Float): Boolean {
-    if (tag != "body" || !style.isFullscreenFlex(viewportHeight)) return false
-    val frame = children.singleOrNull {
-        when (it) {
-            is StyledText -> it.text.isNotBlank()
-            is StyledElement -> it.style.display != CssDisplay.None &&
-                (it.source == StyledElementSource.Document || it.style.position != CssPosition.Absolute)
-        }
-    } as? StyledElement ?: return false
-    return frame.tag in DESCRIPTION_CONTAINERS && frame.style.isDescriptionBox() && frame.hasShortDescription()
-}
-
-private fun CssStyle.isCenteredFlex(direction: CssFlexDirection) =
-    display == CssDisplay.Flex && flexDirection == direction &&
-        justifyContent == CssJustifyContent.Center && alignItems == CssAlignItems.Center
-
-private fun CssStyle.isFullscreenFlex(viewportHeight: Float) =
-    isCenteredFlex(CssFlexDirection.Column) &&
-        backgroundImageUrl != null && backgroundSize == CssBackgroundSize.Cover &&
-        backgroundAttachment == CssBackgroundAttachment.Fixed && minHeight?.resolve(viewportHeight) == viewportHeight
-
-private fun CssStyle.isPaddedFrame() =
-    display == CssDisplay.Block && width?.unit == CssLengthUnit.Percent &&
-        padding.left.value + padding.right.value > 0f && padding.top.value + padding.bottom.value > 0f
-
-private fun CssStyle.isCenteredFrame() = isPaddedFrame() && margin.left == autoMargin && margin.right == autoMargin
-
-private fun CssStyle.isDescriptionBox() = isCenteredFrame() && (backgroundColor?.shr(24) ?: 0u) != 0u
-
-private fun StyledElement.hasShortDescription(imageCount: IntRange = 0..Int.MAX_VALUE): Boolean {
-    var length = 0
-    var images = 0
-    fun fits(node: StyledNode): Boolean = when (node) {
-        is StyledText -> {
-            length += node.text.trim().length
-            length <= 600
-        }
-        is StyledElement -> {
-            if (node.tag == "img") images++
-            images <= imageCount.last && node.children.all(::fits)
-        }
-    }
-    return children.any { it is StyledElement && it.tag in DESCRIPTION_HEADINGS } &&
-        children.any { it is StyledElement && it.tag == "p" } && fits(this) && images in imageCount
 }
 
 /**
@@ -582,7 +377,6 @@ private class ChapterStyler(
     private val diagnostics: CssStyleDiagnostics? = null,
     private val runtimeObserver: CssRuntimeObserver? = null,
 ) {
-    private val reading = CssReadingDeclarations.from(readerStyle, disableFixedFrame = diagnostics?.disableFixedFrame == true)
     private val chapterPath = index.chapter.path
     private val ruleIndex = ChapterRuleIndex(rules, checkCancellation)
     private val resourcePaths = index.chapter.resourcePaths
@@ -599,16 +393,6 @@ private class ChapterStyler(
         checkCancellation()
         counters.clear()
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
-        if (readerStyle != null && popupContext == null && definitionPath == null &&
-            !index.chapter.layoutExtension.isFixedLike &&
-            (styled.standaloneOpeningBody(viewport?.size?.height?.toFloat(), checkCancellation) != null ||
-                styled.isStandaloneGallery() ||
-                viewport != null && styled.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl)) {
-            // 只替换根字号，复用已解析的规则重新级联，保留作者字体、固定长度和自然行高。
-            val initial = defaults.copy(style = defaults.style.copy(lineHeight = null), lineHeight = null)
-            return ChapterStyler(rules, baseFontSize, null, index, null, checkCancellation, viewport,
-                diagnostics = diagnostics).styleRoot(root, initial)
-        }
         return finishReaderStyle(styled, defaults).also {
             if (excludedPointerPaths.isNotEmpty()) it.excludedPointerPaths = excludedPointerPaths
         }
@@ -617,11 +401,7 @@ private class ChapterStyler(
     private fun finishReaderStyle(styled: StyledElement, defaults: ComputedCss): StyledElement {
         val reader = readerStyle ?: return styled
         val reading = resolveReaderStyle(styled, reader)
-        val body = reading.documentBody()
-        // 独立简介页只继承阅读字号。作者未声明行高的部分回到字体度量，显式行高继续级联。
-        val height = defaults.lineHeight.takeUnless {
-            viewport != null && body?.isFullscreenDescription(viewport.size.height.toFloat()) == true
-        }
+        val height = defaults.lineHeight
         return resolveReaderLineHeight(reading, height, height, emptyList())
     }
 
@@ -716,9 +496,7 @@ private class ChapterStyler(
         val count = ruleIndex.match(context)
         val hints = presentationalHints(context)
         val inline = context.element.attributes["style"]
-        val description = context.isDescriptionCandidate()
-        val title = reading != null && !index.chapter.layoutExtension.isFixedLike && context.isWrappedTitle()
-        val slot = reusableSlot(context, parent, !description && !title && hints.isEmpty() && inline.isNullOrBlank())
+        val slot = reusableSlot(context, parent, hints.isEmpty() && inline.isNullOrBlank())
         val cached = if (slot >= 0) cachedStyles[slot] else null
         if (cached != null && cached.parent === parent &&
             cached.tag == context.tag && cached.rootFont == chapterRootFont && ruleIndex.sameMatches(cached.positions, count)
@@ -727,10 +505,10 @@ private class ChapterStyler(
             cached.winners?.let { readerStyles[path to StyledElementSource.Document] = ReaderStyleEntry(cached.result.computed, it) }
             return cached.result
         }
-        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document, title)
+        val cascade = cascadeFor(context.tag, path, StyledElementSource.Document)
         val matched = matchRules(context, path, count, cascade)
         addElementDeclarations(cascade, hints, inline, path)
-        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation, description)
+        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
             .compute(hasParent = path.isNotEmpty())
         checkCancellation()
         val pseudoLine = matched?.get(null)
@@ -776,31 +554,6 @@ private class ChapterStyler(
             CssStyleComputer(cascade, it, chapterRootFont, baseFontSize, checkCancellation).compute()
         }
         else -> null
-    }
-
-    /** 导出书常用整段 span 包住逐字加粗的标题或注号。正文里的局部强调仍跟随阅读字号。 */
-    private fun CssElementContext.isWrappedTitle(): Boolean {
-        if (tag != "span" || siblingCount != 1 || parent == null) return false
-        if (parent.tag != "p" && parent.tag !in DESCRIPTION_HEADINGS) return false
-        if (parent.element.children.any { it is EpubText && it.text.isNotBlank() }) return false
-        var boldRuns = 0
-        for (child in element.children) {
-            if (child is EpubText && child.text.isBlank()) continue
-            if (child !is EpubElement || child.tag != "b" && child.tag != "strong") return false
-            boldRuns++
-        }
-        return boldRuns > 1
-    }
-
-    /** 只识别正文顶层的封面、标题和说明组合，避免把普通居中段落当成书籍卡片。 */
-    private fun CssElementContext.isDescriptionCandidate(): Boolean {
-        if (parent?.tag != "body" || element.children.size < 3 || tag !in DESCRIPTION_CONTAINERS) return false
-        val blocks = element.children.filterIsInstance<EpubElement>()
-        if (blocks.size < 3) return false
-        val first = blocks.first()
-        val cover = if (first.tag == "img") first else first.children.filterIsInstance<EpubElement>().singleOrNull()
-        return cover?.tag == "img" && (blocks[1].tag == "p" || blocks[1].tag in DESCRIPTION_HEADINGS) &&
-            blocks.asSequence().drop(2).any { block -> block.children.any { it is EpubText && it.text.isNotBlank() } }
     }
 
     private fun reusableSlot(context: CssElementContext, parent: ComputedCss, noLocalInput: Boolean): Int {
@@ -864,7 +617,7 @@ private class ChapterStyler(
         if (sink.matches(path, source)) sink.collect(cascade, computed, effective, readerStyle, text)
     }
 
-    // 级联已计算字号和盒模型，这里只处理阅读模式下的段距、行高与特殊文字列。
+    // 级联已计算字号和盒模型，阅读段距仅补足未声明的段落外边距。
     private fun resolveReaderStyle(
         node: StyledElement,
         reader: CssReaderStyle,
@@ -875,10 +628,10 @@ private class ChapterStyler(
         val path = node.sourcePath ?: ownerPath
         val entry = readerStyles.getValue(path to node.source)
         val scope = if (node.source == StyledElementSource.Document) {
-            CssReaderScope(node, entry.computed, entry.winners, parent, reader, checkCancellation)
+            CssReaderScope(node, entry.computed, entry.winners, parent, reader)
         } else null
         checkCancellation()
-        val text = scope?.textStyle(node.children) ?: checkNotNull(parent).generatedStyle(entry.computed, checkNotNull(entry.cascade))
+        val text = scope?.textStyle() ?: checkNotNull(parent).generatedStyle(entry.computed, checkNotNull(entry.cascade))
         checkCancellation()
         entry.text = text
         val children = if (scope == null) node.children else node.children.map { child ->
@@ -888,26 +641,11 @@ private class ChapterStyler(
         checkCancellation()
         val style = when {
             !footnote && path in hiddenNotes -> text.style.copy(display = CssDisplay.None)
-            node.tag == "body" && text.style.display == CssDisplay.Block && isDescriptionPage(children) ->
-                text.style.withoutFixedPagePadding()
             else -> text.style
         }
         return node.copy(style = style, children = children).resolveInlineFlex()
     }
 
-    private fun isDescriptionPage(children: List<StyledNode>): Boolean {
-        val only = children.singleOrNull { it.hasContent() } as? StyledElement ?: return false
-        val path = only.sourcePath ?: return false
-        return readerStyles[path to only.source]?.computed?.descriptionFrame == true
-    }
-
-    /** 独立简介页沿用阅读器的上下留白，保留作者按页面比例设置的内边距。 */
-    private fun CssStyle.withoutFixedPagePadding(): CssStyle {
-        fun CssLength.pageInset() = if (unit == CssLengthUnit.Px && calculation == null) CssLength(0f) else this
-        return copy(padding = padding.copy(top = padding.top.pageInset(), bottom = padding.bottom.pageInset()))
-    }
-
-    // 阅读行高作用于当前文本块和其中的行内内容。独立块按作者继承值评估自己的阅读覆盖。
     private fun resolveReaderLineHeight(
         node: StyledElement,
         authoredParent: CssLineHeight?,
@@ -922,7 +660,6 @@ private class ChapterStyler(
         val local = text?.localLineHeight
         val authored = if (local == null) authoredParent else local.value
         val used = when {
-            text?.overrideHeight != null -> text.overrideHeight
             local == null && node.inheritsInlineLineHeight() -> usedParent
             else -> authored
         }
@@ -979,8 +716,7 @@ private class ChapterStyler(
         return CssStyleComputer(cascade, parent, rootFont, baseFontSize, checkCancellation).compute()
     }
 
-    private fun cascadeFor(tag: String, path: List<Int>, source: StyledElementSource?, title: Boolean = false) = CssCascade(reading, tag,
-        preserveTitleSize = title,
+    private fun cascadeFor(tag: String, path: List<Int>, source: StyledElementSource?) = CssCascade(tag,
         trace = diagnostics?.matches(path, source) == true ||
             source == StyledElementSource.Document && diagnostics?.matches(path, null) == true)
 
@@ -999,7 +735,7 @@ private class ChapterStyler(
                 val matched = pseudos ?: mutableMapOf<StyledElementSource?, CssCascade>().also { pseudos = it }
                 matched.getOrPut(source) { cascadeFor(context.tag, path, source) }
             }
-            cascade.add(rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped)
+            cascade.add(rule.declarations, rule.origin, rule.selector.specificity)
         }
         return pseudos
     }

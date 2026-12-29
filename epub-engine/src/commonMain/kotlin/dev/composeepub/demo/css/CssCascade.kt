@@ -7,7 +7,6 @@ private data class CssCandidate<T : CssParsedDeclaration>(
     val origin: CssOrigin,
     val specificity: CssSpecificity,
     val order: Int,
-    val locallyScoped: Boolean,
 ) : Comparable<CssCandidate<*>> {
     private val priority: Int = when {
         !declaration.important -> origin.ordinal
@@ -25,14 +24,12 @@ private data class CssCandidate<T : CssParsedDeclaration>(
 
 internal interface CssReaderWinners {
     fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration?
-    fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean
+    fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean
 }
 
 internal class CssCascade(
-    private val reading: CssReadingDeclarations? = null,
     private val tag: String? = null,
     private val trace: Boolean = false,
-    private val preserveTitleSize: Boolean = false,
 ) : CssReaderWinners {
     private var winners: Array<CssCandidate<CssDeclaration>?>? = null
     // 每个元素通常只命中少量默认声明，单独保留这些属性供 revert 回退。
@@ -44,13 +41,13 @@ internal class CssCascade(
 
     fun add(
         declarations: List<CssParsedDeclaration>, origin: CssOrigin,
-        specificity: CssSpecificity = CssSpecificity(), locallyScoped: Boolean = false,
+        specificity: CssSpecificity = CssSpecificity(),
     ) {
         for (declaration in declarations) {
             val sequence = order++
             when (declaration) {
                 is CssCustomDeclaration -> {
-                    val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
+                    val candidate = CssCandidate(declaration, origin, specificity, sequence)
                     val custom = customWinners ?: mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()
                         .also { customWinners = it }
                     custom[declaration.name] = checkNotNull(best(custom[declaration.name], candidate))
@@ -60,7 +57,7 @@ internal class CssCascade(
                         val properties = deferred ?: ArrayList<CssProperty>(1).also { deferred = it }
                         if (declaration.property !in properties) properties.add(declaration.property)
                     }
-                    val candidate = CssCandidate(declaration, origin, specificity, sequence, locallyScoped)
+                    val candidate = CssCandidate(declaration, origin, specificity, sequence)
                     val key = declaration.property.ordinal
                     val slots = winners ?: arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
                         .also { winners = it }
@@ -166,36 +163,8 @@ internal class CssCascade(
         uaWinners = null
     }
 
-    private var preserveCardLengths = false
+    fun winner(property: CssProperty, logical: CssProperty? = null) = unscaledWinner(property, logical)
 
-    /** 带封面和简介的普通块还须有百分比宽度、自动外边距和居中排版。 */
-    fun isDescriptionFrame(): Boolean =
-        unscaledWinner(Display)?.value == CssDisplay.Block &&
-            (unscaledWinner(Width)?.value as? CssMeasure)?.unit == CssUnit.Percent &&
-            unscaledWinner(MarginLeft)?.value == CssKeyword.Auto &&
-            unscaledWinner(MarginRight)?.value == CssKeyword.Auto &&
-            unscaledWinner(TextAlign)?.value == CssTextAlign.Center
-
-    /** 卡片保留作者的绝对长度，相对单位仍按父级和根字号计算。 */
-    fun resolveCardScope(inCard: Boolean): Boolean {
-        preserveCardLengths = inCard || reading != null &&
-            unscaledWinner(Display)?.value == CssDisplay.Flex &&
-            unscaledWinner(JustifyContent)?.value == CssJustifyContent.Center &&
-            unscaledWinner(AlignItems)?.value == CssAlignItems.Center
-        return preserveCardLengths
-    }
-
-    fun winner(property: CssProperty, logical: CssProperty? = null): CssDeclaration? {
-        val candidate = winningCandidate(property, logical) ?: return null
-        val declaration = candidate.declaration
-        if (reading == null || preserveCardLengths || candidate.origin == CssOrigin.UserAgent) return declaration
-        if (preserveTitleSize && property == FontSize && (declaration.value as? CssMeasure)?.unit == CssUnit.Px) return declaration
-        // 读取高度时，元素上下文和圆角的级联值已经求出。
-        val fixedBox = declaration.property == Height && reading.scalesFixedBox(tag, this, logical)
-        return reading.apply(declaration, fixedBox)
-    }
-
-    /** 仅在当前节点开启诊断时读取，不复制候选声明列表。 */
     fun traceWinner(property: CssProperty, logical: CssProperty?): CssWinningDeclaration? {
         val candidate = winningCandidate(property, logical) ?: return null
         val original = rawDeclarations?.get(candidate.order) ?: candidate.declaration
@@ -204,8 +173,8 @@ internal class CssCascade(
 
     fun hasLocalDeclarations(): Boolean = winners != null || customWinners != null
 
-    override fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
-        winningCandidate(property, logical).isLocalAuthor()
+    override fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
+        winningCandidate(property, logical).isAuthor()
 
     fun hasExplicitColorWinner(): Boolean {
         val winner = winningCandidate(Color, null) ?: return false
@@ -231,8 +200,8 @@ internal class CssCascade(
         override fun unscaledWinner(property: CssProperty, logical: CssProperty?): CssDeclaration? =
             winningCandidate(slots, defaults, property, logical)?.declaration
 
-        override fun hasLocalAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
-            winningCandidate(slots, defaults, property, logical).isLocalAuthor()
+        override fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
+            winningCandidate(slots, defaults, property, logical).isAuthor()
     }
 
     private companion object {
@@ -248,8 +217,8 @@ internal class CssCascade(
             return ua?.takeUnless { it.declaration.value == CssKeyword.Revert }
         }
 
-        fun CssCandidate<CssDeclaration>?.isLocalAuthor(): Boolean =
-            this != null && (origin == CssOrigin.Inline || origin == CssOrigin.Author && locallyScoped)
+        fun CssCandidate<CssDeclaration>?.isAuthor(): Boolean =
+            this != null && (origin == CssOrigin.Inline || origin == CssOrigin.Author)
 
         fun <T : CssParsedDeclaration> best(first: CssCandidate<T>?, second: CssCandidate<T>?): CssCandidate<T>? = when {
             first == null -> second
@@ -287,8 +256,6 @@ internal data class ComputedCss(
     val prefersDark: Boolean = false,
     val documentDark: Boolean = false,
     val dark: Boolean = documentDark,
-    val inCard: Boolean = false,
-    val descriptionFrame: Boolean = false,
 )
 
 internal class CssStyleComputer(
@@ -297,11 +264,8 @@ internal class CssStyleComputer(
     chapterRootFont: Float?,
     private val baseFontSize: Float,
     checkCancellation: () -> Unit = {},
-    descriptionCandidate: Boolean = false,
 ) {
     private val customProperties = cascade.resolveVariables(parent.customProperties, checkCancellation)
-    private val descriptionFrame = descriptionCandidate && cascade.isDescriptionFrame()
-    private val inCard = cascade.resolveCardScope(parent.inCard || descriptionFrame)
     private val inherited = parent.style
     private var backgroundLists: MutableMap<CssProperty, List<*>>? = null
     // 字号自身先以父字号求值，随后本元素长度统一使用已确定的字号和根字号。
@@ -506,9 +470,7 @@ internal class CssStyleComputer(
             textEmphasisPosition = computed(TextEmphasisPosition, inherited.textEmphasisPosition, CssTextEmphasisPosition.Over),
             rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
             rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
-            // 简介卡片只在真实首尾闭合，显式的标准或前缀分片声明优先。
-            boxDecorationBreak = decorationBreak ?: if (descriptionFrame && webkitDecorationBreak == null &&
-                components.background.borderRadiusClip != null) CssBoxDecorationBreak.Slice else null,
+            boxDecorationBreak = decorationBreak,
             webkitBoxDecorationBreak = webkitDecorationBreak,
             borderCollapse = computed(BorderCollapse, inherited.borderCollapse, CssBorderCollapse.Separate),
             borderSpacing = borderSpacing,
@@ -539,8 +501,6 @@ internal class CssStyleComputer(
             prefersDark = parent.prefersDark,
             documentDark = parent.documentDark,
             dark = dark,
-            inCard = inCard,
-            descriptionFrame = descriptionFrame,
         )
     }
 
@@ -870,7 +830,6 @@ internal class CssStyleComputer(
     }
 
     private fun boxProperties(): CssBoxProperties {
-        // 自动单图需区分作者显式要求拉伸、居中和未声明图片布局。
         val align = computed(AlignSelf, inherited.alignSelf, null)
         val fit = computed(ObjectFit, inherited.objectFit, null)
         val position = computed(ObjectPosition, inherited.objectPosition, null)

@@ -236,7 +236,7 @@ class ReaderImageResourcesTest {
                     assertEquals("", missingPage.sourceText)
                     assertEquals("absent.png", missingImage.resourcePath)
                     assertNull(missingImage.bitmap)
-                    assertFalse(missingImage.drawMissingPlaceholder)
+                    assertTrue(missingImage.drawMissingPlaceholder)
                     assertEquals(
                         DocumentPoint(missingChapter.resolveFragment("missing-main"), null),
                         ChapterCfiIndex(missingChapter).resolve(assertNotNull(missingImage.cfi)),

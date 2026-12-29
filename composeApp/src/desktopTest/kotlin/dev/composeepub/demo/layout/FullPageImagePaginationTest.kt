@@ -21,7 +21,6 @@ import dev.composeepub.demo.epub.EpubSpineProperties
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.position.ChapterCfiIndex
-import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.DocumentPoint
 import dev.composeepub.demo.position.hitTest
 import kotlin.test.Test
@@ -38,57 +37,46 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
-    fun 首章小封面忽略标题外边距并按整纸等比居中() {
+    fun 首章标题内的图片保留普通布局() {
         val art = EpubElement("img", mapOf("src" to "art.jpg", "alt" to "封面"), emptyList())
         val heading = EpubElement("h1", emptyMap(), listOf(art))
         val frame = EpubElement("div", mapOf("data-wr-bd" to "1"), listOf(heading))
         val section = EpubElement("section", mapOf("class" to "readerChapterContent"), listOf(frame))
         val script = EpubElement("script", mapOf("src" to "scripts/common.js"), emptyList())
         val book = chapter(listOf(section, script), stylesheet = "body{line-height:1.8;font-size:16px}").copy(
-            resourcePaths = EpubResourcePaths(listOf("OPS/art.jpg", "OPS/book.jpg"), declaredCoverPath = "OPS/book.jpg"),
+            resourcePaths = EpubResourcePaths(listOf("OPS/art.jpg", "OPS/book.jpg")),
         )
         val cover = ImageBitmap(428, 591)
         for (size in listOf(16f, 20f, 24f)) {
             val root = prepareChapterStyles(book, readerStyle = CssReaderStyle(fontSize = size)).root
-            val page = paginate(book, root) { cover }.single()
-            val image = page.images.single()
-            assertTrue(page.fullPageArtwork)
-            assertTrue(assertNotNull(image.fullPagePaint).floating)
-            assertEquals("OPS/art.jpg", image.resourcePath)
-            for (width in listOf(320f, 384f)) {
-                val paper = Rect(-10f, -83f, width - 10f, 770f)
-                val rect = image.bitmapDestination(cover, paper)
-                assertEquals(paper.center.x, rect.center.x, .001f)
-                assertEquals(paper.center.y, rect.center.y, .001f)
-                assertEquals(width * .85f, rect.width, .001f)
-                assertEquals(428f / 591f, rect.width / rect.height, .001f)
-            }
+            val pages = paginate(book, root) { cover }
+            assertTrue(pages.none { it.fullPageArtwork })
+            assertEquals("OPS/art.jpg", pages.flatMap { it.images }.single().resourcePath)
         }
         assertFalse(paginate(book) { ImageBitmap(800, 400) }.first().fullPageArtwork)
         val volume = chapter(listOf(heading.copy(attributes = mapOf("title" to "卷封"))))
             .copy(spineIndex = 1, resourcePaths = book.resourcePaths)
         assertFalse(paginate(volume) { cover }.first().fullPageArtwork)
-        assertTrue(paginate(volume) { ImageBitmap(600, 900) }.single().fullPageArtwork)
+        assertTrue(paginate(volume) { ImageBitmap(600, 900) }.none { it.fullPageArtwork })
     }
 
     @Test
-    fun 单图扉页忽略阅读页边距并按整纸等比居中() {
+    fun 通栏单图按包含块等比布局() {
         val chapter = titlePage()
         val portrait = ImageBitmap(600, 900)
-        val paper = Rect(-10f, -60f, 210f, 340f)
         for (size in listOf(16f, 20f, 24f)) {
             val root = prepareChapterStyles(chapter, readerStyle = CssReaderStyle(fontSize = size)).root
             val page = paginate(chapter, root) { portrait }.single()
             val image = page.images.single()
-            assertTrue(page.fullPageArtwork)
-            assertTrue(assertNotNull(image.fullPagePaint).titlePage)
-            assertEquals(Rect(-10f, -25f, 210f, 305f), image.bitmapDestination(portrait, paper))
+            assertFalse(page.fullPageArtwork)
+            assertTrue(image.contentRect.width < page.viewportWidth)
+            assertEquals(2f / 3f, image.contentRect.width / image.contentRect.height, .001f)
             assertNotNull(image.cfi)
         }
     }
 
     @Test
-    fun 独立单图SVG使用真实原图尺寸判断扉页并按整纸等比居中() {
+    fun 普通SVG不因内嵌图的原始尺寸改变版心() {
         val paper = Rect(-10f, -83.2f, 374f, 770.13f)
         val sampled = ImageBitmap(500, 722)
         for (book in listOf(svgTitlePage(), svgTitlePage(image = mapOf("width" to "100%", "height" to "100%")))) {
@@ -100,23 +88,14 @@ class FullPageImagePaginationTest {
             ).single()
             val image = page.images.single()
             assertEquals("OPS/plate.jpeg", image.resourcePath)
-            assertTrue(page.fullPageArtwork)
-            val paint = assertNotNull(image.fullPagePaint)
-            assertTrue(paint.titlePage && paint.contain && !paint.floating)
-            val rect = image.bitmapDestination(sampled, paper)
-            assertEquals(paper.width, rect.width, .01f)
-            assertEquals(paper.center.y, rect.center.y, .01f)
-            assertEquals(1000f / 1443f, rect.width / rect.height, .001f)
-            val landscape = Rect(0f, 0f, 853f, 384f)
-            val rotated = image.bitmapDestination(sampled, landscape)
-            assertEquals(landscape.height, rotated.height, .01f)
-            assertEquals(landscape.center.x, rotated.center.x, .01f)
-            assertEquals(assertNotNull(image.cfi), page.firstCfi)
+            assertFalse(page.fullPageArtwork)
+            assertNull(image.fullPagePaint)
+            assertNotNull(image.cfi)
         }
     }
 
     @Test
-    fun SVG局部插图偏移裁切图注及扫描章不进入独立扉页() {
+    fun SVG局部插图偏移裁切图注不进入独立扉页() {
         val portrait = ImageBitmap(1000, 1443)
         for (book in listOf(
             svgTitlePage(image = mapOf("width" to "950")), svgTitlePage(image = mapOf("height" to "1200")),
@@ -125,7 +104,7 @@ class FullPageImagePaginationTest {
             svgTitlePage(svg = mapOf("preserveAspectRatio" to "none")),
             svgTitlePage(svg = mapOf("preserveAspectRatio" to "xMidYMid slice")),
             svgTitlePage(svg = mapOf("viewBox" to "10 0 1000 1443")),
-            svgTitlePage(caption = "图注"), svgTitlePage().copy(scanSequence = true),
+            svgTitlePage(caption = "图注"), svgTitlePage(),
         )) assertTrue(paginate(book) { portrait }.none { it.fullPageArtwork })
         assertFalse(paginate(svgTitlePage()) { ImageBitmap(300, 433) }.first().fullPageArtwork)
     }
@@ -138,35 +117,23 @@ class FullPageImagePaginationTest {
         val frame = EpubElement("svg", mapOf("width" to "100%", "height" to "100%",
             "viewBox" to "0 0 1000 1443", "preserveAspectRatio" to "xMidYMid meet") + svg, listOf(art))
         return chapter(listOf(EpubElement("div", emptyMap(), listOf(frame, EpubText(caption))))).copy(
-            spineIndex = 1, resourcePaths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/cover.jpg"),
-                declaredCoverPath = "OPS/cover.jpg"),
+            spineIndex = 1, resourcePaths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/cover.jpg")),
         )
     }
 
     @Test
-    fun 连续通栏竖图忽略外边距并按原图顺序独占整纸() {
+    fun 连续通栏竖图按可用空间分页并保留原图顺序() {
         val book = pictureSequence()
         val first = ImageBitmap(985, 1284)
         val second = ImageBitmap(823, 1107)
-        val paper = Rect(-10f, -83.2f, 374f, 770.13f)
         val pages = paginate(book) { if (it.endsWith("first.jpg")) first else second }
-        assertEquals(2, pages.size)
-        val index = ChapterPageIndex(book, pages)
-        for ((number, page) in pages.withIndex()) {
-            val image = page.images.single()
-            val bitmap = if (number == 0) first else second
-            assertSame(bitmap, image.bitmap)
-            assertTrue(page.fullPageArtwork && page.preserveScrollViewport)
-            assertTrue(assertNotNull(image.fullPagePaint).titlePage)
-            val rect = image.bitmapDestination(bitmap, paper)
-            assertEquals(paper.width, rect.width, .01f)
-            assertEquals(paper.center.y, rect.center.y, .01f)
-            assertEquals(bitmap.width.toFloat() / bitmap.height, rect.width / rect.height, .001f)
-            val landscape = Rect(0f, 0f, 853f, 384f)
-            val rotated = image.bitmapDestination(bitmap, landscape)
-            assertEquals(landscape.height, rotated.height, .01f)
-            assertEquals(landscape.center.x, rotated.center.x, .01f)
-            assertEquals(number, index.pageForCfi(assertNotNull(index.cfiForPage(number))))
+        assertTrue(pages.none { it.fullPageArtwork || it.preserveScrollViewport })
+        val images = pages.flatMap { it.images }
+        assertEquals(listOf(first, second), images.map { it.bitmap })
+        for (image in images) {
+            val bitmap = assertNotNull(image.bitmap)
+            assertEquals(bitmap.width.toFloat() / bitmap.height, image.contentRect.width / image.contentRect.height, .001f)
+            assertNotNull(image.cfi)
         }
     }
 
@@ -176,7 +143,7 @@ class FullPageImagePaginationTest {
         for (book in listOf(
             pictureSequence(caption = "图注"), pictureSequence(link = true), pictureSequence(gallery = true),
             pictureSequence("img{width:50%}"), pictureSequence("div{border:1px solid red}"),
-            pictureSequence("div::after{content:'说明'}"), pictureSequence().copy(scanSequence = true),
+            pictureSequence("div::after{content:'说明'}"), pictureSequence(),
         )) assertTrue(paginate(book) { portrait }.none { it.fullPageArtwork })
         for (other in listOf(null, ImageBitmap(300, 400), ImageBitmap(900, 600))) {
             val pages = paginate(pictureSequence()) { if (it.endsWith("first.jpg")) portrait else other }
@@ -198,9 +165,9 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun 小图长图扫描页和带正文或装饰的图保留原排版() {
+    fun 小图长图和带正文或装饰的图保留原排版() {
         val portrait = ImageBitmap(600, 900)
-        for (chapter in listOf(titlePage().copy(scanSequence = true), titlePage("img{width:60%}"),
+        for (chapter in listOf(titlePage(), titlePage("img{width:60%}"),
             titlePage("div{box-shadow:0 2px 4px black}"), titlePage(text = "说明"))) {
             assertFalse(paginate(chapter) { portrait }.first().fullPageArtwork)
         }
@@ -216,16 +183,15 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun 全尺寸容器内显式填充的单图铺满整纸且不裁切() {
+    fun 全尺寸容器内的填充只使用正文视口() {
         val cover = EpubElement("div", emptyMap(), listOf(img()))
         val css = "html,body,div,img{width:100%;height:100%}div{position:relative;display:flex;" +
             "justify-content:center;align-items:center}img{object-fit:fill}"
         val page = paginate(chapter(listOf(cover), stylesheet = css)) { bitmap }.single()
         val image = page.images.single()
-        assertTrue(page.fullPageArtwork)
+        assertFalse(page.fullPageArtwork)
+        assertNull(image.fullPagePaint)
         assertEquals(Rect(0f, 0f, 200f, 200f), image.rect)
-        val paper = Rect(-12f, -30f, 212f, 240f)
-        assertEquals(paper, image.bitmapDestination(bitmap, paper))
         for (extra in listOf("div{height:50%}", "div{padding:8px}", "img{object-fit:contain}")) {
             val inset = paginate(chapter(listOf(cover), stylesheet = css + extra)) { bitmap }.first()
             assertFalse(inset.fullPageArtwork)
@@ -398,7 +364,7 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun `reflow自动单图资格成立时生成contain整页`() {
+    fun `未声明整页时单图保留普通文流`() {
         val page = paginate(chapter(listOf(img())), imageFor = { bitmap }).single()
         val authoredFullbleed = paginate(
             chapter(
@@ -416,13 +382,13 @@ class FullPageImagePaginationTest {
         assertEquals(1, page.images.size)
         assertEquals(200f, page.images.single().rect.width, 0.01f)
         assertEquals(200f / 3f, page.images.single().rect.height, 0.01f)
-        assertEquals((200f - page.images.single().rect.height) / 2f, page.images.single().rect.top, 0.01f)
-        assertTrue(authoredFullbleed.images.single().rect.top > 0f)
-        assertEquals((200f - 200f / 3f) / 2f, cancellingPercentMargins.images.single().rect.top, 0.01f)
+        assertEquals(0f, page.images.single().rect.top, .01f)
+        assertFalse(authoredFullbleed.fullPageArtwork)
+        assertFalse(cancellingPercentMargins.fullPageArtwork)
     }
 
     @Test
-    fun `满屏画廊类仅在body树的block节点上阻止自动单图`() {
+    fun `画廊类不自动产生整页单图`() {
         val htmlGallery = paginate(
             chapter(listOf(img()), htmlAttributes = mapOf("class" to "duokan-image-gallery")),
             imageFor = { bitmap },
@@ -440,7 +406,7 @@ class FullPageImagePaginationTest {
             imageFor = { bitmap },
         ).single().images.single()
 
-        assertTrue(htmlGallery.rect.top > 0f)
+        assertNull(htmlGallery.fullPagePaint)
         assertEquals(0f, bodyGallery.rect.top, 0.01f)
         assertEquals(0f, divGallery.rect.top, 0.01f)
     }
@@ -500,7 +466,7 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun `vertical comic提示不支持后仍继续显式及自动整页分支`() {
+    fun `vertical comic仅在额外声明全屏时启用整页`() {
         val vertical = EpubLayoutExtension(layout = EpubLayoutType.VerticalComic)
         val explicit = chapter(listOf(img()), "duokan-page-fullscreen", vertical)
         val automatic = chapter(listOf(img()), layout = vertical)
@@ -510,11 +476,11 @@ class FullPageImagePaginationTest {
 
         assertEquals(200f, explicitPage.images.single().rect.width)
         assertEquals(200f, explicitPage.images.single().rect.height)
-        assertTrue(automaticPage.images.single().rect.top > 0f)
+        assertFalse(automaticPage.fullPageArtwork)
     }
 
     @Test
-    fun `fixed缺资源回退而reflow显式和自动路径保留空背景页`() {
+    fun `固定版和普通版缺资源回退且显式全屏保留空背景页`() {
         val fixed = chapter(listOf(img()), layout = EpubLayoutExtension(layout = EpubLayoutType.FixedPage))
         val fixedPathMissing = chapter(
             listOf(img(src = "https://")),
@@ -542,7 +508,11 @@ class FullPageImagePaginationTest {
         assertEquals(1, fixedPathFallback.images.size)
         assertNull(fixedPathFallback.images.single().resourcePath)
         assertTrue(fixedPathFallback.images.single().drawMissingPlaceholder)
-        listOf(markedBlank, automaticBlank, markedPathMissing, automaticPathMissing).forEach { page ->
+        for (page in listOf(automaticBlank, automaticPathMissing)) {
+            assertFalse(page.fullPageArtwork)
+            assertTrue(page.images.single().drawMissingPlaceholder)
+        }
+        listOf(markedBlank, markedPathMissing).forEach { page ->
             val image = page.images.single()
             assertEquals("", page.sourceText)
             assertNull(image.bitmap)
@@ -603,7 +573,7 @@ class FullPageImagePaginationTest {
         assertNull(automaticPage.images.single().cfi)
         assertNull(automaticPage.images.single().resourcePath)
         assertNull(automaticPage.images.single().bitmap)
-        assertFalse(automaticPage.images.single().drawMissingPlaceholder)
+        assertTrue(automaticPage.images.single().drawMissingPlaceholder)
         assertEquals(0f, automaticPage.images.single().rect.top)
     }
 
@@ -613,7 +583,7 @@ class FullPageImagePaginationTest {
             "object",
             mapOf("data" to "cover.png"),
             listOf(EpubText("备用正文"), EpubElement("img", mapOf("src" to "backup.png"), emptyList())),
-        )))
+        )), "duokan-page-fitwindow")
         val requestedPaths = mutableListOf<String>()
 
         val page = paginate(chapter) { path -> requestedPaths += path; bitmap }.single()

@@ -6,7 +6,6 @@ import okio.Buffer
 class EpubResourcePaths internal constructor(
     entryPaths: List<String>,
     private val aliases: Map<String, String> = emptyMap(),
-    internal val declaredCoverPath: String? = null,
 ) {
     private val exact = entryPaths.toSet()
     private val lowercase = exact.groupBy(String::lowercase)

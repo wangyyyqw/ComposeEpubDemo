@@ -11,8 +11,8 @@ internal data class CssWinningDeclaration(
 )
 
 internal enum class CssStyleDecision {
-    Initial, Declared, Inherited, ReadingBase, ReadingScale, FixedFrameHeight, ReaderParagraphSpacing,
-    ReaderLineHeight, ReaderCompatibility,
+    Initial, Declared, Inherited, ReadingBase, ReaderParagraphSpacing,
+    ReaderCompatibility,
 }
 
 internal data class CssStyleTrace(
@@ -28,7 +28,6 @@ internal class CssStyleDiagnostics(
     val path: List<Int>,
     val properties: Set<CssProperty>,
     val source: StyledElementSource? = StyledElementSource.Document,
-    val disableFixedFrame: Boolean = false,
     val report: (CssStyleTrace) -> Unit,
 ) {
     fun matches(path: List<Int>, source: StyledElementSource?): Boolean = this.path == path && this.source == source
@@ -39,7 +38,7 @@ internal class CssStyleDiagnostics(
             val winner = cascade.traceWinner(property, logical)
             val declaration = cascade.winner(property, logical)
             val value = effective.read(property)
-            val decision = decision(property, winner, declaration, computed, text, reader, value)
+            val decision = decision(property, declaration, computed, text, reader, value)
             val parent = if (decision == CssStyleDecision.Inherited) {
                 if (source == StyledElementSource.Document) path.dropLast(1) else path
             } else null
@@ -48,15 +47,13 @@ internal class CssStyleDiagnostics(
     }
 
     private fun decision(
-        property: CssProperty, winner: CssWinningDeclaration?, declaration: CssDeclaration?,
+        property: CssProperty, declaration: CssDeclaration?,
         computed: CssStyle, text: CssReaderTextStyle?, reader: CssReaderStyle?, effective: Any?,
     ): CssStyleDecision = when {
-        property == LineHeight && text?.overrideHeight != null -> CssStyleDecision.ReaderLineHeight
         property in listOf(MarginTop, MarginBottom) && text?.style?.read(property) != computed.read(property) &&
             text != null -> CssStyleDecision.ReaderParagraphSpacing
         effective != computed.read(property) && text != null &&
             (property != LineHeight || text.localLineHeight != null) -> CssStyleDecision.ReaderCompatibility
-        declaration != winner?.resolved -> if (property == Height) CssStyleDecision.FixedFrameHeight else CssStyleDecision.ReadingScale
         declaration.inherits(property) && (source != StyledElementSource.Document || path.isNotEmpty()) -> CssStyleDecision.Inherited
         declaration.inherits(property) && (property == FontSize && reader?.fontSize != null ||
             property == LineHeight && reader?.lineHeightMultiplier != null) -> CssStyleDecision.ReadingBase

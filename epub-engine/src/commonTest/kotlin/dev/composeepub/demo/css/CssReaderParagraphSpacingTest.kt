@@ -21,9 +21,9 @@ class CssReaderParagraphSpacingTest {
                 val body = styleChapter(chapter, reader).element(0)
                 for (index in nodes.indices) {
                     val paragraph = body.element(index)
-                    assertEquals(21f, paragraph.style.fontSize)
-                    assertEquals(if (align == "left") 42f else 30f, paragraph.style.lineHeight)
-                    val margin = if (align == "left") 10f else 4.5f
+                    assertEquals(14f, paragraph.style.fontSize)
+                    assertEquals(20f, paragraph.style.lineHeight)
+                    val margin = 3f
                     assertMargins(paragraph, margin, margin)
                 }
             }
@@ -31,13 +31,13 @@ class CssReaderParagraphSpacingTest {
     }
 
     @Test
-    fun `未指定阅读段距保留作者值且零到四十均真实覆盖上下侧`() {
+    fun `阅读段距仅补足作者未声明的边距`() {
         for (spacing in listOf(null, 0f, 10f, 40f)) {
             val style = styled("p { margin: 23px 7px 31px 9px; padding: 2px; border: 1px solid; }",
                 node("p", EpubText("普通完整正文需要保留自己的横向内边距和边框。".repeat(2))),
                 spacing = spacing).element(0).style
-            assertEquals(CssLength(spacing ?: 23f), style.margin.top)
-            assertEquals(CssLength(spacing ?: 31f), style.margin.bottom)
+            assertEquals(CssLength(23f), style.margin.top)
+            assertEquals(CssLength(31f), style.margin.bottom)
             assertEquals(CssLength(7f), style.margin.right)
             assertEquals(CssLength(9f), style.margin.left)
             assertEquals(CssLength(2f), style.padding.top)
@@ -46,7 +46,7 @@ class CssReaderParagraphSpacingTest {
     }
 
     @Test
-    fun `祖先限定是正文基准而目标限定和内联只保留声明侧`() {
+    fun `祖先选择器和内联声明按正常优先级生效`() {
         val body = styled("""
             p { margin: 23px 0 31px; }
             .wrapper p { margin-bottom: 29px; }
@@ -57,11 +57,11 @@ class CssReaderParagraphSpacingTest {
             text(mapOf("data-local" to "")), text(mapOf("style" to "margin-top: 8px")),
             text(mapOf("style" to "margin: -3px 9px 4px 6px")),
             attributes = mapOf("class" to "wrapper"))).element(0)
-        assertMargins(body.element(0), 10f, 10f)
-        assertMargins(body.element(1), 3f, 10f)
-        assertMargins(body.element(2), 10f, 4f)
-        assertMargins(body.element(3), 5f, 10f)
-        assertMargins(body.element(4), 8f, 10f)
+        assertMargins(body.element(0), 23f, 29f)
+        assertMargins(body.element(1), 3f, 29f)
+        assertMargins(body.element(2), 23f, 4f)
+        assertMargins(body.element(3), 5f, 29f)
+        assertMargins(body.element(4), 8f, 29f)
         assertMargins(body.element(5), -3f, 4f)
         assertEquals(CssLength(6f), body.element(5).style.margin.left)
     }
@@ -73,7 +73,7 @@ class CssReaderParagraphSpacingTest {
         }
         val body = styled(":where(.wrapper) p { margin-top: 3px; }",
             node("div", text(), attributes = mapOf("class" to "wrapper")))
-        assertMargins(body.element(0).element(0), 10f, 10f)
+        assertMargins(body.element(0).element(0), 3f, 10f)
     }
 
     @Test
@@ -86,9 +86,9 @@ class CssReaderParagraphSpacingTest {
             .bottom { margin-block-end: 6px !important; }
         """, text(mapOf("class" to "lost")), text(mapOf("class" to "won")),
             text(mapOf("class" to "logical-lost bottom")))
-        assertMargins(body.element(0), 10f, 10f)
-        assertMargins(body.element(1), 4f, 10f)
-        assertMargins(body.element(2), 10f, 6f)
+        assertMargins(body.element(0), 27f, 28f)
+        assertMargins(body.element(1), 4f, 28f)
+        assertMargins(body.element(2), 27f, 6f)
     }
 
     @Test
@@ -101,9 +101,9 @@ class CssReaderParagraphSpacingTest {
                 .physical { margin-inline-end: 8px !important; margin-top: 9px; }
             """, text(mapOf("class" to "start")), text(mapOf("class" to "end")),
                 text(mapOf("class" to "physical")))
-            assertMargins(body.element(0), 10f, 5f)
-            assertMargins(body.element(1), 6f, 10f)
-            assertMargins(body.element(2), 8f, 10f)
+            assertMargins(body.element(0), 21f, 5f)
+            assertMargins(body.element(1), 6f, 21f)
+            assertMargins(body.element(2), 8f, 21f)
             assertEquals(CssLength(21f), body.element(0).style.margin.left)
         }
     }
@@ -124,15 +124,15 @@ class CssReaderParagraphSpacingTest {
     }
 
     @Test
-    fun `含块容器仅自身豁免而后代正文正常覆盖拆分行内片段豁免`() {
+    fun `块容器和后代段落都保留作者边距`() {
         val body = styled("body, div, p { margin: 20px; }",
             node("div", EpubText("块前"), text(), EpubText("块后")),
             node("span", text()), text())
         assertMargins(body, 20f, 20f)
         assertMargins(body.element(0), 20f, 20f)
-        assertMargins(body.element(0).element(1), 10f, 10f)
+        assertMargins(body.element(0).element(1), 20f, 20f)
         assertMargins(body.element(1).element(0), 20f, 20f)
-        assertMargins(body.element(2), 10f, 10f)
+        assertMargins(body.element(2), 20f, 20f)
     }
 
     @Test
@@ -143,10 +143,10 @@ class CssReaderParagraphSpacingTest {
             p::before { content: '前'; margin: 3px; }
         """, text(mapOf("class" to "local")), fontSize = 20f)
         val paragraph = body.element(0)
-        assertMargins(paragraph, 30f, 10f)
+        assertMargins(paragraph, 30f, 15f)
         assertEquals(CssLength(15f), paragraph.style.margin.left)
         assertEquals(StyledElementSource.Before, paragraph.element(0).source)
-        assertMargins(paragraph.element(0), 3.75f, 3.75f)
+        assertMargins(paragraph.element(0), 3f, 3f)
     }
 
     private fun assertMargins(element: StyledElement, top: Float, bottom: Float) {

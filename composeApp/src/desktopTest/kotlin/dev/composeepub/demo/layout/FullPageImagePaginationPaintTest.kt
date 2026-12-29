@@ -54,7 +54,7 @@ class FullPageImagePaginationPaintTest {
     fun `正式分页的contain仍等比居中显示整张图片`() {
         val viewportWidth = 11
         val viewportHeight = 8
-        val page = paginate(chapter(), viewportWidth, viewportHeight).single()
+        val page = paginate(chapter("duokan-page-fitwindow"), viewportWidth, viewportHeight).single()
         val image = page.images.single()
         val expectedDrawRect = containRect(bitmap.width, bitmap.height, viewportWidth, viewportHeight)
 

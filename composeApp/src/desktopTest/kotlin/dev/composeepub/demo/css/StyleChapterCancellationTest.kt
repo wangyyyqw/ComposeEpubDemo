@@ -90,15 +90,15 @@ class StyleChapterCancellationTest {
     }
 
     @Test
-    fun `长保留换行文本在阅读后段InlineFlow字符扫描中取消`() {
+    fun `长保留换行文本避免重复扫描且取消后可重试`() {
         val text = "A😀".repeat(4096) + "\n尾"
         withEpubBook(styleEntries("<p style='white-space:pre-wrap'>$text</p>")) { book ->
             val chapter = book.loadChapter(0)
             val reader = CssReaderStyle(fontSize = 20f, paragraphSpacing = 8f)
             val authorWork = measuredWork(chapter, null, book::readResource)
             val readerWork = measuredWork(chapter, reader, book::readResource)
-            val limit = authorWork + text.length / 2
-            assertTrue(limit < readerWork, "阅读后段必须真实进入长文本换行扫描")
+            val limit = readerWork - 1
+            assertTrue(readerWork - authorWork < text.length, "阅读样式不应按字数扫描段落")
             val expected = prepareChapterStyles(chapter, readerStyle = reader, loadResource = book::readResource)
             cancelAndRetry(chapter, reader, book::readResource, expected, listOf(limit))
         }

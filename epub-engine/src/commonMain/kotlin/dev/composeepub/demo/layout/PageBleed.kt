@@ -3,40 +3,15 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssBleed
-import dev.composeepub.demo.css.CssFloat
-import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.defaultBleed
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.StyledElement
-import dev.composeepub.demo.css.StyledText
 import kotlin.math.abs
 
 internal val noBleed = defaultBleed
 internal val allEdges = CssBleed(left = true, right = true, top = true, bottom = true)
 internal val bannerEdges = CssBleed(left = true, right = true, top = true)
-
-/** 仅独立且实际铺满正文的封面盒可以隐式扩展。普通卡片和多页长盒保留原框。 */
-internal fun StyledElement.coverSurface(): StyledElement? {
-    val body = if (tag == "body") this else children.filterIsInstance<StyledElement>().firstOrNull { it.tag == "body" }
-    if (body == null || body.children.any { it is StyledText && it.text.isNotBlank() }) return null
-    val child = body.children.filterIsInstance<StyledElement>().singleOrNull() ?: return null
-    val style = child.style
-    if (child.isImage() || style.height == null || style.backgroundImageUrl == null ||
-        style.backgroundSize != CssBackgroundSize.Cover ||
-        style.position in setOf(CssPosition.Fixed, CssPosition.Absolute) || style.float != CssFloat.None ||
-        style.hasBorderRadius || style.transforms.isNotEmpty() || style.clipPath != null) return null
-    return child
-}
-
-/** 章首通栏标题仅补齐纯色背景上方的纸面留白，不改变文字、命中范围和滚动片段。 */
-internal fun PageBand.backgroundRect(rect: Rect, whole: Boolean): Rect {
-    if (!openingHeading || !whole || rect.top >= 0f || rect.top <= paper.top ||
-        rect.left > paper.left || rect.right < paper.right || margin.top.resolve(paper.width) >= 0f ||
-        margin.left.resolve(paper.width) >= 0f || margin.right.resolve(paper.width) >= 0f) return rect
-    return if (hasPlainBackdrop) rect.copy(top = paper.top) else rect
-}
 
 private val PageBand.hasPlainBackdrop: Boolean
     get() = color?.alpha == 1f && gradient == null && backgroundImage == null && backgroundBox == null &&
@@ -46,16 +21,13 @@ private val PageBand.hasPlainBackdrop: Boolean
 
 /** 正文图可能在分页后才解码，按实际贴边范围判断，不依赖位图或透明通道。 */
 internal fun PageBand.canExtendBehindBanner(image: Rect, viewportWidth: Int): Boolean =
-    hasPlainBackdrop && !clipOverflow && !backgroundBleed.any &&
+    hasPlainBackdrop && !clipOverflow && !bleed.any &&
         left <= .01f && left + width >= viewportWidth - .01f &&
         image.top <= paper.top + .01f && image.left <= paper.left + .01f && image.right >= paper.right - .01f
 
 internal fun PageBand.decorationBleed(
-    rect: Rect, width: Int, height: Int, whole: Boolean, bleed: CssBleed = this.bleed,
+    rect: Rect, width: Int,
 ): CssBleed {
-    if (cover && whole && margin == CssInsets() &&
-        abs(rect.width - width) < .01f && abs(rect.height - height) < .01f
-    ) return allEdges
     if (!bleed.any || bleed == allEdges) return bleed
     // 页中装饰不得向上覆盖前文。下出血跟随正文流，不延伸到纸面底部。
     val sides = bleed.atSides(rect.left - margin.left.resolve(width.toFloat()),
@@ -102,7 +74,7 @@ internal fun StyledElement.imageBleed(ancestor: CssBleed): CssBleed = when {
     else -> ancestor
 }
 
-internal val ReaderPage.contentBounds get() = openingPaper ?: Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
+internal val ReaderPage.contentBounds get() = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
 
 /** 只放宽当前元素声明的方向，避免同页负边距和文字一起越出正文。 */
 internal inline fun ReaderPage.clipContent(

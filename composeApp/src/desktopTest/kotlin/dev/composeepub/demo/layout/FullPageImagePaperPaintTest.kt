@@ -77,8 +77,8 @@ class FullPageImagePaperPaintTest {
             check(ImageIO.write(original, "jpeg", output))
             output.toByteArray()
         }
-        fun checkSize(body: String, width: Int, expected: IntSize) {
-            val entries = displayBoxEntries(DisplayBoxBookSpec(body)) + ("OPS/picture.jpg" to bytes)
+        fun checkSize(body: String, width: Int, expected: IntSize, flags: String = "") {
+            val entries = displayBoxEntries(DisplayBoxBookSpec(body, flags = flags)) + ("OPS/picture.jpg" to bytes)
             withEpubBook(entries) { book ->
                 val image = pages(book, 0, IntSize(width, 500)).single().images.single()
                 val bitmap = assertNotNull(image.bitmap)
@@ -86,13 +86,14 @@ class FullPageImagePaperPaintTest {
             }
         }
         val picture = "<img src='picture.jpg'/>"
-        checkSize(picture, 117, IntSize(351, 263))
+        checkSize(picture, 117, IntSize(351, 263), "duokan-page-fullscreen")
+        checkSize(picture, 117, IntSize(400, 300))
         checkSize(picture, 150, IntSize(400, 300))
         checkSize("<p>正文</p>$picture", 117, IntSize(400, 300))
     }
 
     @Test
-    fun `正式ZIP的cover与左右spread及冲突居中和fitwindow与automatic及fixed按整纸fit绘制`() {
+    fun `正式ZIP的cover与左右spread及冲突居中和fitwindow及fixed按整纸fit绘制`() {
         for (spec in listOf(
             FitSpec("duokan-page-fullscreen"),
             FitSpec("duokan-page-fullscreen-spread-left", alignment = FullPageImageAlignment.Left),
@@ -100,7 +101,6 @@ class FullPageImagePaperPaintTest {
             FitSpec("duokan-page-fullscreen-spread-left duokan-page-fullscreen-spread-right"),
             FitSpec("duokan-page-fitwindow", contain = true),
             FitSpec("duokan-page-fullscreen duokan-page-fitwindow", contain = true),
-            FitSpec(contain = true),
             FitSpec(layout = "fixed-page", contain = true),
             FitSpec("duokan-page-fullscreen-spread-right", layout = "fixed-page", alignment = FullPageImageAlignment.Right),
         )) {
@@ -206,7 +206,7 @@ class FullPageImagePaperPaintTest {
                 val page = pages(book, 0, IntSize(70, 60)).single()
                 val image = page.images.single()
                 assertNull(image.bitmap)
-                if (spec.layout == null) {
+                if (spec.properties.isNotBlank()) {
                     assertNotNull(image.fullPagePaint)
                     assertFalse(image.drawMissingPlaceholder)
                     val actual = paint(page, IntSize(110, 100), 1f, Offset(20f, 20f))
@@ -221,7 +221,7 @@ class FullPageImagePaperPaintTest {
 
     @Test
     fun `滚动复制保留整页载荷和来源且零inset绘制使用内容切片范围`() {
-        withEpubBook(entries(FitSpec(contain = true))) { book ->
+        withEpubBook(entries(FitSpec("duokan-page-fitwindow", contain = true))) { book ->
             val original = pages(book, 0, IntSize(70, 60)).single()
             val segment = ScrollChapterLayout.fromPages(0, listOf(original)).segments.single()
             val content = segment.content

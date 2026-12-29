@@ -26,7 +26,7 @@ class PageBackgroundViewportBleedTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
-    fun `半透明整屏正文底跨页后在页中结束仍铺满整纸`() {
+    fun `半透明正文背景跨页时不越出版心`() {
         // 两层 #FFD9D9D9 依次叠在白纸上：rgb(255, 218, 218)。
         val css = "html,body{margin:0;padding:0;width:100%;height:100%;background:#FFD9D9D9}" +
             "p{margin:0;font-size:18px;line-height:24px}"
@@ -34,16 +34,16 @@ class PageBackgroundViewportBleedTest {
         val pages = pages(css, body)
         assertTrue(pages.size >= 2, "正文应溢出到第二页，实际 ${pages.size} 页")
         for (page in pages) {
-            assertEquals(allEdges, page.backgrounds.first().bleed, "整屏正文底应铺满整纸")
+            assertEquals(noBleed, page.backgrounds.first().bleed)
             pixels(page) { color ->
-                // 纸面四边、正文区空白和页尾空白都应是同一合成底色。
-                for (x in listOf(2, 5, 80, 114, 117)) for (y in listOf(2, 10, 25, 120, 145, 157)) {
-                    assertEquals(0xFFFFDADA.toInt(), color(x, y), "($x,$y) 应保持两层合成底色")
+                val rootColor = color(2, 2)
+                for (x in listOf(2, 5, 114, 117)) for (y in listOf(2, 10, 25, 120, 145, 157)) {
+                    assertEquals(rootColor, color(x, y), "纸面边距只能显示根背景")
                 }
+                assertEquals(0xFFFFDADA.toInt(), color(80, 25), "正文范围内保留两层合成底色")
             }
         }
-        // 第二页正文在视口内提前结束，页尾空白仍应是同一底色而非回退到单层根背景。
-        pixels(pages[1]) { color -> assertEquals(0xFFFFDADA.toInt(), color(80, 120)) }
+        pixels(pages[1]) { color -> assertEquals(color(2, 2), color(80, 120)) }
     }
 
     @Test

@@ -165,12 +165,16 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 
 从现在起，每次适配 EPUB 样式，都要在同一次变更中记录对应的 CSS 和 HTML，重新生成《EPUB 样式适配回归》并复查新增章节。以前的适配不回填。
 
-标准 HTML 和 CSS 以相同视口、字号和字体下的 Chrome 渲染为准。只对多看专有扩展做兼容处理，不按书名、类名或页面内容识别版式。阅读器的安全区和状态栏由宿主管理，对照时单独记录安全区高度。
+普通章节以相同版心、根字号、行高和字体下的 Chrome 为对照。阅读器先扣除安全区、页眉页脚和阅读边距，再将正文视口交给排版引擎。阅读信息只由阅读设置控制。根背景可以覆盖纸面，背景的固定定位、尺寸和是否加载成功都不改变正文宽度。百分比上下外边距按包含块宽度计算。
+
+- 阅读字号、行高和段距提供缺省值。作者的固定像素保持原值，百分比、em、rem 和 calc() 按层叠结果计算。内容超出版心时按正常规则分页。
+- 文件名、图像比例、标题层级、字数、卡片结构、封面元数据与同目录的窄图都不指定版式。普通 SVG、连续图片及 Flex 项遵循各自的 CSS 盒模型。
+- 仅按显式声明启用扩展。多看保留出血、图集、音频、全屏与窗口适配。只有多看全屏参与窄版选择。EPUB 全书版式读取 `rendition:layout`，书脊项的 `rendition:layout-pre-paginated` 或 `rendition:layout-reflowable` 优先。固定版沿用已有单图绘制能力，复杂固定版仍有局限。参见 [EPUB 3.3 版式声明](https://www.w3.org/TR/epub-33/#layout)。
 
 1. 在 [tools/epub_styles](tools/epub_styles) 中按顺序新增一对同名文件，例如 `001-标题居中.css` 和 `001-标题居中.html`。从 `001` 开始，每种独立场景一个三位编号。`000` 是使用说明，不计入适配记录。
 2. CSS 保留复现所需的选择器、声明顺序和媒体条件。HTML 写符合 XHTML 语法的正文片段，保留必要的祖先结构、类名和行内样式，用原创短文替换原书内容。涉及整页选择器时可保留完整的 `<body>` 元素。在片段开头用 HTML 注释写明复现条件和预期效果。
 3. 将原创 PNG 和静音 M4A 放在与记录同名的目录中，HTML 用 `Images/文件名.png` 和 `Audio/文件名.m4a` 引用。全书唯一的 `cover.png` 会标为 OPF 封面，`cover~slim.png` 只作为候选资源打包。CSS 引用 `Fonts/probe.ttf` 可使用项目自制的多边形字形。
-4. 在仓库根目录运行以下命令。[生成脚本](tools/build_style_epub.py) 按编号把全部记录合入一本 EPUB，每条记录有独立的章节、样式表和目录入口。缺少配对文件、内容为空或编号重复时生成失败。
+4. 在仓库根目录运行以下命令。[生成脚本](tools/build_style_epub.py) 按编号把全部记录合入一本 EPUB，每条记录有独立的章节、样式表和目录入口。需要声明书脊版式时，在同名 `.properties` 文件中写入 OPF 的 `itemref` 属性值。缺少配对文件、内容为空或编号重复时生成失败。
 
 ```sh
 python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date +%Y%m%d-%H%M%S).epub"
@@ -184,27 +188,30 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 002 | 图文表格自动列宽与分页 · [CSS](tools/epub_styles/002-图文表格自动列宽与分页.css) · [HTML](tools/epub_styles/002-图文表格自动列宽与分页.html) | 按图片原宽参与自动分列，图像等比缩放。能在新页放下的图文行整体换页，图框完整。 |
 | 003 | 制作信息跨页与字体回退 · [CSS](tools/epub_styles/003-制作信息跨页与字体回退.css) · [HTML](tools/epub_styles/003-制作信息跨页与字体回退.html) | 封面等比铺满内容宽，跨页时上下内边距只留在首尾，作者完整留在第一页。缺少 Songti 时正文按字体栈回退到无衬线。 |
 | 004 | 标题行内脚注图标 · [CSS](tools/epub_styles/004-标题行内脚注图标.css) · [HTML](tools/epub_styles/004-标题行内脚注图标.html) | 图标内的不换行空格保留原文位置，不撑高 1em 图标。与空标签对照，标题框等高。 |
-| 005 | 全屏封面与窄版选图 · [CSS](tools/epub_styles/005-全屏封面与窄版选图.css) · [HTML](tools/epub_styles/005-全屏封面与窄版选图.html) | 书架显示蓝色原图。无全屏标记的独立 SVG 封面自动选中橙色窄版，铺满整屏，四角标记完整。 |
+| 005 | 全屏封面与窄版选图 · [CSS](tools/epub_styles/005-全屏封面与窄版选图.css) · [HTML](tools/epub_styles/005-全屏封面与窄版选图.html) | 书架与正文都使用蓝色原图。OPF 的 cover-image 只标识资源，同目录橙色窄版留给 027 对照。 |
 | 006 | 跨页书籍卡片 · [CSS](tools/epub_styles/006-跨页书籍卡片.css) · [HTML](tools/epub_styles/006-跨页书籍卡片.html) | 364 × 500，字号 20。卡片两页水平居中，侧影连续且页缝无暗边。封面宽度为内容区的 40%，等比缩放并保留圆角。手写字体缺失时汉字回退到应用宋体。 |
-| 007 | Flex 单页书籍卡片 · [CSS](tools/epub_styles/007-Flex单页书籍卡片.css) · [HTML](tools/epub_styles/007-Flex单页书籍卡片.html) | 364 × 715，阅读字号 16、20、21。双轴居中的 Flex 容器及后代保留作者的固定像素值，标题 24px、内边距 20px，标签同行，简介和页脚在同一页。封面宽 40%，高度按原图比例计算。 |
-| 008 | SVG 独立封面 · [CSS](tools/epub_styles/008-SVG独立封面.css) · [HTML](tools/epub_styles/008-SVG独立封面.html) | 外层 SVG 使用 `preserveAspectRatio="none"`，单图匹配 OPF 封面时进入整页布局。合集复用 005 的封面，显示橙色窄版。无窄版且屏幕比例差异较大时，前景按可容纳尺寸的 85% 等比居中，模糊背景铺满屏幕。 |
-| 009 | 单图扉页 · [CSS](tools/epub_styles/009-单图扉页.css) · [HTML](tools/epub_styles/009-单图扉页.html) | 无正文的独立大图按整屏等比居中，阅读字号 16、20、24 下尺寸一致，不叠加正文页边距和作者的 5pt 外边距。原图两边均至少 600px，宽高比为 0.5～0.9。缩略图、图文混排、连续扫描页保留原排版。 |
-| 010 | 块级书籍简介卡片 · [CSS](tools/epub_styles/010-块级书籍简介卡片.css) · [HTML](tools/epub_styles/010-块级书籍简介卡片.html) | 364 × 715、阅读字号 16、20、21 时完整显示一页。独立简介页不叠加 body 固定上下内边距，百分比内边距保留。标题 32px、简介 17px，封面按两层 70% 宽度等比缩放。高度 500 时只在首尾闭合圆角，页缝保留侧边，显式 `box-decoration-break: clone` 仍逐页闭合。 |
-| 011 | 全屏背景卷首页 · [CSS](tools/epub_styles/011-全屏背景卷首页.css) · [HTML](tools/epub_styles/011-全屏背景卷首页.html) | 384 × 853、字号 20。固定底图按 `cover` 等比铺满，独立标题框按 `contain` 居中，保留注音、1.1em 标题和 0.6em 副标题。副标题同行，点状分隔线高 1px，隐藏阅读页脚。带后续正文的章节沿用正文区域。 |
-| 012 | 标题包裹的独立封面 · [CSS](tools/epub_styles/012-标题包裹的独立封面.css) · [HTML](tools/epub_styles/012-标题包裹的独立封面.html) | 首章 `h1` 至 `h6` 内仅有 `alt="封面"` 的竖图时，即使图片小于 600px、路径与 OPF 封面不同，也按独立封面显示。合集第 012 章用 `h1 class="cover"` 标记分册封面。384 × 853 下背景铺满，前景宽度为整纸的 85%，等比居中，无标题留白和阅读页脚。含图注或链接时保留正文排版。 |
+| 007 | Flex 单页书籍卡片 · [CSS](tools/epub_styles/007-Flex单页书籍卡片.css) · [HTML](tools/epub_styles/007-Flex单页书籍卡片.html) | Flex 按版心可用空间布局。标题 24px、内边距 20px 不随阅读字号缩放，封面宽 40%，高度按原图比例计算。 |
+| 008 | SVG 独立封面 · [CSS](tools/epub_styles/008-SVG独立封面.css) · [HTML](tools/epub_styles/008-SVG独立封面.html) | 复用 005 的封面。SVG 的视框和 preserveAspectRatio 参与普通布局，不换图、不添加模糊衬底。 |
+| 009 | 单图扉页 · [CSS](tools/epub_styles/009-单图扉页.css) · [HTML](tools/epub_styles/009-单图扉页.html) | 保留正文边距与作者的 5pt 外边距。图片按包含块宽度等比显示，图像尺寸和长宽比不触发整页。 |
+| 010 | 块级书籍简介卡片 · [CSS](tools/epub_styles/010-块级书籍简介卡片.css) · [HTML](tools/epub_styles/010-块级书籍简介卡片.html) | 保留 body 上下内边距和自动左右外边距，标题 32px、简介 17px。按可用高度分页，分片遵循作者的 box-decoration-break。 |
+| 011 | 全屏背景卷首页 · [CSS](tools/epub_styles/011-全屏背景卷首页.css) · [HTML](tools/epub_styles/011-全屏背景卷首页.html) | 根背景按 cover 覆盖纸面。标题框按版心布局，保留注音、1.1em 标题、0.6em 副标题及 1px 分隔线。 |
+| 012 | 标题包裹的独立封面 · [CSS](tools/epub_styles/012-标题包裹的独立封面.css) · [HTML](tools/epub_styles/012-标题包裹的独立封面.html) | 保留 h1 的盒模型。封面类名、替代文字和图片路径都不改变图片的版式或阅读信息。 |
 | 013 | 透明头图出血与引文字体 · [CSS](tools/epub_styles/013-透明头图出血与引文字体.css) · [HTML](tools/epub_styles/013-透明头图出血与引文字体.html) | `qrbleed: left top right` 沿用多看三边出血规则。纸宽 384px 时，720 × 254 透明图等比显示为 384 × 135.5px，纯色背景贴顶、贴左右，底边随引文结束。文字保留版心和 2em 缩进，优先使用书内楷体，缺失时按作者字体顺序回退。 |
-| 014 | 全屏背景书籍简介 · [CSS](tools/epub_styles/014-全屏背景书籍简介.css) · [HTML](tools/epub_styles/014-全屏背景书籍简介.html) | 384 × 853、字号 20、正文行高 1.6 倍。固定底图和遮罩铺到四角，单张 Flex 简介卡片整屏居中，隐藏阅读状态栏。作者与信息表使用字体自然行高，标题与简介保留 1.1 倍行高，封面按可用宽度等比显示。生成时嵌入 33 MiB 自制测试字体，观察评级“甲”的多边形字形。清单内字体单项限额 64 MiB，普通资源仍为 32 MiB。 |
-| 015 | 连续图片独立扉页 · [CSS](tools/epub_styles/015-连续图片独立扉页.css) · [HTML](tools/epub_styles/015-连续图片独立扉页.html) | 同章仅有连续通栏图块，每块一张宽度为 100% 的竖图。每张图两边均至少 600px、宽高比 0.5～0.9 时，各占一页并按整屏等比居中，不叠加阅读页边距和 1em 外边距，隐藏阅读状态栏。每张图保留独立 CFI。含正文、图注、链接、画廊或尺寸不符的图片时保留原排版。 |
-| 016 | 独立制作信息页 · [CSS](tools/epub_styles/016-独立制作信息页.css) · [HTML](tools/epub_styles/016-独立制作信息页.html) | 384 × 853、阅读字号 20。独立居中卡片含封面、标题和多行左右浮动字段时按整纸排版，隐藏阅读状态栏。仅根字号跟随阅读设置，保留作者字体、行高和间距。标题 28px、信息行 13px，书名与标签同行，底部说明同页。封面宽为卡片内容的 65%，保持 428∶616。含后续正文时保留正常分页。 |
+| 014 | 全屏背景书籍简介 · [CSS](tools/epub_styles/014-全屏背景书籍简介.css) · [HTML](tools/epub_styles/014-全屏背景书籍简介.html) | 根背景与局部遮罩分别按画布和元素盒绘制。Flex 在版心布局，保留作者 1.1 倍行高、图片比例及 33 MiB 测试字体的“甲”字形。 |
+| 015 | 连续图片独立扉页 · [CSS](tools/epub_styles/015-连续图片独立扉页.css) · [HTML](tools/epub_styles/015-连续图片独立扉页.html) | 连续图片按原顺序进入文流，保留 1em 外边距、100% 宽度和各自的 CFI。只在空间不足或作者指定时换页。 |
+| 016 | 独立制作信息页 · [CSS](tools/epub_styles/016-独立制作信息页.css) · [HTML](tools/epub_styles/016-独立制作信息页.html) | 浮动字段按卡片可用宽度换行。标题 28px、信息行 13px，封面宽为卡片内容的 65%，保持 428∶616。 |
 | 017 | 竖排双语连续分栏 · [CSS](tools/epub_styles/017-竖排双语连续分栏.css) · [HTML](tools/epub_styles/017-竖排双语连续分栏.html) | 版心 364 × 715、字号 20。正文 `vertical-rl` 每栏宽 35px，原文在右，译文向左接排，整列跨页。保留作者字体、注音和竖排标点。译文 `rgba(var(--rgb), calc(var(--opacity) * 1%))` 为 12% 的淡粉色，圆角 4px、内边距 12px、上下外边距 8px。翻页优先使用书脊方向，未指定时整页竖排向右滑看下一页。 |
-| 018 | SVG 独立内封 · [CSS](tools/epub_styles/018-SVG独立内封.css) · [HTML](tools/epub_styles/018-SVG独立内封.html) | 非 OPF 封面的单图页，SVG 宽 100%，`image` 完整覆盖 `viewBox`，按 `xMidYMid meet` 等比居中。原图两边均至少 600px、宽高比 0.5～0.9 时按整屏适配，不叠加正文边距或阅读状态栏。样例复用 006 的竖图，竖屏宽度随屏幕变化，横屏按高度限制。带图注、局部偏移、裁切或连续扫描章保留原排版。 |
-| 019 | Flex 独立献词页 · [CSS](tools/epub_styles/019-Flex独立献词页.css) · [HTML](tools/epub_styles/019-Flex独立献词页.html) | 整纸 384 × 853，字号 20px。两段各一行，自动宽度含 2em 首行缩进，分别为 180px、260px。上下各 0.5em 外边距，段间相隔 1em。空标题和段落作为整体居中，隐藏阅读状态栏。书内缺少指定的汉仪旗黑时回退到系统黑体。 |
-| 020 | 固定背景内容介绍 · [CSS](tools/epub_styles/020-固定背景内容介绍.css) · [HTML](tools/epub_styles/020-固定背景内容介绍.html) | 384 × 853、字号 20px。缺图时保持白底，头图父行高 26px，空标题的换行和带内边距的空行内盒均占位，保留三个空段。红色引文按整纸宽度排成 14 字和 8 字两行，保留 2em 首行缩进，不显示阅读状态栏。样书使用原创文字和后备字体，原书复核内嵌字体。 |
+| 018 | SVG 独立内封 · [CSS](tools/epub_styles/018-SVG独立内封.css) · [HTML](tools/epub_styles/018-SVG独立内封.html) | SVG 使用包含块宽度及原始 viewBox，按 xMidYMid meet 等比居中，保留正文边距。 |
+| 019 | Flex 独立献词页 · [CSS](tools/epub_styles/019-Flex独立献词页.css) · [HTML](tools/epub_styles/019-Flex独立献词页.html) | 居中范围为版心，保留 2em 缩进和上下各 0.5em 外边距。增减文字或包裹空样式 span 不改变布局规则。 |
+| 020 | 固定背景内容介绍 · [CSS](tools/epub_styles/020-固定背景内容介绍.css) · [HTML](tools/epub_styles/020-固定背景内容介绍.html) | 原样保留缺失的 fly.png 和 ss.jpg、空段及行内元素。引文按版心宽度换行，保留 2em 缩进，不补造装饰行。 |
 | 021 | 逐字粗体标题与上标链接 · [CSS](tools/epub_styles/021-逐字粗体标题与上标链接.css) · [HTML](tools/epub_styles/021-逐字粗体标题与上标链接.html) | 版心 364 × 715、字号 20px。整段逐字加粗的部标题、副标题为 19px，居中注号 15px，章标题 17px。苹方缺失时系统黑体以半粗显示粗体。正文随设置缩放，上标链接默认蓝色带下划线，作者可改色或取消下划线。 |
-| 022 | 独立横向 Flex 简介卡片 · [CSS](tools/epub_styles/022-独立横向Flex简介卡片.css) · [HTML](tools/epub_styles/022-独立横向Flex简介卡片.html) | 整纸 384 × 853、阅读字号 20px、行高 1.6 倍。无底图的单张卡片在一页内居中，隐藏阅读状态栏。保留作者字体，简介行高 1.3 倍，标题和署名用自然行高。封面含边框宽为内容区的 40%，图像等比缩放。来源前的 12px 内嵌 SVG 书形图标与文字间隔 8px，制作信息和底部圆角完整。 |
+| 022 | 独立横向 Flex 简介卡片 · [CSS](tools/epub_styles/022-独立横向Flex简介卡片.css) · [HTML](tools/epub_styles/022-独立横向Flex简介卡片.html) | 横向 Flex 按版心布局，简介行高 1.3 倍。封面含边框宽为内容区的 40%，等比缩放。保留 12px 书形图标及 8px 间距。 |
 | 023 | 独立图集与多看音频 · [CSS](tools/epub_styles/023-独立图集与多看音频.css) · [HTML](tools/epub_styles/023-独立图集与多看音频.html) | 版心 364 × 715、阅读字号 20px、行高 1.6 倍。标题“甲”显示书内多边形字形，`local()` 别名仅作后备。标题上距 19px、行高 26px。八张图分两行，每张宽 20% 且等比缩放。虚线上下各留 0.5em，保留两枚多看音频图标，样书使用半秒静音。 |
-| 024 | 独立固定背景制作说明 · [CSS](tools/epub_styles/024-独立固定背景制作说明.css) · [HTML](tools/epub_styles/024-独立固定背景制作说明.html) | 整纸 384 × 853、阅读字号 20px。固定湖景等比覆盖整纸，圆月保持正圆，隐藏阅读状态栏。卡片从顶部安全区下沿再留原书的 `0.5em`（10px），不加页眉和正文边距。安全区高 53.33px 时距屏顶 63.33px，无安全区时为 10px。左右分别留 23.84px 和 63.84px，宽 296.32px，保留 28px 圆角、阴影和半透明底色。两种内嵌测试字体的基线不同，13px 双行段落高约 35.8px。 |
-| 025 | 固定背景与百分比外边距 · [CSS](tools/epub_styles/025-固定背景与百分比外边距.css) · [HTML](tools/epub_styles/025-固定背景与百分比外边距.html) | 384 × 853、根字号 20px。固定底图等比覆盖整纸，圆环保持正圆，隐藏阅读状态栏。正文左右各留 1%，段落上下外边距按包含块宽度的 80% 计算。首行行盒距安全区下沿约 301.06px，三行均居中，字号 15px、行高 19.5px，“甲”显示内嵌测试字形。 |
+| 024 | 独立固定背景制作说明 · [CSS](tools/epub_styles/024-独立固定背景制作说明.css) · [HTML](tools/epub_styles/024-独立固定背景制作说明.html) | 版心宽 364px、根字号 20px 时，卡片距版心顶部 10px，左右分别留 23.64px 和 63.64px，宽 276.72px。保留 28px 圆角、内嵌字体和等比覆盖的固定背景。 |
+| 025 | 固定背景与百分比外边距 · [CSS](tools/epub_styles/025-固定背景与百分比外边距.css) · [HTML](tools/epub_styles/025-固定背景与百分比外边距.html) | 版心宽 364px 时，段落上距为 364 × 98% × 80% ≈ 285.38px，从版心顶端量起。根字号 20px 时，三行居中，字号 15px、行高 19.5px，背景圆环保持正圆。 |
+| 026 | 普通文流与标签变化 · [CSS](tools/epub_styles/026-普通文流与标签变化.css) · [HTML](tools/epub_styles/026-普通文流与标签变化.html) | 同一居中 Flex 内，直接文字与包裹 span 的段落等宽等高。相邻粗体标签不改变 18px 字号。40 字与 41 字仅按剩余宽度自然换行。 |
+| 027 | 多看显式全屏 · [CSS](tools/epub_styles/027-多看显式全屏.css) · [HTML](tools/epub_styles/027-多看显式全屏.html) · [书脊](tools/epub_styles/027-多看显式全屏.properties) | 本章 itemref 显式声明 duokan-page-fullscreen。窄竖屏按多看规则选择 005 的橙色窄图，其余章节的原图资源不变。 |
+| 028 | EPUB显式固定版 · [CSS](tools/epub_styles/028-EPUB显式固定版.css) · [HTML](tools/epub_styles/028-EPUB显式固定版.html) · [书脊](tools/epub_styles/028-EPUB显式固定版.properties) | 本章 itemref 显式声明 rendition:layout-pre-paginated。固定版单图等比居中，使用 005 的原图，不启用多看窄版选择。 |
 
 ### 回归与对照采集
 

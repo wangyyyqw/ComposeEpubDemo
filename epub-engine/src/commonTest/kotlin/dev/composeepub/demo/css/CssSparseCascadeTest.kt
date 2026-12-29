@@ -34,8 +34,7 @@ class CssSparseCascadeTest {
 
     @Test
     fun 变量展开回退保留默认样式顺序且追踪未缩放赢家() {
-        val reading = CssReadingDeclarations.from(CssReaderStyle(fontSize = 20f), disableFixedFrame = false)
-        val cascade = CssCascade(reading, "p", trace = true)
+        val cascade = CssCascade("p", trace = true)
         cascade.add(parseCssDeclarations("margin-left:2px;margin-inline-start:3px"), CssOrigin.UserAgent)
         cascade.add(parseCssDeclarations("--rollback:revert;--size:12px;margin-left:var(--rollback);font-size:var(--size)"),
             CssOrigin.Author)
@@ -47,7 +46,7 @@ class CssSparseCascadeTest {
         val size = assertNotNull(cascade.traceWinner(FontSize, null))
         assertEquals("var(--size)", assertIs<CssPendingValue>(size.original.value).text)
         assertEquals(12f, assertIs<CssMeasure>(size.resolved.value).value)
-        assertEquals(15f, assertIs<CssMeasure>(cascade.winner(FontSize)?.value).value)
+        assertEquals(12f, assertIs<CssMeasure>(cascade.winner(FontSize)?.value).value)
     }
 
     @Test
@@ -65,8 +64,8 @@ class CssSparseCascadeTest {
         val reader = CssReaderStyle(fontSize = 20f)
         val body = styleChapter(chapter, reader).children.single() as StyledElement
         val styled = body.children.single() as StyledElement
-        assertEquals(30f, styled.style.firstLine?.style?.fontSize)
-        assertEquals(40f, styled.firstLetterStyle?.fontSize)
+        assertEquals(24f, styled.style.firstLine?.style?.fontSize)
+        assertEquals(32f, styled.firstLetterStyle?.fontSize)
         assertEquals(20f, (styled.children.first() as StyledElement).style.fontSize)
         val current = styled.children.last() as StyledElement
         assertEquals("常态", ((current.children.last() as StyledElement).children.single() as StyledText).text)
@@ -75,7 +74,7 @@ class CssSparseCascadeTest {
         val popup = assertNotNull(prepareFootnotePopupWithCancellation(chapter, listOf(0, 0, 1),
             FootnoteStyleContext(reader, viewport, author), { null }, {})).root
         assertEquals("脚注", (popup.children.single() as StyledText).text)
-        assertEquals(15f, popup.style.fontSize)
+        assertEquals(12f, popup.style.fontSize)
         assertEquals(0xFF008000u, popup.style.color)
     }
 

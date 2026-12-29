@@ -9,7 +9,6 @@ import dev.composeepub.demo.css.CssTransform
 import dev.composeepub.demo.css.CssTransformKind
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.StyledElement
-import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.EpubChapter
@@ -18,6 +17,8 @@ import dev.composeepub.demo.epub.EpubLayoutExtension
 import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.EpubSpineProperties
+import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -25,24 +26,41 @@ import kotlin.test.assertSame
 
 class FullPageImageDecisionTest {
     @Test
-    fun 首章封面替代文字和标题自身的封面标记允许单图标题() {
+    fun 全书固定版与章节覆盖只按书脊声明生效() {
+        for (fixed in listOf(true, false)) {
+            val files = progressBookEntries(List(3) { "<img src='cover.png'/>" }).toMutableMap()
+            val global = if (fixed) "pre-paginated" else "reflowable"
+            files["OPS/book.opf"] = files.getValue("OPS/book.opf").decodeToString()
+                .replace("</metadata>", "<meta property='rendition:layout'>$global</meta></metadata>")
+                .replace("idref=\"chapter1\"", "idref='chapter1' properties='rendition:layout-reflowable'")
+                .replace("idref=\"chapter2\"", "idref='chapter2' properties='rendition:layout-pre-paginated'")
+                .encodeToByteArray()
+            withEpubBook(files) { book ->
+                val modes = List(3) { decision(book.loadChapter(it), root(image()))?.mode }
+                val mode = FullPageImageDecisionMode.FixedLayout
+                assertEquals(listOf(if (fixed) mode else null, null, mode), modes)
+            }
+        }
+    }
+
+    @Test
+    fun 语义标签文件名与替代文字不指定版式() {
         val book = chapter(EpubLayoutType.Reflow).copy(
-            resourcePaths = EpubResourcePaths(listOf("EPUB/book.jpg", "EPUB/art.jpg", "EPUB/cover.jpg"),
-                declaredCoverPath = "EPUB/book.jpg"),
+            resourcePaths = EpubResourcePaths(listOf("EPUB/book.jpg", "EPUB/art.jpg", "EPUB/cover.jpg")),
         )
         val later = book.copy(spineIndex = 1)
         val art = image(attributes = mapOf("src" to "art.jpg", "alt" to "封面"))
         for (tag in listOf("h1", "h2", "h3", "h4", "h5", "h6")) {
             val page = root(element(tag, listOf(art)), element("script"))
-            assertEquals(true, decision(book, page)?.cover)
+            assertNull(decision(book, page))
             assertNull(decision(later, page))
         }
         for (marker in listOf("title" to "第二卷封面", "class" to "chapter front-cover", "id" to "cover",
             "role" to "doc-cover", "epub:type" to "cover")) {
             val page = root(element("h2", listOf(image("art.jpg")), attributes = mapOf(marker)))
-            assertEquals(true, decision(later, page)?.cover)
+            assertNull(decision(later, page))
         }
-        assertEquals(true, decision(later, root(element("h1", listOf(image("book.jpg")))))?.cover)
+        assertNull(decision(later, root(element("h1", listOf(image("book.jpg"))))))
         assertNull(decision(book, root(element("h1", listOf(image("art.jpg"))))))
         assertNull(decision(book, root(element("h1", listOf(image("cover.jpg"))))))
         val hidden = element("h1", display = CssDisplay.None, attributes = mapOf("class" to "cover"))
@@ -53,10 +71,10 @@ class FullPageImageDecisionTest {
     }
 
     @Test
-    fun 仅声明封面的单图外层允许关闭视框比例约束() {
+    fun 单图视框和封面路径均不指定版式() {
         val path = "EPUB/cover.jpg"
-        fun book(cover: String) = chapter(EpubLayoutType.Reflow).copy(
-            resourcePaths = EpubResourcePaths(listOf(path, "EPUB/other.jpg"), declaredCoverPath = cover),
+        val book = chapter(EpubLayoutType.Reflow).copy(
+            resourcePaths = EpubResourcePaths(listOf(path, "EPUB/other.jpg")),
         )
         val attrs = mapOf("width" to "875", "height" to "1263", "xlink:href" to "cover.jpg")
         val image = element("image", attributes = attrs)
@@ -64,10 +82,9 @@ class FullPageImageDecisionTest {
             "width" to "100%", "height" to "100%", "viewBox" to "0 0 875 1263", "preserveAspectRatio" to "none",
         ))
         val page = root(svg(image))
-        assertEquals(true, decision(book(path), page)?.cover)
-        assertNull(decision(book("EPUB/other.jpg"), page))
+        assertNull(decision(book, page))
         for (change in listOf("x" to "12", "preserveAspectRatio" to "none")) {
-            assertNull(decision(book(path), root(svg(image.copy(attributes = attrs + change)))))
+            assertNull(decision(book, root(svg(image.copy(attributes = attrs + change)))))
         }
     }
 
@@ -225,179 +242,25 @@ class FullPageImageDecisionTest {
     }
 
     @Test
-    fun `未标记reflow无约束单图满足自动结构与可见分析`() {
-        val cover = image()
-
-        val decision = decision(chapter(layout = EpubLayoutType.Reflow), root(cover))
-
-        assertSame(cover, decision?.image)
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, decision?.mode)
-        assertEquals(true, decision?.contain)
-        assertEquals(FullPageImageAlignment.Center, decision?.horizontalAlignment)
+    fun 普通单图的尺寸与容器不触发整页() {
+        val chapter = chapter(EpubLayoutType.Reflow)
+        val full = CssLength(100f, CssLengthUnit.Percent)
+        val art = image()
+        for (node in listOf(
+            art, art.copy(style = CssStyle(width = full, height = full, maxWidth = full)),
+            art.copy(attributes = art.attributes + ("width" to "320")),
+            element("div", listOf(art), attributes = mapOf("class" to "duokan-image-gallery")),
+            element("object", attributes = mapOf("data" to "cover.jpg")),
+        )) assertNull(decision(chapter, root(node)))
     }
 
     @Test
-    fun `自动reflow结构首扫包含display none内容并阻止二扫资格`() {
-        val hiddenImage = element(
-            "div",
-            display = CssDisplay.None,
-            children = listOf(image("hidden.jpg")),
-        )
-        val hiddenText = element(
-            "div",
-            display = CssDisplay.None,
-            children = listOf(StyledText("hidden text")),
-        )
-        val hiddenVisibilityText = element(
-            "span",
-            visibility = CssVisibility.Hidden,
-            children = listOf(StyledText("hidden text")),
-        )
-        val chapter = chapter(layout = EpubLayoutType.Reflow)
-
-        assertNull(decision(chapter, root(image(), hiddenImage)))
-        assertNull(decision(chapter, root(image(), hiddenText)))
-        assertNull(decision(chapter, root(image(), hiddenVisibilityText)))
-    }
-
-    @Test
-    fun `冻结解析器省略的非显示HTML节点不参与结构首扫`() {
-        val script = element(
-            "script",
-            children = listOf(image("script.jpg"), StyledText("script text")),
-        )
-
-        val decision = decision(chapter(layout = EpubLayoutType.Reflow), root(image(), script))
-
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, decision?.mode)
-        assertEquals("cover.jpg", decision?.image?.attributes?.get("src"))
-    }
-
-    @Test
-    fun `自动reflow任一非空HTML宽高属性阻止满屏`() {
-        val chapter = chapter(layout = EpubLayoutType.Reflow)
-        val width = image(attributes = mapOf("src" to "cover.jpg", "width" to "320"))
-        val height = image(attributes = mapOf("src" to "cover.jpg", "height" to "200"))
-
-        assertNull(decision(chapter, root(width)))
-        assertNull(decision(chapter, root(height)))
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, decision(
-            chapter,
-            root(image(attributes = mapOf("src" to "cover.jpg", "width" to " "))),
-        )?.mode)
-    }
-
-    @Test
-    fun `自动reflow排除冻结算法中的CSS尺寸margin及transform`() {
-        val chapter = chapter(layout = EpubLayoutType.Reflow)
-        val candidates = listOf(
-            image(style = CssStyle(width = CssLength(320f))),
-            image(style = CssStyle(height = CssLength(200f))),
-            image(style = CssStyle(margin = CssInsets(left = CssLength(8f)))),
-            image(style = CssStyle(maxWidth = CssLength(80f, CssLengthUnit.Percent))),
-            image(style = CssStyle(maxHeight = CssLength(200f))),
-            image(style = CssStyle(transforms = listOf(CssTransform(CssTransformKind.Translate, x = CssLength(1f))))),
-        )
-
-        candidates.forEach { candidate ->
-            assertNull(decision(chapter, root(candidate)))
-        }
-    }
-
-    @Test
-    fun `自动reflow保留100乘100百分比和max-width百分百例外`() {
-        val fullPercent = CssLength(100f, CssLengthUnit.Percent)
-        val cover = image(style = CssStyle(width = fullPercent, height = fullPercent, maxWidth = fullPercent))
-
-        val decision = decision(chapter(layout = EpubLayoutType.Reflow), root(cover))
-
-        assertSame(cover, decision?.image)
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, decision?.mode)
-    }
-
-    @Test
-    fun `百分比margin按视口宽解析且正负相消`() {
-        val percent = CssLengthUnit.Percent
-        val chapter = chapter(layout = EpubLayoutType.Reflow)
-        val cancelling = image(style = CssStyle(margin = CssInsets(
-            top = CssLength(5f, percent),
-            right = CssLength(-10f, percent),
-            bottom = CssLength(-5f, percent),
-            left = CssLength(10f, percent),
-        )))
-        val nonCancelling = image(style = CssStyle(margin = CssInsets(
-            top = CssLength(5f, percent),
-            right = CssLength(-5f, percent),
-            bottom = CssLength(-5f, percent),
-            left = CssLength(10f, percent),
-        )))
-
-        assertEquals(
-            FullPageImageDecisionMode.AutomaticReflow,
-            decision(chapter, root(cancelling), viewportWidth = 200f)?.mode,
-        )
-        assertNull(decision(chapter, root(nonCancelling), viewportWidth = 200f))
-    }
-
-    @Test
-    fun `自动reflow只把block gallery token计为画廊`() {
-        val gallery = element(
-            "div",
-            attributes = mapOf("class" to "frame duokan-image-gallery end"),
-            children = listOf(image()),
-        )
-        val inlineGallery = element(
-            "span",
-            display = CssDisplay.Inline,
-            attributes = mapOf("class" to "duokan-image-gallery"),
-            children = listOf(image()),
-        )
-        val blockStyledInlineTag = inlineGallery.copy(style = CssStyle(display = CssDisplay.Block))
-        val similarlyNamed = element(
-            "div",
-            attributes = mapOf("class" to "duokan-image-galleryish"),
-            children = listOf(image()),
-        )
-        val chapter = chapter(layout = EpubLayoutType.Reflow)
-
-        assertNull(decision(chapter, root(gallery)))
-        assertEquals(
-            FullPageImageDecisionMode.AutomaticReflow,
-            decision(chapter, root(inlineGallery))?.mode,
-        )
-        assertEquals(
-            FullPageImageDecisionMode.AutomaticReflow,
-            decision(chapter, root(blockStyledInlineTag))?.mode,
-        )
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, decision(chapter, root(similarlyNamed))?.mode)
-    }
-
-    @Test
-    fun `伪元素内容不参与自动单图分析`() {
-        val generated = element("::before", children = listOf(StyledText("generated")))
-            .copy(source = StyledElementSource.Before)
-        val cover = image()
-
-        val decision = decision(chapter(layout = EpubLayoutType.Reflow), root(cover, generated))
-
-        assertSame(cover, decision?.image)
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, decision?.mode)
-    }
-
-    @Test
-    fun `object data作为图片替换叶且无data时递归备用内容`() {
-        val objectImage = StyledElement(
-            tag = "object",
-            attributes = mapOf("data" to "cover.jpg"),
-            style = CssStyle(),
-            children = listOf(StyledText("fallback text")),
-        )
-        val objectDecision = decision(chapter(layout = EpubLayoutType.Reflow), root(objectImage))
-        val fallbackObject = objectImage.copy(attributes = emptyMap())
-
-        assertSame(objectImage, objectDecision?.image)
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, objectDecision?.mode)
-        assertNull(decision(chapter(layout = EpubLayoutType.Reflow), root(fallbackObject)))
+    fun 显式固定版忽略脚本和替换元素的备用文本() {
+        val item = element("object", listOf(StyledText("后备文字")), attributes = mapOf("data" to "cover.jpg"))
+        val script = element("script", listOf(image("script.jpg")))
+        val chapter = chapter(EpubLayoutType.FixedPage)
+        assertSame(item, decision(chapter, root(item, script))?.image)
+        assertNull(decision(chapter, root(item.copy(attributes = emptyMap()))))
     }
 
     @Test
@@ -414,7 +277,7 @@ class FullPageImageDecisionTest {
     }
 
     @Test
-    fun `标准page spread不作为OPF标记且自动单图仍contain`() {
+    fun `标准page spread只声明跨页位置`() {
         val chapter = chapter(
             layout = EpubLayoutType.Reflow,
             properties = listOf("page-spread-left", "page-spread-right"),
@@ -422,9 +285,7 @@ class FullPageImageDecisionTest {
 
         val decision = decision(chapter, root(image()))
 
-        assertEquals(FullPageImageDecisionMode.AutomaticReflow, decision?.mode)
-        assertEquals(true, decision?.contain)
-        assertEquals(FullPageImageAlignment.Center, decision?.horizontalAlignment)
+        assertNull(decision)
     }
 
     @Test
@@ -459,8 +320,7 @@ private fun root(vararg children: StyledNode): StyledElement = element("body", c
 private fun decision(
     chapter: EpubChapter,
     root: StyledElement,
-    viewportWidth: Float = 200f,
-): FullPageImageDecision? = decideFullPageImage(chapter, root, viewportWidth)
+): FullPageImageDecision? = decideFullPageImage(chapter, root)
 
 private fun image(
     src: String = "cover.jpg",

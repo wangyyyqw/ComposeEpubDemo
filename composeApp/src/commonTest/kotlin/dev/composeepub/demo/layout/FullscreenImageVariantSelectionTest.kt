@@ -95,9 +95,6 @@ class FullscreenImageVariantSelectionTest {
         val automatic = chapter(properties = emptyList())
         assertNull(variant(chapter = fixed))
         assertNull(variant(chapter = automatic))
-        // 即使调用方误把全屏属性与自动模式组合，也不能把自动页变成变体页。
-        assertNull(fullscreenImageVariant(chapter(), decision(FullPageImageDecisionMode.AutomaticReflow),
-            "OEBPS/Images/cover.png", IntSize(200, 400)))
     }
 
     @Test
@@ -226,7 +223,7 @@ private fun variant(
 ): FullscreenImageVariant? {
     val image = StyledElement("img", mapOf("src" to source), CssStyle(), emptyList())
     val root = StyledElement("body", emptyMap(), CssStyle(), listOf(image))
-    val decision = decideFullPageImage(chapter, root, viewport.width.toFloat()) ?: return null
+    val decision = decideFullPageImage(chapter, root) ?: return null
     return fullscreenImageVariant(chapter, decision, assertNotNull(resolveEpubImageReference(chapter.path, source)).key, viewport)
 }
 

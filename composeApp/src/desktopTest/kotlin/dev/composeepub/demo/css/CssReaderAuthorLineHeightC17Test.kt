@@ -16,20 +16,20 @@ class CssReaderAuthorLineHeightC17Test {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
-    fun 阅读行距开启时正文按阅读倍数覆盖作者声明和继承的百分比() {
+    fun 阅读行距开启时保留作者声明和继承的百分比() {
         for (css in listOf("p{line-height:130%}", "body{line-height:130%}", ".local{line-height:130%;font-size:1em}")) {
             chapter(css, paragraphClass = "local") { chapter ->
                 val root = styleChapter(chapter, reader(1.6f), 16f, null)
                 val lineHeight = assertNotNull(paragraph(root).style.lineHeight)
-                assertEquals(28.8f, lineHeight, .01f, css)
+                assertEquals(23.4f, lineHeight, .01f, css)
                 val lines = paginateChapter(chapter, root, 300, 300, measurer, trimTextEdges = false).single().lines
-                assertEquals(28.8f, lines[1].baseline - lines[0].baseline, .5f, css)
+                assertEquals(23.4f, lines[1].baseline - lines[0].baseline, .5f, css)
             }
         }
     }
 
     @Test
-    fun `只改阅读字号时百分比和长度行高等比缩放`() {
+    fun `只改阅读字号时仅相对单位参与行高换算`() {
         for (declaration in listOf("130%", "1.3em", "2.6ex", "calc(1em + 4.8px)", "20.8px")) {
             chapter("p { line-height:$declaration }") { chapter ->
                 val authored = paragraph(prepareChapterStyles(chapter, 16f, null).root)
@@ -38,7 +38,12 @@ class CssReaderAuthorLineHeightC17Test {
                 assertEquals(16f, authored.style.fontSize)
                 assertEquals(18f, reading.style.fontSize)
                 assertEquals(20.8f, authored.style.lineHeight, declaration)
-                assertEquals(23.4f, assertNotNull(reading.style.lineHeight), .001f, declaration)
+                val expected = when (declaration) {
+                    "calc(1em + 4.8px)" -> 22.8f
+                    "20.8px" -> 20.8f
+                    else -> 23.4f
+                }
+                assertEquals(expected, assertNotNull(reading.style.lineHeight), .001f, declaration)
                 assertEquals(authored.sourcePath, reading.sourcePath)
             }
         }
@@ -52,7 +57,7 @@ class CssReaderAuthorLineHeightC17Test {
             val lines = actual.flatMap { it.lines }
             println("C17 几何：读取行高=${paragraph(actualRoot).style.lineHeight}；实际行框xywh=${lines.map { listOf(it.rect.left, it.rect.top, it.rect.width, it.rect.height) }}；基线=${lines.map { it.baseline }}；CFI=${actual.map { it.firstCfi to it.endCfi }}")
             assertEquals(3, lines.size)
-            chapter("p { line-height:20.8px }") { referenceChapter ->
+            chapter("p { line-height:23.4px }") { referenceChapter ->
                 val reference = paginateChapter(referenceChapter, styleChapter(referenceChapter, reader(), 16f, null),
                     300, 300, measurer, trimTextEdges = false)
                 assertEquals(reference.map { it.sourceText }, actual.map { it.sourceText })
@@ -72,7 +77,7 @@ class CssReaderAuthorLineHeightC17Test {
         for (height in listOf(null, 1.6f)) {
             chapter("p { line-height:1.3 } span { font-size:.9em; line-height:90% }") { chapter ->
                 val paragraph = paragraph(styleChapter(chapter, reader(height), 16f, null))
-                assertEquals(18f * (height ?: 1.3f), assertNotNull(paragraph.style.lineHeight), .001f)
+                assertEquals(18f * 1.3f, assertNotNull(paragraph.style.lineHeight), .001f)
                 val span = paragraph.children.filterIsInstance<StyledElement>().single { it.tag == "span" }
                 assertEquals(16.2f, span.style.fontSize, .001f)
                 assertEquals(14.58f, assertNotNull(span.style.lineHeight), .001f)

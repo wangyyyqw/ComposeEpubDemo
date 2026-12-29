@@ -1,6 +1,5 @@
 package dev.composeepub.demo.layout
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -34,11 +33,6 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.authorPageBackgroundRoot
-import dev.composeepub.demo.css.usesFixedCanvas
-import dev.composeepub.demo.css.isFixedIntroduction
-import dev.composeepub.demo.css.isFullscreenDescription
-import dev.composeepub.demo.css.isStandaloneGallery
-import dev.composeepub.demo.css.standaloneOpeningBody
 import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBlockMargins
@@ -163,31 +157,20 @@ internal suspend fun paginateChapterCooperatively(
     checkpoint: (suspend () -> Unit)? = null,
     devicePixelRatio: Float = 1f,
     nestedCheckpoint: (suspend () -> Unit)? = null,
-    safeTop: Float = 0f,
     imageFor: (String) -> ImageBitmap?,
 ): List<ReaderPage> {
     checkCancellation()
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
-    val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth.toFloat())
+    val fullPageDecision = decideFullPageImage(chapter, styledRoot)
     if (resume != null && fullPageDecision != null) throw ChapterResumeRejected()
-    val needsImageCheck = fullPageDecision?.needsImageCheck(viewportWidth.toFloat()) == true
-    val useIntrinsicImageSize = (fullPageDecision == null || needsImageCheck) && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
+    val useIntrinsicImageSize = fullPageDecision == null && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
         !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
     // 仅普通正文启用原始尺寸；整页、显式 OPF 及漫画分支保持既有几何。
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor, {
         if (useIntrinsicImageSize) imageMetadataFor(it)?.intrinsicSize else null
     }, chapter.resourcePaths)
-    if (fullPageDecision == null && useIntrinsicImageSize && !chapter.scanSequence) {
-        val pages = chapter.consecutiveTitlePages(styledRoot, IntSize(viewportWidth, viewportHeight), images, cfi, checkCancellation)
-        if (pages != null) {
-            if (resume != null) throw ChapterResumeRejected()
-            checkCancellation()
-            onStablePages?.invoke(pages, true)
-            return pages
-        }
-    }
     if (fullPageDecision != null) {
         checkCancellation()
         val sourcePath = fullPageDecision.image.sourcePath
@@ -221,13 +204,14 @@ internal suspend fun paginateChapterCooperatively(
                 false -> true
                 null -> bitmap == null
             })
-        val selectedVariant = primary != null && variant != null && preferred != variant.originalPath
-        val size = originalFacts?.intrinsicSize ?: bitmap?.let { IntSize(it.width, it.height) }
-        val titlePage = !selectedVariant && fullPageDecision.titlePageCandidate && size?.isTitlePageSize() == true
-        val headingCover = fullPageDecision.matchesHeadingCover(size, chapter.spineIndex)
-        if (!fixedImageMissing && (!needsImageCheck || selectedVariant || titlePage || headingCover)) {
-            val display = fullPageDecision.forArtwork(chapter, resourcePath, size,
-                IntSize(viewportWidth, viewportHeight).pageAspect(paperBounds), fallback != null)
+        if (!fixedImageMissing) {
+            val flags = chapter.spineProperties
+            val display = when {
+                fallback != null -> fullPageDecision.copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center)
+                variant != null && resourcePath != variant.originalPath &&
+                    !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen -> fullPageDecision.copy(fill = true)
+                else -> fullPageDecision
+            }
             val geometry = if (bitmap != null) {
                 fullPageImageGeometry(bitmap.width, bitmap.height, viewportWidth, viewportHeight, display)
             } else {
@@ -236,7 +220,7 @@ internal suspend fun paginateChapterCooperatively(
             val image = ReaderImage(
                 anchorOffset = 0, domPath = sourcePath, cfi = imageCfi, resourcePath = resourcePath,
                 rect = geometry.rect, bitmap = bitmap, drawRect = geometry.drawRect, drawMissingPlaceholder = false,
-                fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill, display.floating, titlePage),
+                fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill),
             )
             val page = chapter.artworkPage(styledRoot, IntSize(viewportWidth, viewportHeight), image)
             checkCancellation()
@@ -244,36 +228,20 @@ internal suspend fun paginateChapterCooperatively(
             return listOf(page)
         }
     }
-    val standalone = if (chapter.layoutExtension.isFixedLike) null else
-        styledRoot.standaloneOpeningBody(viewportHeight.toFloat(), checkCancellation)
-    val styledFlow = if (standalone == null && layoutContract == ChapterLayoutContract.FrozenPublication) {
+    // 正文始终使用宿主提供的视口，根背景的绘制范围不参与排版。
+    val flowRoot = if (layoutContract == ChapterLayoutContract.FrozenPublication && styledRoot.style.allowProseJustify) {
         applyProseSpacingDefaults(styledRoot, checkCancellation)
     } else styledRoot
-    val background = styledFlow.authorPageBackgroundRoot(checkCancellation)
-    val openingBody = standalone ?: background?.takeIf {
-        !chapter.layoutExtension.isFixedLike && it.isFullscreenDescription(viewportHeight.toFloat())
-    }
-    val openingPaper = paperBounds?.takeIf { !it.isEmpty && openingBody != null }
-    val fixedCanvas = openingPaper != null && openingBody?.usesFixedCanvas(background) == true
-    // 仅收窄文流的可用高度。每页从安全区下沿开始，画布和作者盒模型不变。
-    val flowBounds = if (fixedCanvas && openingPaper != null) {
-        openingPaper.copy(top = openingPaper.top + safeTop)
-    } else openingPaper
-    val flowRoot = when {
-        openingBody != null && openingPaper != null -> styledFlow.fitOpeningBody(openingBody, fixedCanvas)
-        chapter.layoutExtension.isFixedLike -> styledFlow
-        else -> styledFlow.fitPageFrame(viewportWidth.toFloat(), viewportHeight.toFloat())
-    }
     val resumeOffset = if (resume == null) 0 else {
         (resumeBlock(flowRoot, resume) ?: throw ChapterResumeRejected()).sourceOffset
     }
-    val backgroundRoot = if (flowRoot === styledFlow) background else flowRoot.authorPageBackgroundRoot(checkCancellation)
+    val backgroundRoot = flowRoot.authorPageBackgroundRoot(checkCancellation)
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
-    val trimFlowTextEdges = trimTextEdges && !fixedCanvas && !hasFloatFlow && !styledFlow.isStandaloneGallery()
-    val pageWidth = openingPaper?.width?.roundToInt() ?: viewportWidth
-    val pageHeight = flowBounds?.height?.roundToInt()?.coerceAtLeast(1) ?: viewportHeight
+    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow && layoutContract == ChapterLayoutContract.RawViewport
+    val pageWidth = viewportWidth
+    val pageHeight = viewportHeight
     val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,
         backgroundRoot?.style?.backgroundColor?.let { Color(it.toInt()) },
         backgroundRoot?.style?.readerBackgroundGradient(), backgroundImage, backgroundRoot?.style?.opacity ?: 1f,
@@ -283,10 +251,9 @@ internal suspend fun paginateChapterCooperatively(
             chapter.layoutExtension.isFixedLike || chapter.spineProperties.fullScreen || chapter.spineProperties.fitWindow,
         preservePageStartMargin = trimTextEdges || hasFloatFlow, layoutContract = layoutContract, pageBreaks = pageBreaks,
         initialOffset = resumeOffset, excludedPointerPaths = styledRoot.excludedPointerPaths,
-        openingPaper = openingPaper, flowOrigin = flowBounds?.topLeft ?: Offset.Zero)
-    // 非整数密度下保留整纸的亚像素尺寸，避免遮罩在屏幕末行露底。
-    val height = flowBounds?.height ?: pageHeight.toFloat()
-    val rootBox = FlowBox(0f, openingPaper?.width ?: pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
+    )
+    val height = pageHeight.toFloat()
+    val rootBox = FlowBox(0f, pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
         initialOffset = resumeOffset, layoutContract = layoutContract)
     // 画廊、定位块和栏内子布局共享计数，避免每个子块都争用调度锁。
@@ -310,7 +277,7 @@ internal suspend fun paginateChapterCooperatively(
             ListMarkerLayout(textMeasurer, fontFamilyFor),
             checkCancellation, backgroundRoot, cfi, pageWidth, pageHeight, trimFlowTextEdges,
             layoutContract = layoutContract, paper = paperBounds ?: Rect(0f, 0f, rootBox.width, rootBox.height),
-            cover = flowRoot.coverSurface(), resumePath = resume?.path, checkpoint = checkpoint,
+            resumePath = resume?.path, checkpoint = checkpoint,
             nestedCheckpoint = nestedYield,
         )
             .block(flowRoot, rootBox)
@@ -326,32 +293,6 @@ internal suspend fun paginateChapterCooperatively(
     }
 }
 
-private fun IntSize.isTitlePageSize() = width >= 600 && height >= 600 && width.toDouble() / height in .5.. .9
-
-/** 使用实际图片尺寸，不以文件名或下载地址判定。任一张无法确认时，整章仍交给普通文流。 */
-private fun EpubChapter.consecutiveTitlePages(
-    root: StyledElement, viewport: IntSize, images: ChapterImages, cfi: ChapterCfiIndex, checkCancellation: () -> Unit,
-): List<ReaderPage>? {
-    val nodes = root.consecutiveTitleImages(viewport.width.toFloat(), checkCancellation) ?: return null
-    val box = FlowBox(0f, viewport.width.toFloat(), viewport.height.toFloat(), false)
-    return nodes.map { node ->
-        checkCancellation()
-        val source = images.resolve(node, box)
-        val size = source.intrinsicSize ?: return null
-        if (!IntSize(size.width.toInt(), size.height.toInt()).isTitlePageSize()) return null
-        val path = node.sourcePath ?: return null
-        val left = (box.width - source.size.width) / 2f
-        val top = (box.height - source.size.height) / 2f
-        val image = ReaderImage(
-            anchorOffset = 0, domPath = path, cfi = cfi.pointAt(path), resourcePath = source.path,
-            rect = Rect(left, top, left + source.size.width, top + source.size.height), bitmap = source.bitmap,
-            drawMissingPlaceholder = false,
-            fullPagePaint = ReaderFullPageImagePaint(true, FullPageImageAlignment.Center, titlePage = true),
-        )
-        artworkPage(root, viewport, image)
-    }
-}
-
 private fun EpubChapter.artworkPage(root: StyledElement, viewport: IntSize, image: ReaderImage) = ReaderPage(
     spineIndex = spineIndex, chapterPath = path, viewportWidth = viewport.width, viewportHeight = viewport.height,
     firstOffset = 0, endOffset = 0, sourceText = "", firstCfi = image.cfi, endCfi = image.cfi,
@@ -359,81 +300,6 @@ private fun EpubChapter.artworkPage(root: StyledElement, viewport: IntSize, imag
     preserveScrollViewport = true, lines = emptyList(), images = listOf(image),
     backgrounds = emptyList(), textSlices = emptyList(),
 ).withPointerExclusions(root.excludedPointerPaths)
-
-private fun StyledElement.fitOpeningBody(body: StyledElement, fixedCanvas: Boolean): StyledElement {
-    val style = body.style
-    val resized = when {
-        // 100vh 已按版心换算为像素。让居中简介和百分比遮罩改用整纸高度。
-        style.display == CssDisplay.Flex -> body.copy(style = style.copy(minHeight = CssLength(100f, CssLengthUnit.Percent)))
-        body.isFixedIntroduction() -> body.withIntroductionLines()
-        fixedCanvas -> return this
-        // 制作信息卡片已有底部内边距，外层页尾空白不足时不能把末行挤到下一页。
-        else -> body.copy(style = style.copy(padding = style.padding.copy(bottom = CssLength(0f))))
-    }
-    return if (this === body) resized else copy(children = children.map { if (it === body) resized else it })
-}
-
-/** 保留装饰图父行和换行后的空行内盒，不向原文插入空格或换行。 */
-private fun StyledElement.withIntroductionLines() = copy(children = children.map { block ->
-    when {
-        block !is StyledElement || block.style.display == CssDisplay.None -> block
-        block.tag == "div" && block.style.height == null && block.style.minHeight == null -> {
-            val height = block.style.lineHeight ?: return@map block
-            block.copy(style = block.style.copy(minHeight = CssLength(height)))
-        }
-        block.tag in HEADINGS -> block.copy(children = block.children.map { child ->
-            if (child is StyledElement && child.tag != "br" && child.style.display == CssDisplay.Inline &&
-                child.style.padding.left.value + child.style.padding.right.value > 0f
-            ) child.copy(style = child.style.copy(display = CssDisplay.InlineBlock)) else child
-        })
-        else -> block
-    }
-})
-
-/** 在折叠外边距前重排独占正文的超宽居中页面框，让百分比按实际宽度计算，高度随内容变化。 */
-private fun StyledElement.fitPageFrame(viewport: Float, height: Float): StyledElement {
-    val body = children.firstOrNull { it is StyledElement && it.tag == "body" } as? StyledElement ?: return this
-    // 扉页常用纯空格段落作留白，只在判断外框是否独占正文时跳过它。
-    var hasSpacer = false
-    val frame = body.children.singleOrNull { child ->
-        when {
-            child is StyledText -> child.text.isNotBlank()
-            child is StyledElement && child.tag == "p" &&
-                (child.children.singleOrNull() as? StyledText)?.text?.isBlank() == true -> {
-                hasSpacer = true
-                false
-            }
-            else -> true
-        }
-    } as? StyledElement ?: return this
-    val css = frame.style
-    val width = css.width ?: return this
-    if (css.display != CssDisplay.Block || css.position != CssPosition.Static || css.float != CssFloat.None ||
-        css.writingMode != CssWritingMode.HorizontalTb || frame.isImage() ||
-        css.margin.left != autoMargin || css.margin.right != autoMargin ||
-        width.unit != CssLengthUnit.Px || css.height?.unit != CssLengthUnit.Px) return this
-    val tooWide = width.value > body.style.resolveBoxWidth(style.resolveBoxWidth(viewport))
-    if (!tooWide && (!hasSpacer || css.height.value < height)) return this
-    val resized = frame.copy(style = css.copy(width = width.takeUnless { tooWide }, height = null))
-    val content = body.copy(children = body.children.map { if (it === frame) resized else it })
-    return copy(children = children.map { if (it === body) content else it })
-}
-
-/** 窄版已为整屏重新构图。跨页与交互页仍按作者指定方向裁切。 */
-private fun FullPageImageDecision.forArtwork(
-    chapter: EpubChapter, path: String?, originalSize: IntSize?, pageAspect: Double, fallback: Boolean,
-): FullPageImageDecision {
-    val flags = chapter.spineProperties
-    val slim = path?.substringBeforeLast('.')?.endsWith("~slim", true) == true
-    if (slim && (cover || automaticVariant || flags.fullScreen) && !flags.fitWindow &&
-        !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen
-    ) return copy(contain = false, fill = true)
-    if (cover && originalSize != null) {
-        val floating = retainedFraction(originalSize.width.toDouble() / originalSize.height, pageAspect) < .92
-        return copy(contain = floating || !flags.fullScreen, floating = floating)
-    }
-    return if (fallback) copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center) else this
-}
 
 private fun fullPageImageGeometry(
     imageWidth: Int,
@@ -457,8 +323,7 @@ private fun fullPageImageGeometry(
         return FullPageImageGeometry(viewport, Rect(left, top, left + width, top + height))
     }
 
-    val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight) *
-        if (decision.floating) .85f else 1f
+    val scale = minOf(viewportWidth.toFloat() / imageWidth, viewportHeight.toFloat() / imageHeight)
     val width = imageWidth * scale
     val height = imageHeight * scale
     val left = (viewportWidth - width) / 2f
@@ -479,7 +344,7 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     val centerVerticalText: Boolean = false,
     /** 当前分页器内已经由祖先占用的上下内边距及边框。 */
     val pageInsets: Float = 0f,
-    val fittedPanel: Boolean = false)
+)
 
 private class ChapterFlow(
     private val chapter: EpubChapter,
@@ -496,7 +361,6 @@ private class ChapterFlow(
     inheritedTextDecorations: InlineDecoration? = null,
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     private val paper: Rect = Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()),
-    private val cover: StyledElement? = null,
     private val resumePath: List<Int>? = null,
     private val nestedCheckpoint: (suspend () -> Unit)? = null,
     // 根布局显式传入稳定页检查，隔离布局只继承局部块计数，不发布外层页面。
@@ -585,7 +449,7 @@ private class ChapterFlow(
         if (node.tag == "li") lists.lastOrNull()?.let { pendingMarker = PendingMarker(it, node) }
         decorations = paragraphs.decorations(style, previousDecorations)
         if (style.breakBefore) prepared.breakPage()
-        placeBlock(node.fitPageHeading(parent).fitDecorativeFrame(parent.width), parent, promoted, allowTextFloat)
+        placeBlock(node, parent, promoted, allowTextFloat)
         if (style.breakAfter) prepared.breakPage()
         checkpoint?.invoke()
         decorations = previousDecorations
@@ -624,51 +488,6 @@ private class ChapterFlow(
         return BleedingImage(parent, image, edges)
     }
 
-    /** 流式阅读时只收紧超宽居中框的内容区，保留作者的内边距、边框和最小宽度。 */
-    private fun CssStyle.fittedPanelWidth(available: Float): Float? {
-        if (display != CssDisplay.Block || width == null || !usesReaderStyle || chapter.layoutExtension.isFixedLike ||
-            position != CssPosition.Static || float != CssFloat.None || writingMode != CssWritingMode.HorizontalTb ||
-            boxSizing != CssBoxSizing.ContentBox || margin.left != autoMargin || margin.right != autoMargin ||
-            clipOverflow || borderImage != null) return null
-        val inset = padding.left.resolve(available) + padding.right.resolve(available) + border.horizontal
-        if (inset <= 0f || inset >= available || resolveBoxWidth(available) + inset <= available) return null
-        return copy(width = null).resolveBoxWidth(available)
-    }
-
-    private fun StyledElement.fitDecorativeFrame(available: Float): StyledElement {
-        if (style.borderImage == null || this === backgroundRoot || style.display != CssDisplay.Block ||
-            style.position != CssPosition.Static || style.float != CssFloat.None || isImage() ||
-            style.writingMode != CssWritingMode.HorizontalTb || style.boxSizing != CssBoxSizing.ContentBox ||
-            style.width?.unit != CssLengthUnit.Px || style.margin.left != autoMargin || style.margin.right != autoMargin
-        ) return this
-        val border = style.border
-        val room = available - style.padding.left.resolve(available) - style.padding.right.resolve(available)
-        val remaining = room - style.resolveBoxWidth(available)
-        if (border.horizontal <= 0f || remaining >= border.horizontal) return this
-
-        // 四边同比收窄以保持九宫格角图比例。连正文都放不下时，保留一像素边线并让文字换行。
-        val target = if (remaining > 0f) remaining else minOf(2f, border.horizontal, room.coerceAtLeast(0f))
-        val scale = target / border.horizontal
-        val fitted = border.copy(
-            top = border.top.copy(width = border.top.width * scale),
-            right = border.right.copy(width = border.right.width * scale),
-            bottom = border.bottom.copy(width = border.bottom.width * scale),
-            left = border.left.copy(width = border.left.width * scale),
-        )
-        return copy(style = style.copy(border = fitted, width = style.width.takeIf { remaining > 0f }))
-    }
-
-    /** 整屏弹性卷名的上下内缩计入页高。块盒与弹性布局共用内容高度，横向盒模型保持不变。 */
-    private fun StyledElement.fitPageHeading(parent: FlowBox): StyledElement {
-        if (style.display != CssDisplay.Flex || tag !in HEADINGS || style.writingMode != CssWritingMode.HorizontalTb ||
-            style.boxSizing != CssBoxSizing.ContentBox ||
-            parent.height != viewportHeight.toFloat() || style.height?.resolve(parent.height) != parent.height
-        ) return this
-        val inset = style.padding.top.resolve(parent.width) + style.padding.bottom.resolve(parent.width) + style.border.vertical
-        if (inset <= 0f) return this
-        return copy(style = style.copy(height = CssLength((parent.height - inset).coerceAtLeast(0f))))
-    }
-
     private suspend fun placeBlock(node: StyledElement, containing: FlowBox, promoted: Boolean, allowTextFloat: Boolean) {
         val style = node.style
         val isImage = node.isImage()
@@ -690,28 +509,25 @@ private class ChapterFlow(
         }
         if (allowTextFloat && style.float != CssFloat.None && prepareTextFloat(node, parent)) return
         val collapsed = planTopMarginCollapse(node, parent.width)
-        val panelWidth = if (image == null) style.fittedPanelWidth(parent.width) else null
         val fitWidth = if ((style.width == fitContentWidth || style.maxWidth == fitContentWidth) &&
             image == null && style.display == CssDisplay.Block &&
             style.writingMode == CssWritingMode.HorizontalTb && node.hasOnlyTextFloatInlines(checkCancellation)
-        ) measureFitWidth(node, parent) else panelWidth
+        ) measureFitWidth(node, parent) else null
         val box = BlockBox(node, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {
             CssDisplay.Table, CssDisplay.Flex -> null
             else -> multicols.measure(node, box.content, prepared.offset)
         }
-        val verticalTitle = box.content.height == viewportHeight.toFloat() && node.isCenteredVerticalText()
-        val table = if (gallery || verticalTitle) null else when (style.display) {
-            CssDisplay.Table -> tables.measure(node, box.content, prepared.offset, parent.fittedPanel)
+        val verticalText = node.isCenteredVerticalText()
+        val table = if (gallery || verticalText) null else when (style.display) {
+            CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
             CssDisplay.Flex -> flexes.measure(node, box.content, prepared.offset, parent.width)
             else -> null
         }
         val activeBox = if (table != null && table.width != box.content.width) {
             // 表格和弹性布局的测量结果已是内容宽，内边距由 BlockBox 统一计入。
             BlockBox(node, parent, image, node === backgroundRoot, table.width, promoted, topMargin = collapsed)
-        } else if (table == null && node.isEllipsePanel()) {
-            fitEllipsePanel(node, box, parent) ?: box
         } else {
             box
         }
@@ -736,13 +552,11 @@ private class ChapterFlow(
                     image.size.width
                 } else viewportWidth.toFloat()
                 prepared.image(node, image, activeBox.content, layoutWidth)
-            } else if (verticalTitle) {
-                // 满页标题的上下内缩放在本页内。竖排列长与实际占高共用同一内容高度。
-                val extent = (viewportHeight - activeBox.insetTop - activeBox.insetBottom).coerceAtLeast(0f)
-                content(node, activeBox.content.copy(height = extent, centerVerticalText = true))
+            } else if (verticalText) {
+                content(node, activeBox.content.copy(centerVerticalText = true))
             } else {
                 val childBox = openingBannerBox(node, activeBox.content)
-                content(node.centeredFlexFallback(), if (panelWidth != null) childBox.copy(fittedPanel = true) else childBox)
+                content(node.centeredFlexFallback(), childBox)
             }
         }
     }
@@ -762,11 +576,8 @@ private class ChapterFlow(
             backdropFilters = style.backdropFilters,
             mixBlendMode = style.mixBlendMode,
             backgroundBox = style.readerBackgroundBox(),
-            bleed = bleed, cover = node === cover, paper = paper, zIndex = style.zIndex,
-            openingHeading = prepared.offset == 0 && node.tag in HEADINGS && !style.hasDeclaredBleed &&
-                style.position == CssPosition.Static && style.float == CssFloat.None,
+            bleed = bleed, paper = paper, zIndex = style.zIndex,
             overflow = style.overflow, relativeOffset = activeBox.relativeOffset,
-            backgroundBleed = if (activeBox.coversPageViewport) allEdges else bleed,
         )
     }
 
@@ -810,36 +621,6 @@ private class ChapterFlow(
             .also { if (it < 0) throw ChapterResumeRejected() }
         for (index in start until node.children.size) flow.visit(node.children[index], node, null)
         flow.flush()
-    }
-
-    /** 只处理单页内自动增高的椭圆文字框。先检查原排版，再按内接矩形宽度换行。 */
-    private suspend fun fitEllipsePanel(node: StyledElement, box: BlockBox, parent: FlowBox): BlockBox? {
-        val radius = box.borderWidth / 2f
-        if (radius <= 0f) return null
-        val center = box.borderLeft + radius
-        val original = measureFloatBlocks(node, box.content)?.singleOrNull() ?: return null
-        val natural = original.flowExtent + box.insetTop + box.insetBottom
-        if (original.ellipseInsets(box, natural)?.first == box.insetTop) return null
-        val available = viewportHeight - parent.ancestorExtent
-        val style = node.style
-        val inscribed = radius * kotlin.math.sqrt(2f)
-        // 矮屏若放不下，尝试每行多排一个字，减少行数。
-        for (candidate in listOf(inscribed, inscribed + style.fontSize)) {
-            val width = minOf(box.content.width, candidate)
-            val content = box.content.copy(left = center - width / 2f, width = width)
-            val page = measureFloatBlocks(node, content)?.singleOrNull() ?: continue
-            val (top, bottom) = page.ellipseInsets(box, available) ?: continue
-            val side = radius - width / 2f
-            val padding = style.padding.copy(
-                left = CssLength(side - style.border.left.effectiveWidth),
-                right = CssLength(side - style.border.right.effectiveWidth),
-                top = CssLength(top - style.border.top.effectiveWidth),
-                bottom = CssLength(bottom - style.border.bottom.effectiveWidth),
-            )
-            return BlockBox(node.copy(style = style.copy(padding = padding)), parent, null, false, width,
-                topMargin = box.margin.top.resolve(parent.width))
-        }
-        return null
     }
 
     private suspend fun measureFitWidth(node: StyledElement, parent: FlowBox): Float {
@@ -1596,42 +1377,6 @@ private fun StyledElement.rubyText(checkCancellation: () -> Unit): String = buil
     appendNode(this@rubyText)
 }
 
-private fun StyledElement.isEllipsePanel(): Boolean {
-    val radius = style.borderRadiusClip ?: return false
-    if (tag != "div" || style.display != CssDisplay.Block || style.backgroundColor == null || style.height != null ||
-        style.maxHeight != null || style.aspectRatio != null || style.position != CssPosition.Static ||
-        style.writingMode != CssWritingMode.HorizontalTb || style.columnCount != null) return false
-    val half = CssLength(50f, CssLengthUnit.Percent)
-    return radius.insetRadiiX.all { it == half } && radius.insetRadiiY.all { it == half } &&
-        children.none { it is StyledElement && it.tag !in HEADINGS && it.tag != "p" && it.tag != "hr" } &&
-        children.count { it is StyledElement && it.tag == "p" } >= 2
-}
-
-/** 按每行最远角求椭圆所需高度。若超过页高，在可用高度内取所有行允许的顶部偏移交集。 */
-private fun ReaderPage.ellipseInsets(box: BlockBox, available: Float): Pair<Float, Float>? {
-    val radius = box.borderWidth / 2f
-    val center = box.borderLeft + radius
-    val halfHeight = (flowExtent + box.insetTop + box.insetBottom) / 2f
-    val mid = halfHeight - box.insetTop
-    var extra = 0f
-    var lower = box.border.top.effectiveWidth
-    var upper = available - flowExtent - box.border.bottom.effectiveWidth
-    for (line in lines) {
-        val rect = line.rect
-        val x = maxOf(center - rect.left, rect.right - center) / radius
-        if (x >= 1f) return null
-        val factor = kotlin.math.sqrt(1f - x * x)
-        val y = maxOf(mid - rect.top, rect.bottom - mid)
-        extra = maxOf(extra, y / factor - halfHeight)
-        lower = maxOf(lower, available * ((1f - factor) / 2f) - rect.top)
-        upper = minOf(upper, available * ((1f + factor) / 2f) - rect.bottom)
-    }
-    if (2f * (halfHeight + extra) <= available) return box.insetTop + extra to box.insetBottom + extra
-    if (lower > upper) return null
-    val top = (available / 2f - mid).coerceIn(lower, upper)
-    return top to available - flowExtent - top
-}
-
 private class BlockBox(
     node: StyledElement,
     parent: FlowBox,
@@ -1651,12 +1396,7 @@ private class BlockBox(
     private val paddingRight get() = insets.paddingRight
     val insetTop get() = insets.top
     val insetBottom get() = insets.bottom
-    // 整页弹性根盒的上下内缩计入页高，横向仍按作者的盒模型计算。
-    private val sizing = if (node.tag == "body" && style.display == CssDisplay.Flex &&
-        style.boxSizing == CssBoxSizing.ContentBox && style.height?.resolve(parent.height) == parent.height &&
-        insetTop + insetBottom > 0f
-    ) style.copy(boxSizing = CssBoxSizing.BorderBox) else style
-    private val specifiedHeight = sizing.height?.let { sizing.resolveBoxHeight(parent.width, 0f, parent.height) }
+    private val specifiedHeight = style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.height) }
 
     private val ratio = style.aspectRatio?.takeIf { !replaced && style.display == CssDisplay.Block }?.let {
         CssRatioBox(it, style.boxSizing, paddingLeft + paddingRight + style.border.horizontal, insetTop + insetBottom)
@@ -1675,14 +1415,6 @@ private class BlockBox(
         if (topMargin == null) it else it.copy(top = CssLength(topMargin))
     }
     private val marginLeft = margin.left.resolve(parent.width)
-    /** 正文盒真正铺满 CSS 视口时，它的背景随作者页底覆盖整纸；只影响背景范围。 */
-    val coversPageViewport = node.tag == "body" &&
-        node.source == dev.composeepub.demo.css.StyledElementSource.Document && !replaced &&
-        specifiedHeight != null && parent.left <= .01f && parent.pageInsets <= .01f &&
-        marginLeft <= .01f && margin.right.resolve(parent.width) <= .01f &&
-        margin.top.resolve(parent.width) <= .01f && margin.bottom.resolve(parent.width) <= .01f &&
-        borderWidth >= parent.width - .01f &&
-        insetTop + specifiedHeight + insetBottom >= parent.height - .01f
     // 纯图提升成块后，默认行内图片仍沿父内容盒执行作者对齐，边框与图片共用原点。
     private val imageOffset = if (image != null && style.display in setOf(CssDisplay.Inline, CssDisplay.InlineBlock)) {
         val slack = (parent.width - borderWidth - marginLeft - margin.right.resolve(parent.width)).coerceAtLeast(0f)
@@ -1708,7 +1440,7 @@ private class BlockBox(
         parent.ancestorExtent + if (node.isGalleryRetainedContainer(promoted)) {
             insetTop + insetBottom + style.margin.top.resolve(parent.width) + style.margin.bottom.resolve(parent.width)
         } else 0f,
-        definiteHeight = ratioHeight ?: sizing.height?.let { sizing.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
+        definiteHeight = ratioHeight ?: style.height?.let { style.resolveBoxHeight(parent.width, 0f, parent.definiteHeight) },
         pageInsets = parent.pageInsets + insetTop + insetBottom,
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
         rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),
@@ -1723,7 +1455,7 @@ private class BlockBox(
         if (ratioHeight != null && (style.overflow.clipsY || style.minHeight != null || measured <= ratioHeight)) {
             return ratioHeight
         }
-        val heightStyle = if (verticalHeightResolved) sizing.copy(height = null) else sizing
+        val heightStyle = if (verticalHeightResolved) style.copy(height = null) else style
         return heightStyle.resolveBoxHeight(containingWidth, measured, containingHeight)
     }
 }

@@ -55,7 +55,7 @@ import kotlin.math.roundToInt
 /** 从正式 EPUB 打开和会话入口验证位置提交、重排、预取及取消，不读取会话私有状态。 */
 class ReaderSessionTest {
     @Test
-    fun `固定画布保留一次安全区且百分比外边距不受页眉和正文边距影响`() = withSession(
+    fun `固定背景的百分比外边距按正文宽度计算且安全区不重复扣除`() = withSession(
         listOf("<p>山中来信<br/>河面微明<br/>归鸟过桥</p>"),
         """
             body{margin:0 1%;background:url(marker0.png) top center/cover no-repeat fixed}
@@ -69,10 +69,10 @@ class ReaderSessionTest {
             val viewport = IntSize((384 - side * 2).toInt(), (745 - header).toInt())
             reader.setEpubContentSize(viewport, measurer, style, 2.8125f, paper, false, safeTop)
             val page = awaitPage(reader)
-            assertTrue(page.fullPageArtwork)
+            assertFalse(page.fullPageArtwork)
             assertEquals(3, page.lines.size)
             page.lines.forEachIndexed { i, line ->
-                assertEquals(safeTop + 384f * .98f * .8f + 19.5f * i, line.rect.top - paper.top, .03f)
+                assertEquals(safeTop + header + viewport.width * .98f * .8f + 19.5f * i, line.rect.top - paper.top, .03f)
                 assertEquals(paper.center.x, line.rect.center.x, .1f)
                 assertEquals(19.5f, line.rect.height, .03f)
             }
@@ -82,23 +82,23 @@ class ReaderSessionTest {
 
     @Test
     fun `固定背景跨页时每页避让安全区且保留连续原文`() = withSession(
-        listOf("<p>一二三四</p>".repeat(12)),
-        "html{background:url(marker0.png) fixed center/cover}p{line-height:24px}",
+        listOf("<p>一二三四</p>".repeat(10)),
+        "html{background:url(marker0.png) fixed center/cover}p{line-height:24px;margin:0}",
     ) { reader, _, measurer ->
         val paper = Rect(-10f, -50f, 190f, 150f)
         reader.setEpubContentSize(IntSize(180, 120), measurer, null, 1f, paper, false, safeTop = 30f)
         val first = awaitPage(reader)
         val second = awaitPage(reader, PageTarget(0, 1))
         for (page in listOf(first, second)) {
-            assertEquals(paper.top + 30f, page.lines.first().rect.top, .03f)
+            assertEquals(0f, page.lines.first().rect.top, .03f)
             assertTrue(page.lines.last().rect.bottom <= paper.bottom)
         }
         assertEquals(first.endOffset, second.firstOffset)
-        assertEquals("一二三四".repeat(12), first.sourceText + second.sourceText)
+        assertEquals("一二三四".repeat(10), first.sourceText + second.sourceText)
     }
 
     @Test
-    fun `整纸制作卡片仅随顶部安全区平移并保留作者外边距和文字命中`() = withSession(
+    fun `兼容接口传入安全区不重复平移正文卡片和文字命中`() = withSession(
         listOf("<div><h2>制作说明</h2><p>云海</p><p>星河</p></div>"),
         """
             body{margin:0 1%;background:url(marker0.png) no-repeat bottom center fixed;background-size:cover}
@@ -112,19 +112,18 @@ class ReaderSessionTest {
         reader.setEpubContentSize(viewport, measurer, style, 2.8125f, paper, false)
         val original = awaitPage(reader)
         val card = original.borders.single().rect
-        assertEquals(paper.top + 10f, card.top, .02f)
+        assertEquals(10f, card.top, .02f)
         val safeTop = 150f / 2.8125f
         reader.setEpubContentSize(viewport, measurer, style, 2.8125f, paper, false, safeTop)
         val page = awaitPage(reader)
-        assertTrue(page.fullPageArtwork)
-        assertEquals(paper, page.openingPaper)
+        assertFalse(page.fullPageArtwork)
         val moved = page.borders.single().rect
-        assertEquals(card.top + safeTop, moved.top, .02f)
-        assertEquals(card.bottom + safeTop, moved.bottom, .02f)
-        assertEquals(paper.left + 23.84f, moved.left, .02f)
-        assertEquals(paper.right - 63.84f, moved.right, .02f)
+        assertEquals(card.top, moved.top, .02f)
+        assertEquals(card.bottom, moved.bottom, .02f)
+        assertEquals(23.64f, moved.left, .02f)
+        assertEquals(viewport.width - 63.64f, moved.right, .02f)
         val heading = page.lines.first().rect
-        assertEquals(original.lines.first().rect.top + safeTop, heading.top, .02f)
+        assertEquals(original.lines.first().rect.top, heading.top, .02f)
         assertNotNull(page.hitTest(heading.center, ChapterCfiIndex(book.loadChapter(0))))
     }
 
@@ -159,7 +158,7 @@ class ReaderSessionTest {
     @Test
     fun `阅读字号行高及四边距重排保留稳定原文CFI比例且不重复保存`() {
         val positions = mutableListOf<String>()
-        withSession(listOf("<p>${"原文段落 abcd ".repeat(150)}</p>"), "p { text-align: left; }",
+        withSession(listOf("<p>${"原文段落 abcd ".repeat(150)}</p>"), "p { font-size:inherit;line-height:inherit;text-align: left; }",
             onPositionChanged = positions::add) { reader, book, measurer ->
             val initial = ReaderPreferences()
             val paper = IntSize(200, 130)
@@ -197,13 +196,13 @@ class ReaderSessionTest {
     @Test
     fun `相同视口只改阅读样式也会重排且作者rem随根字号解算`() = withSession(
         listOf("<p>正文 abc</p><img src=\"marker0.png\"/>"),
-        "p { text-align: left; } img { display: block; width: 1rem; height: 1rem; }",
+        "p { font-size:inherit;line-height:inherit;text-align: left; } img { display: block; width: 1rem; height: 1rem; }",
     ) { reader, _, measurer ->
         val viewport = IntSize(200, 150)
         reader.setViewport(viewport, measurer)
         val legacy = awaitPage(reader)
         assertEquals(18f, legacy.images.single().contentRect.width)
-        assertEquals(16.sp, legacy.lines.first().textLayout.layoutInput.style.fontSize)
+        assertEquals(18.sp, legacy.lines.first().textLayout.layoutInput.style.fontSize)
         reader.setViewport(viewport, measurer, CssReaderStyle(fontSize = 17f))
         val first = awaitPage(reader)
         assertEquals(17f, first.images.single().contentRect.width)
@@ -222,7 +221,7 @@ class ReaderSessionTest {
 
     @Test
     fun `正式阅读未声明行高的预格式块继承阅读级联基准`() = withSession(
-        listOf("<pre>组件 abc</pre><p>普通正文 abc</p>"), "pre { margin: 0; } p { text-align: left; }",
+        listOf("<pre>组件 abc</pre><p>普通正文 abc</p>"), "pre { margin: 0; } p { font-size:inherit;line-height:inherit;text-align: left; }",
     ) { reader, _, measurer ->
         reader.setViewport(IntSize(200, 150), measurer)
         val legacy = awaitPage(reader)
@@ -237,7 +236,7 @@ class ReaderSessionTest {
     @Test
     fun `正式阅读结构化预格式组件显式normal保留字体行高`() = withSession(
         listOf("<pre>组件 abc</pre><p>普通正文 abc</p>"),
-        "pre { margin:0; line-height:normal; text-align:center; } p { text-align:left; }",
+        "pre { margin:0; line-height:normal; text-align:center; } p { font-size:inherit;line-height:inherit;text-align:left; }",
     ) { reader, _, measurer ->
         reader.setViewport(IntSize(200, 150), measurer)
         val legacy = awaitPage(reader)
@@ -257,7 +256,7 @@ class ReaderSessionTest {
         val decodes = AtomicInteger()
         val positions = mutableListOf<String>()
         withSession(listOf("<p>稳定原文 abc</p><img src=\"marker0.png\"/>"),
-            "p { text-align: left; } img { display: block; width: 8px; height: 8px; }",
+            "p { font-size:inherit;line-height:inherit;text-align: left; } img { display: block; width: 8px; height: 8px; }",
             decodeImage = {
                 if (decodes.incrementAndGet() == 1) {
                     started.complete(Unit)

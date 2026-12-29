@@ -51,10 +51,9 @@ private class ProseSpacingProjection(private val checkCancellation: () -> Unit) 
         checkCancellation()
         val context = ProseContext(node, parent)
         val css = node.style
-        val decorated = css.isDecorated()
-        val text = collectText(node, context, decorated)
+        val structured = css.isDecorated()
+        val text = if (context.candidate) ProseText(checkCancellation).collect(node) else ""
         val trimmed = text.cssFontValueTrim()
-        val structured = decorated && '\uFFFC' !in text && trimmed.length <= 40
         val typography = context.appliesTypography(node.tag, structured)
         val prose = context.candidate && trimmed.isNotEmpty() && '\n' !in text
         // 行尾补齐排除可见的伪内容和行内浮动。标点与对齐默认值另按作者结构判断。
@@ -65,12 +64,6 @@ private class ProseSpacingProjection(private val checkCancellation: () -> Unit) 
             if (child is StyledElement) project(child, context, style) else child
         }
         return node.copy(style = style, children = children, allowsProseLineFill = fill)
-    }
-
-    private fun collectText(node: StyledElement, context: ProseContext, decorated: Boolean): String {
-        // 阅读覆盖已保留作者判定。只有正文候选和仍需区分短结构块的节点需要收集文字。
-        val needsLength = context.ordinaryFlow && decorated && node.style.readerTypographyApplied == null
-        return if (context.candidate || needsLength) ProseText(checkCancellation).collect(node) else ""
     }
 
     private fun CssStyle.projected(parent: CssStyle?, typography: Boolean, defaults: Boolean): CssStyle {

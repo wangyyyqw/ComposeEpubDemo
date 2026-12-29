@@ -11,7 +11,6 @@ internal data class FullscreenImageVariant(
     val slimPath: String,
     val targetAspectRatio: Double,
     val alternatives: List<String> = emptyList(),
-    val preferSlim: Boolean = false,
 ) {
     val candidates get() = listOf(slimPath) + alternatives
 
@@ -21,20 +20,17 @@ internal data class FullscreenImageVariant(
         for (path in candidates) {
             val size = intrinsicSizeOf(path) ?: continue
             val ratio = size.width.toDouble() / size.height
-            val delta = if (preferSlim) 1 - retainedFraction(ratio, targetAspectRatio) else abs(ratio - targetAspectRatio)
-            // 同等匹配优先原扩展名。独立封面只在窄版之间比较，普通整页图还要和原图比较。
+            val delta = abs(ratio - targetAspectRatio)
             if (delta < distance) {
                 best = path
                 distance = delta
             }
         }
-        if (preferSlim || best == originalPath) return best
+        if (best == originalPath) return best
         val original = intrinsicSizeOf(originalPath) ?: return best
         return if (distance < abs(original.width.toDouble() / original.height - targetAspectRatio)) best else originalPath
     }
 }
-
-internal fun retainedFraction(image: Double, page: Double) = minOf(image / page, page / image)
 
 internal fun IntSize.pageAspect(paper: Rect?) = if (paper != null && !paper.isEmpty) {
     paper.width.toDouble() / paper.height
@@ -48,23 +44,18 @@ internal fun fullscreenImageVariant(
     paper: Rect? = null,
 ): FullscreenImageVariant? {
     val properties = chapter.spineProperties
-    if (properties.fitWindow || !decision.automaticVariant &&
-        (!properties.fullScreen || decision.mode == FullPageImageDecisionMode.AutomaticReflow)
-    ) return null
+    if (properties.fitWindow || !properties.fullScreen) return null
     val dot = originalPath.lastIndexOf('.')
     if (dot <= originalPath.lastIndexOf('/') || originalPath.substring(0, dot).endsWith("~slim", true)) return null
     val siblings = chapter.resourcePaths?.slimSiblings(originalPath).orEmpty()
-    if (decision.automaticVariant && siblings.isEmpty()) return null
     val target = when {
-        decision.cover -> viewport.pageAspect(paper)
         decision.mode == FullPageImageDecisionMode.FixedLayout -> chapter.layoutExtension.aspectRatio
         else -> null
     }
     return FullscreenImageVariant(
         originalPath,
         siblings.firstOrNull() ?: originalPath.substring(0, dot) + "~slim" + originalPath.substring(dot),
-        target ?: viewport.pageAspect(null),
+        target ?: viewport.pageAspect(paper),
         siblings.drop(1),
-        decision.cover,
     )
 }

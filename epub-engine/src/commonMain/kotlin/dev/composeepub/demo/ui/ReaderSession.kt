@@ -18,14 +18,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.StyledChapter
-import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.engine.EpubLinks
 import dev.composeepub.engine.EpubMetadata
 import dev.composeepub.engine.EpubReadingSession
 import dev.composeepub.demo.epub.EpubChapter
-import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubDocumentTarget
 import dev.composeepub.demo.epub.EpubFootnote
 import dev.composeepub.demo.epub.EpubLinkKind
@@ -39,7 +37,6 @@ import dev.composeepub.demo.layout.ChapterResumeRejected
 import dev.composeepub.demo.layout.ChapterResumeRequest
 import dev.composeepub.demo.layout.ParagraphLayoutCache
 import dev.composeepub.demo.layout.ParagraphLayoutCacheStats
-import dev.composeepub.demo.layout.ScrollChapterLayout
 import dev.composeepub.demo.layout.ScrollPageSegment
 import dev.composeepub.demo.layout.paginateChapterCooperatively
 import dev.composeepub.demo.layout.ChapterLayoutContract
@@ -51,7 +48,6 @@ import dev.composeepub.demo.position.ReaderPageHit
 import dev.composeepub.demo.position.ReaderPageHint
 import dev.composeepub.demo.position.ReaderPosition
 import dev.composeepub.demo.position.hitTest
-import dev.composeepub.demo.search.ChapterSearchText
 import dev.composeepub.demo.search.ReaderSearchHit
 import dev.composeepub.demo.search.ReaderSearchSource
 import dev.composeepub.demo.navigation.ReaderNavigationState
@@ -90,7 +86,6 @@ private const val TurnReservePages = 4
 private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
     val layoutContract: ChapterLayoutContract, val paper: Rect? = null, val dark: Boolean = false,
-    val safeTop: Float = 0f,
 )
 private class ChapterReadFailure(cause: okio.IOException) : okio.IOException(cause.message.orEmpty(), cause)
 
@@ -814,18 +809,20 @@ class ReaderSession internal constructor(
     fun setEpubContentSize(
         contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
         paper: Rect?, dark: Boolean,
-    ) = setEpubContentSize(contentSize, measurer, readerStyle, devicePixelRatio, paper, dark, safeTop = 0f)
+    ) {
+        val viewport = if (contentSize.width > 0 && contentSize.height > 0)
+            IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
+        setPagination(Pagination(viewport, measurer, readerStyle, devicePixelRatio,
+            ChapterLayoutContract.FrozenPublication, paper, dark))
+    }
 
-    /** safeTop 是从整纸顶部量起的安全区高度，单位为 CSS 像素，不含页眉和正文边距。 */
+    /** 兼容旧调用。安全区已经由宿主从正文视口扣除，不能再叠加。 */
     fun setEpubContentSize(
         contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
         paper: Rect?, dark: Boolean, safeTop: Float,
     ) {
         require(safeTop.isFinite() && safeTop >= 0f)
-        val viewport = if (contentSize.width > 0 && contentSize.height > 0)
-            IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
-        setPagination(Pagination(viewport, measurer, readerStyle, devicePixelRatio,
-            ChapterLayoutContract.FrozenPublication, paper, dark, safeTop))
+        setEpubContentSize(contentSize, measurer, readerStyle, devicePixelRatio, paper, dark)
     }
 
     fun setViewport(
@@ -1473,12 +1470,11 @@ class ReaderSession internal constructor(
     /** 内容身份另由 revision 约束；颜色和动画不参与正文几何，字体使用本章实际解析依赖。 */
     private fun layoutFingerprint(request: Pagination, fontDependency: String): String =
         buildString {
-            append("compose-epub-layout-v170;").append(request.layoutContract.name)
+            append("compose-epub-layout-v171;").append(request.layoutContract.name)
             request.paper?.let { append(";${it.left};${it.top};${it.right};${it.bottom}") }
             append(';').append(request.viewport.width).append(';').append(request.viewport.height)
             append(';').append(request.devicePixelRatio)
             if (request.dark) append(";dark")
-            if (request.safeTop > 0f) append(";safeTop=").append(request.safeTop)
             val style = request.readerStyle
             append(';').append(style != null)
             if (style != null) {
@@ -1634,7 +1630,7 @@ class ReaderSession internal constructor(
                 fullscreenVariant = images?.fullscreenVariant,
                 layoutContract = request.layoutContract, paperBounds = request.paper, pageBreaks = pageBreaks,
                 paragraphCache = paragraphCache, paragraphFontKey = paragraphFontKey,
-                devicePixelRatio = request.devicePixelRatio, safeTop = request.safeTop,
+                devicePixelRatio = request.devicePixelRatio,
                 resume = resume, onResumePoints = if (paginationCache == null) null else { points -> content.resumePoints = points },
                 checkpoint = {
                     // 只在已交付稳定页后挂起构流，等待期间归还 IO 线程。

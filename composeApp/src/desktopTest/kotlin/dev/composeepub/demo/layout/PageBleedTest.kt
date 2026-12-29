@@ -91,7 +91,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 独立献词按整纸居中且保留首行缩进和段落外边距() {
+    fun 献词按版心居中且保留首行缩进和段落外边距() {
         val css = """
             html,body{height:100%}
             body{display:flex;flex-direction:column;justify-content:center;align-items:center}
@@ -99,21 +99,21 @@ class PageBleedTest {
             p{font-size:1em;text-indent:2em;text-align:justify}
             .content{text-align:center;margin:.5em 0}
         """
-        val text = "<p class='content'>谨献给守灯人，</p><p class='content'>是你让我看见远方的星光</p>"
+        val text = "<p class='content'>谨献给守灯人，</p><p class='content'>远方的星光</p>"
         val html = "<h1 title='献词'></h1>$text"
         val sheet = Rect(-10f, -83.2f, 374f, 770.13f)
         val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f, paragraphSpacing = 32f)
         for (font in listOf(16f, 20f, 24f)) {
             val page = pages(html, css, sheet, reader.copy(fontSize = font)).single()
-            assertTrue(page.fullPageArtwork)
-            assertEquals(sheet, page.contentBounds)
+            assertFalse(page.fullPageArtwork)
+            assertEquals(Rect(0f, 0f, 216f, 344f), page.contentBounds)
             val lines = page.tableLines
             assertEquals(2, lines.size)
-            for (line in lines) assertEquals(sheet.center.x + font, line.rect.center.x, .6f)
+            for (line in lines) assertEquals(page.contentBounds.center.x + font, line.rect.center.x, .6f)
             assertEquals(font, lines.last().rect.top - lines.first().rect.bottom, .1f)
             // 空标题的上下外边距仍参与整个 Flex 组的居中。
-            assertEquals(sheet.center.y + 1.34f * font, (lines.first().rect.top + lines.last().rect.bottom) / 2, .1f)
-            assertEquals("谨献给守灯人，是你让我看见远方的星光", page.sourceText)
+            assertEquals(page.contentBounds.center.y + 1.34f * font, (lines.first().rect.top + lines.last().rect.bottom) / 2, .1f)
+            assertEquals("谨献给守灯人，远方的星光", page.sourceText)
         }
         assertFalse(pages(html, css.replace("height:100%", "height:auto"), sheet, reader).first().fullPageArtwork)
         assertFalse(pages(html + "<p>后续正文</p>", css, sheet, reader).first().fullPageArtwork)
@@ -122,7 +122,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 独立制作信息页仅根字号随阅读设置变化且整纸显示浮动书名() {
+    fun 制作信息按正文宽度自然分页并保留固定字号() {
         val css = """
             body{text-align:center;padding:1em .5em}
             section{width:92%;margin:0 auto;padding:2em 1.5em;box-sizing:border-box;text-align:left}
@@ -143,18 +143,18 @@ class PageBleedTest {
         val size = IntSize(428, 616)
         val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.9f, paragraphSpacing = 16f)
         for (font in listOf(16f, 20f, 24f)) {
-            val page = pages(html, css, sheet, reader.copy(fontSize = font), size).single()
-            assertTrue(page.fullPageArtwork)
-            val image = page.images.single().contentRect
-            assertEquals(sheet.top + font * 3, image.top, .1f)
-            assertEquals(((sheet.width - font) * .92f - font * 3) * .65f, image.width, .1f)
+            val result = pages(html, css, sheet, reader.copy(fontSize = font), size)
+            assertTrue(result.size > 1)
+            assertTrue(result.none { it.fullPageArtwork })
+            val image = result.first().images.single().contentRect
+            assertEquals(font * 3, image.top, .1f)
+            assertEquals(((216f - font) * .92f - font * 3) * .65f, image.width, .1f)
             assertEquals(616f / 428f, image.height / image.width, .001f)
-            val lines = page.lines + page.tableLines
-            fun line(text: String) = lines.single { it.textLayout.layoutInput.text.text == text }
-            assertEquals(28f, line("制作信息").textLayout.layoutInput.style.fontSize.value)
-            assertEquals(13f, line(name).textLayout.layoutInput.style.fontSize.value)
-            assertEquals(line("书　名").rect.top, line(name).rect.top, .01f)
-            assertTrue(line("附灯塔分布图").rect.bottom <= sheet.bottom)
+            val lines = result.flatMap { it.lines + it.tableLines }
+            val heading = lines.first { it.textLayout.layoutInput.text.text == "制作信息" }
+            assertEquals(28f, heading.textLayout.layoutInput.style.fontSize.value)
+            assertTrue(lines.any { it.textLayout.layoutInput.style.fontSize.value == 13f })
+            assertTrue(result.joinToString("") { it.sourceText }.endsWith("附灯塔分布图"))
         }
         assertFalse(pages(html + "<p>正文</p>", css, sheet, reader, size).first().fullPageArtwork)
         assertFalse(pages(html, "$css span{float:none}", sheet, reader, size).first().fullPageArtwork)
@@ -192,7 +192,7 @@ class PageBleedTest {
         assertEquals(2f, first.width / first.height, .01f)
         assertEquals(24f, page.images.single { it.resourcePath?.endsWith("play.png") == true }.contentRect.width, .01f)
         val mixed = pages(html + "<p style='text-align:left'>正文</p>", styles, reader = reader).first()
-        assertEquals(0f, mixed.lines.first().rect.top, .01f)
+        assertEquals(19f, mixed.lines.first().rect.top, .01f)
         val custom = pages(html, styles + "h2{margin-top:7px;line-height:25px}", reader = reader).single()
         assertEquals(7f, custom.lines.first().rect.top, .01f)
         assertEquals(25f, custom.lines.first().rect.height, .01f)
@@ -212,7 +212,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 独立横向弹性简介按整纸居中且封面随内容宽度等比缩放() {
+    fun 横向弹性简介按版心居中且封面随内容宽度等比缩放() {
         val styles = """
             *{box-sizing:border-box}
             body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:5px}
@@ -224,18 +224,18 @@ class PageBleedTest {
         val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f, paragraphSpacing = 10f)
         for (sheet in listOf(paper, Rect(-10f, -83.2f, 374f, 770.13f))) {
             val page = pages(html, styles, sheet, reader, IntSize(1297, 1920)).single()
-            assertTrue(page.fullPageArtwork)
+            assertFalse(page.fullPageArtwork)
             val card = page.backgrounds.single { it.color == Color.White }.rect
-            assertEquals(sheet.center.x, card.center.x, .05f)
-            assertEquals(sheet.center.y, card.center.y, .05f)
-            assertEquals((sheet.width - 10f) * .95f, card.width, .05f)
+            assertEquals(page.contentBounds.center.x, card.center.x, .05f)
+            assertEquals(page.contentBounds.center.y, card.center.y, .05f)
+            assertEquals((216f - 10f) * .95f, card.width, .05f)
             val cover = page.images.single().contentRect
             assertEquals((card.width - 40f) * .4f - 4f, cover.width, .05f)
             assertEquals(1920f / 1297, cover.height / cover.width, .001f)
             val lines = page.lines + page.tableLines
             fun line(text: String) = lines.single { it.textLayout.layoutInput.text.text == text }
             assertEquals(24f, line("山中").textLayout.layoutInput.style.fontSize.value)
-            assertTrue(line("山中").rect.height < 48f)
+            assertEquals(48f, line("山中").rect.height, .01f)
             assertEquals(18.2f, line("简介").rect.height, .01f)
             assertTrue(line("制作").rect.bottom < card.bottom)
         }
@@ -268,7 +268,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 全屏简介遮罩与卡片共用整纸且保留作者行高和封面比例() {
+    fun 简介遮罩与卡片共用版心且保留作者行高和封面比例() {
         val styles = """
             body{background:url(page.png) fixed center/cover;position:relative;overflow:hidden;
                  min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center}
@@ -279,24 +279,20 @@ class PageBleedTest {
         val html = "<section>$banner<h1>书名</h1><p>作者</p></section>"
         val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.8f, paragraphSpacing = 10f)
         val page = pages(html, styles, reader = reader).single()
-        assertTrue(page.fullPageArtwork)
-        assertEquals(paper, page.backgrounds.first().rect)
+        assertFalse(page.fullPageArtwork)
+        assertEquals(page.contentBounds, page.backgrounds.first().rect)
         val card = page.backgrounds.last().rect
-        assertEquals(paper.center.x, card.center.x, .01f)
-        assertEquals(paper.center.y, card.center.y, .01f)
+        assertEquals(page.contentBounds.center.x, card.center.x, .01f)
+        assertEquals(page.contentBounds.center.y, card.center.y, .01f)
         val image = page.images.single().contentRect
-        assertEquals(96f, image.width, .01f)
-        assertEquals(48f, image.height, .01f)
+        assertEquals(86.4f, image.width, .01f)
+        assertEquals(43.2f, image.height, .01f)
         val title = page.tableLines.single { it.textLayout.layoutInput.text.text == "书名" }
         assertEquals(26.4f, title.rect.height, .01f)
-        assertTrue(page.tableLines.last().rect.height < 16f * 1.8f)
+        assertEquals(16f * 1.8f, page.tableLines.last().rect.height, .01f)
         val fractional = paper.copy(right = 228.3f, bottom = 368.3f)
         val mask = pages(html, styles, fractional, reader).single().backgrounds.first().rect
-        assertEquals(fractional.right, mask.right, .01f)
-        assertEquals(fractional.bottom, mask.bottom, .01f)
-        pixels(page) { color ->
-            for (x in listOf(0, 239)) for (y in listOf(0, 399)) assertEquals(Color(0xFF808080), color(x, y))
-        }
+        assertEquals(page.contentBounds, mask)
         val mixed = pages(html + "<p>正文</p>", styles, reader = reader).first()
         assertFalse(mixed.fullPageArtwork)
         assertEquals(216f, mixed.backgrounds.first().rect.width, .01f)
@@ -305,7 +301,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 固定背景制作说明使用整纸宽度保留左右不同的外边距() {
+    fun 固定背景制作说明使用版心宽度保留左右不同的外边距() {
         val css = """
             body{margin:0 1%;background:url(lake.jpg) no-repeat bottom center fixed;background-size:cover}
             div{margin:.5em 3em 0 1em;padding:1em 0;background:rgba(247,250,249,.9);
@@ -318,12 +314,12 @@ class PageBleedTest {
         val sheet = Rect(-10f, -83.2f, 374f, 770.13f)
         val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f, paragraphSpacing = 28f)
         val page = pages(html, css, sheet, reader).single()
-        assertTrue(page.fullPageArtwork)
+        assertFalse(page.fullPageArtwork)
         assertTrue(page.hasFixedBackground)
         val card = page.borders.single().rect
-        assertEquals(sheet.top + 10f, card.top, .02f)
-        assertEquals(sheet.left + 23.84f, card.left, .02f)
-        assertEquals(sheet.right - 63.84f, card.right, .02f)
+        assertEquals(10f, card.top, .02f)
+        assertEquals(22.16f, card.left, .02f)
+        assertEquals(216f - 62.16f, card.right, .02f)
         assertEquals(card.center.x, page.lines.first().rect.center.x, .5f)
         assertEquals(26f, page.lines.first().rect.height, .02f)
         assertEquals(16.9f, page.lines.last().rect.height, .02f)
@@ -331,44 +327,37 @@ class PageBleedTest {
         // 增删文字或图片不改变页面背景的传播，也不改变作者指定的卡片宽度。
         for (content in listOf(html + "<p>正文</p>", html.replace("星河", "文".repeat(601)), html.replace("星河", banner))) {
             val first = pages(content, css, sheet, reader).first()
-            assertEquals(sheet, first.openingPaper)
+            assertEquals(216f, first.contentBounds.width)
             assertEquals(card.width, first.borders.first().rect.width, .02f)
         }
     }
 
     @Test
-    fun 独立固定背景介绍页保留装饰行和空标题行且按整纸换行() {
-        val page = introduction().single()
-        assertTrue(page.fullPageArtwork)
-        assertTrue(page.images.isEmpty())
-        assertEquals("在漫长的冬夜里，灯塔依然照亮归航的每一艘船。", page.sourceText.trim())
-        val lines = page.lines.filter { it.endOffset > it.firstOffset }
-        assertEquals(2, lines.size)
-        assertEquals(14, lines.first().endOffset)
-        assertEquals(8, lines.last().endOffset - lines.last().firstOffset)
-        val bounds = page.contentBounds
-        assertEquals(bounds.center.x + 20f, lines.first().rect.center.x, .5f)
-        assertEquals(bounds.center.x, lines.last().rect.center.x, .5f)
-        assertEquals(265.81f, lines.first().rect.top - bounds.top, 1.5f)
-        assertEquals(26f, lines.last().rect.top - lines.first().rect.top, .1f)
-        assertNotNull(page.hitTest(lines.first().rect.center, index))
-        val noPadding = introduction("h2 b{padding:0}").single()
-        assertEquals(23.4f, lines.first().rect.top - noPadding.lines.takeLast(2).first().rect.top, 1.5f)
-        val present = introduction(image = true).single()
-        assertTrue(present.fullPageArtwork)
-        val image = present.images.single().contentRect
-        assertEquals(bounds.width * .98f, image.width, .1f)
-        assertEquals(image.width / 2, image.height, .1f)
-        assertEquals(image.height - 26f, present.lines.takeLast(2).first().rect.top - lines.first().rect.top, .1f)
+    fun 背景定位不影响缺图和空标题行的占位() {
+        for (image in listOf(false, true)) {
+            val page = introduction(image = image).single()
+            val reference = introduction("body{background-attachment:scroll}", image = image).single()
+            assertFalse(page.fullPageArtwork)
+            assertEquals(reference.lines.map { it.rect }, page.lines.map { it.rect })
+            assertEquals("在漫长的冬夜里，灯塔依然照亮归航的每一艘船。", page.sourceText.trim())
+            val lines = page.lines.filter { it.endOffset > it.firstOffset }
+            assertEquals(26f, lines.last().rect.top - lines.first().rect.top, .1f)
+            assertNotNull(page.hitTest(lines.first().rect.center, index))
+            if (image) {
+                val rect = page.images.single().contentRect
+                assertEquals(364f * .98f, rect.width, .1f)
+                assertEquals(rect.width / 2, rect.height, .1f)
+            } else assertTrue(page.images.isEmpty())
+        }
     }
 
     @Test
-    fun 画布宽度由背景的固定定位和覆盖方式决定() {
+    fun 正文宽度与背景定位和覆盖方式无关() {
         assertFalse(introduction("body{background-attachment:scroll}").first().fullPageArtwork)
         assertFalse(introduction("body{background-size:contain}").first().fullPageArtwork)
         for (extra in listOf("<p>后续正文</p>", "<p class='quote'>下一段</p>")) {
             val page = introduction(after = extra).single()
-            assertEquals(384f, page.contentBounds.width, .01f)
+            assertEquals(364f, page.contentBounds.width, .01f)
             assertTrue(page.sourceText.endsWith(if ("quote" in extra) "下一段" else "后续正文"))
         }
     }
@@ -401,7 +390,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 独立卷首按整纸排版且分隔线尊重作者覆盖() {
+    fun 卷首按版心排版且分隔线尊重作者覆盖() {
         val css = "body{background:url(page.png) no-repeat fixed center bottom;background-size:cover}" +
             "h1{background:url(frame.png) no-repeat center;background-size:contain;text-align:center;" +
             "font-size:1.1em;line-height:130%;margin:1em 0;padding:1em 2em}" +
@@ -409,19 +398,19 @@ class PageBleedTest {
         val html = "<h1>第一卷<hr/><span>远山深处灯火依然明亮</span></h1>"
         val reader = CssReaderStyle(fontSize = 20f)
         val page = pages(html, css, reader = reader).single()
-        assertTrue(page.fullPageArtwork)
+        assertFalse(page.fullPageArtwork)
         val frame = page.backgrounds.single().rect
-        assertEquals(paper.left, frame.left, .01f)
-        assertEquals(paper.top + 22f, frame.top, .01f)
-        assertEquals(paper.width, frame.width, .01f)
+        assertEquals(0f, frame.left, .01f)
+        assertEquals(22f, frame.top, .01f)
+        assertEquals(216f, frame.width, .01f)
         assertEquals(1f, page.borders.single().rect.height)
-        assertEquals(2, page.lines.size)
+        assertEquals(3, page.lines.size)
         assertEquals("远山深处灯火依然明亮", page.sourceText.takeLast(10))
         assertNotNull(page.hitTest(page.lines.last().rect.center, index))
         val custom = pages(html, css + "hr{border-bottom:4px solid red}", reader = reader).single()
         assertEquals(4f, custom.borders.single().rect.height)
         val mixed = pages(html + "<p>正文</p>", css, reader = reader).first()
-        assertEquals(paper.width, mixed.backgrounds.first().rect.width, .01f)
+        assertEquals(216f, mixed.backgrounds.first().rect.width, .01f)
         val ordinary = pages(html + "<p>正文</p>", css + "body{background-attachment:scroll}", reader = reader).first()
         assertFalse(ordinary.fullPageArtwork)
         assertEquals(216f, ordinary.backgrounds.first().rect.width, .01f)
@@ -475,20 +464,20 @@ class PageBleedTest {
     }
 
     @Test
-    fun 固定背景下的百分比外边距按整纸内的包含块宽度计算() {
+    fun 固定背景下的百分比外边距按正文内的包含块宽度计算() {
         val body = "<p>第一行<br/>第二行<br/>第三行</p>"
         val background = "body{margin:0 1%;background:url(banner.png) top center/cover no-repeat fixed}"
         val quote = "p{margin:80% 0;text-align:center;font-size:75%;line-height:130%}"
         val page = pages(body, background + quote, reader = CssReaderStyle(fontSize = 20f)).single()
         assertNotNull(page.authorPageBackgroundImage)
         assertEquals(3, page.lines.size)
-        assertEquals(paper, page.openingPaper)
-        assertEquals(paper.top + paper.width * .98f * .8f, page.lines.first().rect.top, .1f)
+        assertEquals(216f, page.contentBounds.width)
+        assertEquals(216f * .98f * .8f, page.lines.first().rect.top, .1f)
         for (line in page.lines) {
             assertEquals(paper.center.x, line.rect.center.x, .1f)
             assertEquals(19.5f, line.rect.height, .1f)
         }
-        assertEquals(0f, pages(body, quote).single().lines.first().rect.top, .1f)
+        assertEquals(216f * .8f, pages(body, quote).single().lines.first().rect.top, .1f)
     }
 
     @Test
@@ -499,9 +488,9 @@ class PageBleedTest {
         for (root in listOf("html", "body")) {
             val page = pages(html, root + css + spacing).single()
             val line = page.lines.first()
-            assertEquals(paper, page.openingPaper)
-            assertEquals(paper.left, line.rect.left, .1f)
-            assertEquals(paper.top + paper.width * .6f * .25f, line.rect.top, .1f)
+            assertEquals(216f, page.contentBounds.width)
+            assertEquals(0f, line.rect.left, .1f)
+            assertEquals(216f * .6f * .25f, line.rect.top, .1f)
             assertNotNull(page.hitTest(line.rect.center, index))
         }
         for (local in listOf("section", "html{background:white}body")) {
@@ -763,7 +752,7 @@ class PageBleedTest {
         val badge = page.backgrounds.single().rect
         val divider = page.borders.single().rect
         val (name, number, english, title) = page.lines
-        assertEquals(badge.right + 3.75f, divider.left, .1f)
+        assertEquals(badge.right + 3f, divider.left, .1f)
         assertEquals(number.rect.left, english.rect.left, .1f)
         assertTrue(number.rect.left > divider.left)
         assertTrue(name.rect.top >= badge.top && name.rect.bottom <= badge.bottom + .01f)
@@ -787,7 +776,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 满页竖排卷标题居中且上下内边距不生成空白尾页() {
+    fun 竖排标题按内容盒居中并保留内边距() {
         val css = """
             html,body{height:100%}
             h1{display:flex;justify-content:center;align-items:center;writing-mode:vertical-rl;
@@ -800,42 +789,28 @@ class PageBleedTest {
         val line = page.lines.single()
         assertEquals(CssWritingMode.VerticalRl, line.writingMode)
         assertEquals(108f, line.rect.center.x, .1f)
-        assertEquals(172f, line.rect.center.y, .1f)
+        assertEquals(192f, line.rect.center.y, .1f)
         assertEquals(2, line.verticalGlyphs.size)
         assertTrue(line.verticalGlyphs.first().rect.top < line.verticalGlyphs.last().rect.top)
         assertEquals(listOf("上册", "第一章"), pages("<h1>上册</h1><p>第一章</p>", css).map { it.sourceText })
     }
 
     @Test
-    fun 整屏卷名的上下内边距计入页高且不产生纯背景尾页() {
-        val title = "<h1>第一卷 乌子行</h1>"
-        val css = "body{background:url(banner.png) center/cover no-repeat}" +
-            "h1{display:flex;align-items:center;justify-content:center;height:100vh;padding:10px;font-size:28px}"
-        val page = pages(title, css).single()
-        assertEquals("第一卷 乌子行", page.sourceText)
-        assertEquals(344f, page.flowExtent, .01f)
-        val line = page.tableLines.single()
-        assertEquals(172f, line.rect.center.y, .1f)
-        assertNotNull(page.hitTest(line.rect.center, index))
-        val asymmetric = "h1{padding:20px 10px 4px;border:2px solid red;flex-direction:column}"
-        val reference = pages(title, "$css $asymmetric h1{box-sizing:border-box}").single()
-        assertEquals(reference.tableLines.single().rect, pages(title, css + asymmetric).single().tableLines.single().rect)
-        assertEquals(listOf("第一卷 乌子行", "正文"), pages("$title<p>正文</p>", css).map { it.sourceText })
-        assertEquals(2, pages(title, "$css h1{height:150vh}").size)
-    }
-
-    @Test
-    fun 满页弹性版权页的内边距不把背景挤到下一页() {
-        val css = "body{display:flex;height:100vh;padding:20px;align-items:center;justify-content:center;" +
-            "background:url(banner.png) center/cover no-repeat} div{padding:8px;background:white}"
-        val card = "<div>版权信息</div>"
-        val result = pages(card, css)
-        assertEquals(1, result.size)
-        val page = result.single()
-        assertEquals("版权信息", page.sourceText)
-        val reference = pages(card, "$css body{box-sizing:border-box}").single()
-        assertEquals(reference.tableLines.single().rect, page.tableLines.single().rect)
-        assertEquals(2, pages(card, "$css body{height:150vh}").size)
+    fun 弹性标题和正文根盒均按声明的盒模型计算高度() {
+        for (tag in listOf("body", "h1")) {
+            val text = if (tag == "body") "<div>版权信息</div>" else "<h1>版权信息</h1>"
+            val css = "$tag{display:flex;align-items:center;justify-content:center;height:100vh;" +
+                "padding:20px 0;font-size:20px;background:url(banner.png) center/cover no-repeat}"
+            val fitted = pages(text, "$css $tag{box-sizing:border-box}").single()
+            assertEquals(172f, fitted.tableLines.single().rect.center.y, .1f)
+            val content = pages(text, css)
+            assertEquals(2, content.size)
+            assertEquals("版权信息", content.joinToString("") { it.sourceText })
+            val line = content.first().tableLines.single()
+            assertEquals(192f, line.rect.center.y, .1f)
+            assertNotNull(content.first().hitTest(line.rect.center, index))
+            assertEquals(2, pages(text, "$css $tag{height:150vh}").size)
+        }
     }
 
     @Test
@@ -857,18 +832,18 @@ class PageBleedTest {
     }
 
     @Test
-    fun 整页背景保留内部标题且卡片和多页不扩展() {
+    fun 普通容器背景不因独占页面而出血() {
         val content = "<div><h1>TEXT</h1></div>"
         val cover = "div{display:flex;align-items:center;justify-content:center;height:100vh;" +
             "background:url(banner.png) center/cover no-repeat}"
         val page = pages(content, cover).single()
-        assertTrue(page.hasBleed)
-        assertTrue(pages(content, "$cover div{margin:0 auto}").single().hasBleed)
+        assertFalse(page.hasBleed)
+        assertFalse(pages(content, "$cover div{margin:0 auto}").single().hasBleed)
         assertFalse(page.fullPageArtwork)
         val line = page.tableLines.single()
         assertNotNull(page.hitTest(line.rect.center, index))
         pixels(page) { color ->
-            for (x in listOf(1, 238)) for (y in listOf(1, 398)) assertEquals(Color.Green, color(x, y))
+            for (x in listOf(1, 238)) for (y in listOf(1, 398)) assertEquals(Color.White, color(x, y))
         }
         for (extra in listOf("width:80%", "height:120px", "border-radius:12px", "height:200vh")) {
             val cards = pages(content, "$cover div{$extra}")
@@ -934,8 +909,8 @@ class PageBleedTest {
         val raw = "url('a/10vh.png') 50vw 25vh / 100vmin 100vmax '10vw'"
         assertEquals("url('a/10vh.png') 108.0px 86.0px / 216.0px 344.0px '10vw'", viewport.resolve(raw))
         val page = pages("<div style='height:100vh;background:url(banner.png) center/cover'></div>", "").single()
-        assertTrue(page.fullPageArtwork)
-        pixels(page) { assertEquals(Color.Green, it(238, 398)) }
+        assertFalse(page.fullPageArtwork)
+        pixels(page) { assertEquals(Color.White, it(238, 398)) }
     }
 
     private fun pages(

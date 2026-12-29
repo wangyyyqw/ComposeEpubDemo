@@ -134,30 +134,12 @@ class EpubBook private constructor(
             else readLinkedDocument(zip, item.copy(path = path), null, checkCancellation)
         }
         checkCancellation()
-        chapter.copy(noteReferenceKinds = kinds, layoutExtension = layoutExtension,
-            scanSequence = text.length <= 2048 && zip.isScanSequence(index))
-    }
-
-    /** 与墨屿一致，只查看 ZIP 目录中连续八个同模式短章节，不解压相邻正文。 */
-    private fun FileSystem.isScanSequence(index: Int): Boolean {
-        if (spine.size < 8) return false
-        val digits = Regex("[0-9]+")
-        val pattern = spine[index].sourceHref.replace(digits, "#")
-        fun short(i: Int): Boolean {
-            val item = spine.getOrNull(i) ?: return false
-            return item.sourceHref.replace(digits, "#") == pattern &&
-                (metadataOrNull("/${item.path}".toPath())?.size ?: Long.MAX_VALUE) <= 2048
+        val layout = when {
+            "rendition:layout-pre-paginated" in item.properties.tokens -> EpubLayoutType.FixedPage
+            "rendition:layout-reflowable" in item.properties.tokens -> EpubLayoutType.Reflow
+            else -> layoutExtension.layout
         }
-        if (!short(index)) return false
-        var count = 1
-        for (step in listOf(-1, 1)) {
-            var i = index + step
-            while (short(i)) {
-                if (++count == 8) return true
-                i += step
-            }
-        }
-        return false
+        chapter.copy(noteReferenceKinds = kinds, layoutExtension = layoutExtension.copy(layout = layout))
     }
 
     /** 只解析真实资源路径，不读取资源；脚注导出仍保留其文档相对 URL。 */
@@ -270,8 +252,7 @@ class EpubBook private constructor(
                     zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
                 }.filter { zip.metadataOrNull("/$it".toPath())?.isRegularFile == true }
                 val title = publication.title ?: file.name.substringBeforeLast('.').ifEmpty { "未命名书籍" }
-                return EpubBook(zip, title, publication, EpubResourcePaths(resourceNames, publication.resourceAliases,
-                    publication.declaredCoverPath))
+                return EpubBook(zip, title, publication, EpubResourcePaths(resourceNames, publication.resourceAliases))
             } catch (error: Throwable) {
                 zip.close()
                 throw error

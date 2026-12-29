@@ -91,6 +91,14 @@ class StyleBookTest(unittest.TestCase):
             self.assertEqual(["../006/Images/card.png", "../005/Images/cover.png"], sources)
             self.assertIn(href, archive.read(NAV).decode())
 
+    def test_only_explicit_spine_properties(self):
+        self.assertEqual(28, build(self.book))
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")
+                     if item.get("properties")}
+            self.assertEqual({"ch027": "duokan-page-fullscreen", "ch028": "rendition:layout-pre-paginated"}, flags)
+
     def test_every_pair_has_its_own_stylesheet_and_ordered_navigation(self):
         self.record("002-蓝色", "blue")
         self.record("001-红色", "red")

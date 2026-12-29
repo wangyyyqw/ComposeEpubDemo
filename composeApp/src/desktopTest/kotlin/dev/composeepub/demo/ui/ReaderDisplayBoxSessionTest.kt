@@ -363,14 +363,29 @@ class ReaderDisplayBoxSessionTest {
     }
 
     @Test
-    fun `固定OPF自动整页纵漫竖排变换和画廊整章不调用sampler`() {
+    fun 普通单图和正文共用采样路径() {
+        val calls = AtomicInteger()
+        val spec = DisplayBoxBookSpec("<img src='picture.png'/>")
+        withSampledDisplayBoxSession(spec, sample = { bytes, width ->
+            calls.incrementAndGet()
+            sampleDisplayBoxBitmap(bytes, width)
+        }) { _, reader, measurer ->
+            reader.setViewport(IntSize(200, 250), measurer, devicePixelRatio = .5f)
+            val pages = awaitDisplayBoxChapter(reader)
+            assertTrue(calls.get() > 0)
+            assertFalse(pages.single().fullPageArtwork)
+            assertNotNull(pages.single().images.single().bitmap)
+        }
+    }
+
+    @Test
+    fun `固定版与显式整页纵漫竖排变换和画廊整章不调用sampler`() {
         val image = "<img src='picture.png'/>"
         val ordinary = "<p>前文</p>$image<p>后文</p>"
         val cases = listOf(
             DisplayBoxBookSpec(image, layout = "fixed-page"),
             DisplayBoxBookSpec(image, flags = "duokan-page-fullscreen"),
             DisplayBoxBookSpec(ordinary, flags = "duokan-page-fitwindow"),
-            DisplayBoxBookSpec(image),
             DisplayBoxBookSpec(ordinary, layout = "vertical-comic"),
             DisplayBoxBookSpec(ordinary, bodyStyle = "writing-mode:vertical-rl"),
             DisplayBoxBookSpec(ordinary, bodyStyle = "transform:scale(0.5)"),

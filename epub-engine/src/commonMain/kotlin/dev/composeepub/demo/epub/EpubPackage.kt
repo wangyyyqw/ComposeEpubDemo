@@ -47,7 +47,6 @@ internal class EpubPackage(
     val date: String = "",
     val description: String = "",
     val identifier: String = "",
-    val declaredCoverPath: String? = null,
     val pageProgressionRtl: Boolean? = null,
 )
 
@@ -179,7 +178,12 @@ private fun parsePackage(
     val metadata = opf.childNamed("metadata")
     val bookMetadata = readBookMetadata(zip, metadata, manifest, path, spine, resourceAliases,
         includeSpineCoverFallback)
-    val layoutExtension = readEpubLayoutExtension(zip)
+    val extension = readEpubLayoutExtension(zip)
+    val fixed = metadata?.children()?.any { meta ->
+        meta.localName() == "meta" && meta.attr("property").trim() == "rendition:layout" &&
+            meta.attr("refines").isEmpty() && meta.text().trim() == "pre-paginated"
+    } == true
+    val layoutExtension = if (fixed) extension.copy(layout = EpubLayoutType.FixedPage) else extension
     val nav = manifest.values.firstOrNull { it.hasNavigationProperty }?.path
         ?: manifest.values.firstOrNull { it.isNavigation }?.path
     // 冻结 OPF 解析先跳过空 href，并使用 manifest 的通用扩展推断结果。
@@ -224,7 +228,7 @@ private fun parsePackage(
     return EpubPackage(bookMetadata.title, spine, navigation, targets,
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
         documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases,
-        resourceRepairs.count, declaredCoverPath = bookMetadata.declaredCoverPath, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
+        resourceRepairs.count, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
         pageProgressionRtl = when (spineElement?.attr("page-progression-direction")?.trim()?.lowercase()) {
             "rtl" -> true
             "ltr" -> false
@@ -464,7 +468,7 @@ private fun readExtensionDimension(
     return value
 }
 
-private data class BookMetadata(val title: String?, val author: String, val coverPath: String?, val declaredCoverPath: String?)
+private data class BookMetadata(val title: String?, val author: String, val coverPath: String?)
 
 private fun readBookMetadata(
     zip: FileSystem,
@@ -500,7 +504,7 @@ private fun readBookMetadata(
     }
     val declared = epub3Cover ?: epub2Cover
     val cover = declared ?: if (includeSpineCoverFallback) readSpineCover(zip, spine, manifest) else null
-    return BookMetadata(title, author, cover, declared)
+    return BookMetadata(title, author, cover)
 }
 
 private fun readSpineCover(

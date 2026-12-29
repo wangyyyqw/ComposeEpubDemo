@@ -3,8 +3,6 @@ package dev.composeepub.demo.layout
 import dev.composeepub.demo.css.CssBackgroundClip
 import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssOverflow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -16,7 +14,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -83,7 +80,6 @@ class ReaderPage internal constructor(
     /** 固定版面与显式固定页分支在滚动布局中保留分页视口。 */
     internal val preserveScrollViewport: Boolean = false,
     internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
-    internal val openingPaper: Rect? = null,
     internal val verticalFlow: Boolean = false,
 ) {
     /** 仅包含可由连续滚动宿主动态定位的 CSS sticky 组。 */
@@ -103,11 +99,8 @@ class ReaderPage internal constructor(
     internal val hasFixedBackground = hasFixedBlockBackground ||
         authorPageBackgroundImage.hasFixedAttachment() || authorPageGradient.hasFixedAttachment()
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
-    /** 独立卷首、封面和横向出血单图让出页脚。 */
-    val fullPageArtwork = openingPaper != null || images.any { it.fullPagePaint != null } ||
-        sourceText.isEmpty() && lines.isEmpty() && tableLines.isEmpty() &&
-        (images.singleOrNull()?.let { blockImageClips[it.paintOrder]?.bleed }?.let { it.left && it.right } == true ||
-            backgrounds.singleOrNull()?.let { it.image != null && it.bleed.left && it.bleed.right } == true)
+    /** 仅表示由书内明确声明接管的整页图片，不控制阅读器界面。 */
+    val fullPageArtwork = images.any { it.fullPagePaint != null }
 
     internal var excludedPointerPaths: Set<List<Int>> = emptySet()
         private set
@@ -154,7 +147,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>, galleries: List<Re
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-    blockImageClips = blockImageClips, openingPaper = openingPaper, verticalFlow = verticalFlow,
+    blockImageClips = blockImageClips, verticalFlow = verticalFlow,
 ).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
     .withScrollSlice(isScrollSlice)
 
@@ -469,10 +462,7 @@ internal data class ReaderFullPageImagePaint(
     val horizontalAlignment: FullPageImageAlignment,
     val fill: Boolean = false,
     val floating: Boolean = false,
-    val titlePage: Boolean = false,
-) {
-    val standalone get() = floating || titlePage
-}
+)
 
 internal data class ReaderBackground(
     val color: Color?,
@@ -575,9 +565,8 @@ fun DrawScope.drawReaderPage(
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
     for (image in page.images) {
         if (image.fullPagePaint == null) continue
-        if (fullPageBounds != null || image.fullPagePaint.standalone) {
-            val bounds = fullPageBounds ?: Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
-            drawReaderFullPageImage(image, bounds, paint)
+        if (fullPageBounds != null) {
+            drawReaderFullPageImage(image, fullPageBounds, paint)
         } else {
             clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
                 drawReaderImage(image, paint)
@@ -1291,7 +1280,7 @@ private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Re
     if (fill) return bounds
     val sx = bounds.width.toDouble() / bitmap.width
     val sy = bounds.height.toDouble() / bitmap.height
-    val scale = if (floating) minOf(sx, sy) * .85 else if (contain) minOf(sx, sy) else maxOf(sx, sy)
+    val scale = if (contain) minOf(sx, sy) else maxOf(sx, sy)
     val width = bitmap.width * scale
     val height = bitmap.height * scale
     val left = when (horizontalAlignment) {
@@ -1326,36 +1315,8 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect, 
         if (paint?.decorations?.image?.invoke(this, image, bounds) == true) return@clipRect
         val bitmap = image.bitmap ?: return@clipRect
         val destination = image.bitmapDestination(bitmap, bounds)
-        val layout = image.fullPagePaint
-        if (layout?.floating == true || layout?.titlePage == true && !bitmap.hasAlpha &&
-            retainedFraction(bitmap.width.toDouble() / bitmap.height, bounds.width.toDouble() / bounds.height) < .92
-        ) drawCoverBackdrop(bitmap, bounds, paint?.palette?.background ?: Color.White)
-        if (layout?.floating == true) {
-            val radius = CornerRadius(8f)
-            drawBlurFilterLayer(this, destination.inflate(20f), 9f) {
-                drawRoundRect(Color(0x66000000), destination.topLeft + Offset(0f, 3f), destination.size, radius)
-            }
-            clipPath(Path().apply { addRoundRect(RoundRect(destination, radius)) }) {
-                drawRect(Color.White, destination.topLeft, destination.size)
-                drawPageBitmap(bitmap, destination)
-            }
-        } else drawPageBitmap(bitmap, destination)
+        drawPageBitmap(bitmap, destination)
     }
-}
-
-/** 用低分辨率模糊底图衬托完整封面，避免按整屏像素分配模糊图层。 */
-private fun DrawScope.drawCoverBackdrop(bitmap: ImageBitmap, bounds: Rect, background: Color) {
-    val scale = bounds.size.maxDimension / 192f
-    val sample = Rect(Offset.Zero, bounds.size / scale)
-    val crop = ReaderFullPageImagePaint(false, FullPageImageAlignment.Center).destination(bitmap, sample)
-    withTransform({
-        translate(bounds.left, bounds.top)
-        scale(scale, scale, pivot = Offset.Zero)
-    }) {
-        drawBlurFilterLayer(this, sample, sample.size.minDimension * .095f) { drawPageBitmap(bitmap, crop) }
-    }
-    val tint = if (background.luminance() < .35f) Color(0x78000000) else Color(0x26ffffff)
-    drawRect(tint, bounds.topLeft, bounds.size)
 }
 
 private fun DrawScope.drawPageBitmap(bitmap: ImageBitmap, destination: Rect) {

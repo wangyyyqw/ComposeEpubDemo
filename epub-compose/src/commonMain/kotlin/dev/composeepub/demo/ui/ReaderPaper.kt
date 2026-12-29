@@ -205,14 +205,13 @@ private fun rememberPaperGeometry(
         val layout = layoutForSize(size)
         val window = Rect(-safeOrigin, Offset(size.width.toFloat(), size.height.toFloat()) + windowEndInsets)
             .translate(-layout.contentOrigin)
-        // 纸面原点还包含正文边距和页眉，整页卡片只需避开设备安全区。
-        Triple(layout.viewport, Rect(window.topLeft / density, window.bottomRight / density), safeOrigin.y / density)
+        layout.viewport to Rect(window.topLeft / density, window.bottomRight / density)
     }
     LaunchedEffect(reader, turn, measuredSize, readerStyle, density, dark, measurer) {
         // 布局回调一旦给出尺寸即可排版。实际零尺寸仍通知会话暂停，首次尚未测量时保留已有分页。
-        snapshotFlow { measuredSize.value?.let(measurement) }.filterNotNull().collect { (viewport, paper, safeTop) ->
+        snapshotFlow { measuredSize.value?.let(measurement) }.filterNotNull().collect { (viewport, paper) ->
             turn.reset()
-            reader.setEpubContentSize(viewport, measurer, readerStyle, density, paper, dark, safeTop)
+            reader.setEpubContentSize(viewport, measurer, readerStyle, density, paper, dark)
         }
     }
     return layoutForSize(measuredSize.value ?: IntSize.Zero)
@@ -242,7 +241,6 @@ internal fun BoxScope.ReaderCornerOverlay(
     margins: ReaderContentMargins,
     showDeviceStatus: Boolean,
 ) {
-    if (reader.currentPage?.fullPageArtwork == true) return
     if (cornerInfo.hasHeader && reader.currentPageIndex != 0) {
         ReaderCornerRow(
             reader.paperCornerValue(cornerInfo.topLeft),
@@ -635,6 +633,7 @@ fun Modifier.consumeReaderTouches(): Modifier = pointerInput(Unit) {
 
 /** 纸面和重排共用同一阅读设置，不将段距混入视口边距。 */
 internal fun ReaderPreferences.readerStyle(): CssReaderStyle = CssReaderStyle(
+    justifyUnspecifiedProse = false,
     fontSize = fontSizePx,
     lineHeightMultiplier = lineHeightMultiplier,
     paragraphSpacing = paragraphSpacingPx,

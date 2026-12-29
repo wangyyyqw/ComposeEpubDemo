@@ -13,7 +13,7 @@ import kotlin.test.assertIs
 
 class CssReaderSizingTraceTest {
     @Test
-    fun 普通段落的字号宽度缩进与自动对齐随字号往返() {
+    fun 固定字号和基于该字号的相对宽度不随阅读字号变化() {
         val source = chapter("""
             .panel { width:280px }
             .panel p { padding:0; border:0; margin:0 }
@@ -28,16 +28,16 @@ class CssReaderSizingTraceTest {
         assertEquals(panels[1], panels[3])
         val panel = panels[1]
         assertEquals(panel, prepare(source, 18f, diagnostic).child(0).child(0))
-        assertSample(panel, 20.7f, 207f, 36.5f)
-        assertSample(panels[2], 27.6f, 276f, 2f)
+        assertSample(panel, 18.4f, 184f, 48f)
+        assertSample(panels[2], 18.4f, 184f, 48f)
         val size = traces.first { it.property == FontSize }
         val winner = checkNotNull(size.winner)
         assertEquals("var(--local)", assertIs<CssPendingValue>(winner.original.value).text)
         assertEquals(18.4f, assertIs<CssMeasure>(winner.resolved.value).value)
         assertEquals(CssOrigin.Author, winner.origin)
-        assertEquals(CssStyleDecision.ReadingScale, size.decision)
-        assertEquals(20.7f, assertIs<Float>(size.effective), .0001f)
-        assertEquals(207f, assertIs<CssLength>(traces.first { it.property == Width }.effective).value, .0001f)
+        assertEquals(CssStyleDecision.Declared, size.decision)
+        assertEquals(18.4f, assertIs<Float>(size.effective), .0001f)
+        assertEquals(184f, assertIs<CssLength>(traces.first { it.property == Width }.effective).value, .0001f)
     }
 
     private fun assertSample(panel: StyledElement, fontSize: Float, contentWidth: Float, centering: Float) {
@@ -81,7 +81,7 @@ class CssReaderSizingTraceTest {
     }
 
     @Test
-    fun 禁用固定像素框高度策略只改变可缩放框的高度() {
+    fun 作者固定像素高度与负外边距不受阅读字号影响() {
         val source = chapter("""
             .frame { width:80px; height:280px } .percent { width:80%; height:280px }
             .inline { display:inline-block; width:80px; height:280px }
@@ -92,19 +92,9 @@ class CssReaderSizingTraceTest {
         for (size in listOf(null, 20f, 24f, 20f, null)) {
             val armed = CssStyleDiagnostics(listOf(0, 0), setOf(Height), report = traces::add)
             val original = prepare(source, size, armed).child(0)
-            val disabled = prepare(source, size, CssStyleDiagnostics(listOf(0, 0), setOf(Height),
-                disableFixedFrame = true, report = traces::add)).child(0)
-            val frame = original.child(0).style
-            val scale = (size ?: 16f) / 16f
-            assertEquals(CssLength(80f), frame.width)
-            assertEquals(CssLength(280f * scale), frame.height)
-            assertEquals(CssLength(280f), disabled.child(0).style.height)
-            assertEquals(original.child(0).copy(style = frame.copy(height = CssLength(280f))), disabled.child(0))
-            assertEquals(original.children.drop(1), disabled.children.drop(1))
-            assertEquals(listOf(280f, 280f, 280f), (1..3).map { original.child(it).style.height!!.value })
-            assertEquals(-225f * scale, original.child(4).style.margin.top.value)
-            assertEquals(if (size == null) CssStyleDecision.Declared else CssStyleDecision.FixedFrameHeight,
-                traces[traces.lastIndex - 1].decision)
+            assertEquals(CssLength(80f), original.child(0).style.width)
+            assertEquals(List(4) { 280f }, (0..3).map { original.child(it).style.height!!.value })
+            assertEquals(-225f, original.child(4).style.margin.top.value)
             assertEquals(CssStyleDecision.Declared, traces.last().decision)
         }
     }

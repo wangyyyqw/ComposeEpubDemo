@@ -59,14 +59,11 @@ internal class PageBand(
         dev.composeepub.demo.css.CssMixBlendMode.Normal,
     val backgroundBox: ReaderBackgroundBox? = null,
     val bleed: CssBleed = noBleed,
-    val cover: Boolean = false,
-    val openingHeading: Boolean = false,
     val paper: Rect = Rect.Zero,
     val zIndex: Int = 0,
     val overflow: CssOverflow = CssOverflow.Visible,
     val relativeOffset: Offset = Offset.Zero,
     /** 仅约束背景绘制；正文盒铺满视口时背景覆盖整纸，边框和图片仍沿用 [bleed]。 */
-    val backgroundBleed: CssBleed = bleed,
 ) {
     val clipOverflow get() = overflow != CssOverflow.Visible
     var container: RetainedContainer? = null
@@ -185,8 +182,6 @@ internal class PageComposer(
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     private val pageBreaks: TextPageBreaks? = null,
     private val excludedPointerPaths: Set<List<Int>> = emptySet(),
-    private val openingPaper: Rect? = null,
-    private val flowOrigin: Offset = Offset.Zero,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -2339,8 +2334,7 @@ internal class PageComposer(
         }
         placePositioned()
         placeStretchBorders(scrollRects)
-        // 整纸卷首回到阅读区坐标后再发布，让文字、注音、装饰与命中位置一致。
-        val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups, flowOrigin)
+        val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups)
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null &&
                 (band.border == null || band.backgroundBox?.decoration == null)) null
@@ -2349,13 +2343,13 @@ internal class PageComposer(
                 val shift = relative.of(band.ownerGroupId)
                 val clone = band.container?.clone == true
                 ReaderBackground(
-                    band.color, band.backgroundRect(base, range.starts && range.ends).translate(shift),
+                    band.color, base.translate(shift),
                     band.gradient, band.backgroundImage,
                     band.ownerGroupId, range.order, band.mixBlendMode,
                     scrollRects[band]?.translate(shift),
                     backgroundBox = band.backgroundBox?.slice(range.starts || clone, range.ends || clone),
                     bleed = range.bannerBleed?.takeIf { range.starts && range.ends }
-                        ?: band.decorationBleed(base, width, height, range.starts && range.ends, band.backgroundBleed),
+                        ?: band.decorationBleed(base, width),
                     marginEdges = band.marginEdges(base, width),
                 )
             }
@@ -2371,7 +2365,7 @@ internal class PageComposer(
                 band.container?.clone == true, band.borderImage, band.ownerGroupId, range.order,
                 scrollRects[band]?.translate(shift),
                 roundedBox = band.backgroundBox?.takeIf { it.radius != null },
-                bleed = band.decorationBleed(base, width, height, range.starts && range.ends),
+                bleed = band.decorationBleed(base, width),
                 marginEdges = band.marginEdges(base, width),
             )
         } + draft.tableBorders.map { it.shifted(relative.of(it.paintGroupId)) }
@@ -2450,7 +2444,7 @@ internal class PageComposer(
             paintGroups,
             authorPageOpacity,
             galleries,
-            blockImageClips = draft.blockImageClips, openingPaper = openingPaper,
+            blockImageClips = draft.blockImageClips,
             verticalFlow = draft.verticalWidth > 0f,
             flowExtent = flowExtent,
             tailTextTrim = tailTextTrim,
@@ -2575,7 +2569,7 @@ private fun PageBand.rect(range: BandRange) = range.columnBox ?: Rect(left, rang
 
 /** 相对定位的组偏移沿组父子链累加；子组同时继承祖先的相对偏移。 */
 private class RelativeGroupOffsets(
-    bands: Map<PageBand, BandRange>, floatGroups: List<ReaderPaintGroup>, private val origin: Offset,
+    bands: Map<PageBand, BandRange>, floatGroups: List<ReaderPaintGroup>,
 ) {
     private val parents = mutableMapOf<Int, Int?>()
     private val own = mutableMapOf<Int, Offset>()
@@ -2591,7 +2585,7 @@ private class RelativeGroupOffsets(
     }
 
     fun of(groupId: Int?): Offset {
-        if (groupId == null) return origin
+        if (groupId == null) return Offset.Zero
         return cache.getOrPut(groupId) { (own[groupId] ?: Offset.Zero) + of(parents[groupId]) }
     }
 }

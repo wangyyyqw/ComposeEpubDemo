@@ -27,7 +27,7 @@ class CssReaderInlineMarginTest {
         for ((font, parent, size, em, rem) in listOf(
             FontCase(".5em", "", 9f, 2.25f, 4.5f),
             FontCase(".5rem", "", 9f, 2.25f, 4.5f),
-            FontCase("12px", "", 13.5f, 3.375f, 4.5f),
+            FontCase("12px", "", 12f, 3f, 4.5f),
             FontCase("inherit", "font-size:.5em", 9f, 2.25f, 4.5f),
             FontCase(".5em", "font-size:.5em", 4.5f, 1.125f, 4.5f),
         )) {
@@ -41,9 +41,9 @@ class CssReaderInlineMarginTest {
     @Test
     fun `margin简写物理逻辑重要性和RTL使用当前侧的有效声明`() {
         val cases = listOf(
-            "margin:.25em -.5em 3px 10%" to listOf(4.5f, -9f, 3.375f, 35.8f),
+            "margin:.25em -.5em 3px 10%" to listOf(4.5f, -9f, 3f, 35.8f),
             "margin:.25em;margin-inline-start:-.5em!important;margin-left:3px" to listOf(4.5f, 4.5f, 4.5f, -9f),
-            "margin-inline-start:.5em!important;margin-left:3px!important" to listOf(0f, 0f, 0f, 3.375f),
+            "margin-inline-start:.5em!important;margin-left:3px!important" to listOf(0f, 0f, 0f, 3f),
         )
         for ((declarations, expected) in cases) {
             val box = box(chapter(".box{display:inline-block;$declarations}"))
@@ -55,12 +55,12 @@ class CssReaderInlineMarginTest {
 
     @Test
     fun `像素百分比auto负值calc和显式继承不整体乘字号比例`() {
-        assertMargins(box(chapter(".box{display:inline-block;margin:3px auto -2px 10%}")), 3.375f, 0f, -2.25f, 35.8f)
+        assertMargins(box(chapter(".box{display:inline-block;margin:3px auto -2px 10%}")), 3f, 0f, -2f, 35.8f)
         val calc = "margin-top:calc(.25em + 3px);margin-right:calc(.25rem + 2px);" +
             "margin-bottom:calc(10% - .25em);margin-left:calc(.25em - 8px)"
-        assertMargins(box(chapter(".box{display:inline-block;$calc}")), 7.875f, 6.75f, 31.3f, -4.5f)
+        assertMargins(box(chapter(".box{display:inline-block;$calc}")), 7.5f, 6.5f, 31.3f, -3.5f)
         val rooted = "font-size:.5rem;margin-top:calc(.25em + 3px);margin-right:calc(.25rem + 2px);margin-left:-.25em"
-        assertMargins(box(chapter(".box{display:inline-block;$rooted}")), 5.625f, 6.75f, 0f, -2.25f)
+        assertMargins(box(chapter(".box{display:inline-block;$rooted}")), 5.25f, 6.5f, 0f, -2.25f)
         assertMargins(box(chapter(".box{display:inline-block;margin-left:inherit;margin-right:.25em}",
             "margin-left:.5em")), 0f, 4.5f, 0f, 9f)
     }
@@ -110,7 +110,7 @@ class CssReaderInlineMarginTest {
             attributes = mapOf("style" to parent)), EpubText(" 后"))
         val root = node("html", node("head"), node("body", paragraph, *additional.toTypedArray()))
         return EpubChapter(0, "OPS/c.xhtml", root, listOf(EpubStyleSheet("OPS/main.css",
-            "html,body,p{margin:0;padding:0} p{font-size:16px;line-height:1.7;text-align:left} $css")))
+            "html,body,p{margin:0;padding:0} p{font-size:1em;line-height:1.7;text-align:left} $css")))
     }
 
     private fun node(tag: String, vararg children: EpubNode, attributes: Map<String, String> = emptyMap()) =

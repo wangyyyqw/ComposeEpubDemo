@@ -224,14 +224,6 @@ internal class ReaderImageResources(
         }
         val selected = variant?.select { metadata[it]?.takeIf { facts -> facts.matchesArchiveKey(it) }?.intrinsicSize }
             ?.takeUnless { it == variant.originalPath }
-        // 自动单图只有一个可见资源，选中窄版时无需同时解码大幅原图。
-        val automatic = target?.decision?.automaticVariant == true
-        if (selected != null && automatic) {
-            val slim = image(EpubImageReference.Archive(selected), readArchive, target.width)
-            context.ensureActive()
-            scope.coroutineContext.ensureActive()
-            if (slim != null) return ReaderPreparedImages(mapOf(selected to slim), metadata, variant)
-        }
         val prepared = prepare(chapter.path, styled, target, readArchive)
         val bitmaps = linkedMapOf<String, ImageBitmap>()
         for ((key, bitmap) in prepared) {
@@ -240,7 +232,7 @@ internal class ReaderImageResources(
             val facts = metadata[key]
             if (facts?.entryExists == true) bitmaps[facts.sourceKey] = bitmap
         }
-        if (selected != null && !automatic && selected !in bitmaps) {
+        if (selected != null && selected !in bitmaps) {
             image(EpubImageReference.Archive(selected), readArchive, target?.width)?.let { bitmaps[selected] = it }
         }
         context.ensureActive()
@@ -252,7 +244,7 @@ internal class ReaderImageResources(
         chapter: EpubChapter, styled: StyledChapter, viewport: IntSize, devicePixelRatio: Float,
     ): FullPageTarget? {
         if (!sources.allowArchive) return null
-        val decision = decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) ?: return null
+        val decision = decideFullPageImage(chapter, styled.root) ?: return null
         val attrs = decision.image.attributes
         val path = attrs["src"] ?: attrs["xlink:href"] ?: attrs["href"] ?: attrs["data"] ?: return null
         val archive = resolveEpubImageForDisplay(chapter.path, path, chapter.resourcePaths)
@@ -279,8 +271,7 @@ internal class ReaderImageResources(
         if (sampler == null && !planned) return ReaderPageImagePreparation(
             prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, paper, readArchive))
         val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
-            !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
-            decideFullPageImage(chapter, styled.root, viewport.width.toFloat()) == null
+            !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
         val usages = if (ordinary) displayBoxImageUsages(
             chapter.path, styled.root, context, styled.resourcePaths, sampleGalleries = owner != null && planImageDecode != null,
         )?.filter { allowed(it.reference) } else null

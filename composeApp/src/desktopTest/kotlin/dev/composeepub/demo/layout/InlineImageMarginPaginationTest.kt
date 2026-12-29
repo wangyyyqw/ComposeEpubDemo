@@ -44,7 +44,7 @@ class InlineImageMarginPaginationTest {
 
     @Test
     fun `图片注释按物理像素四点覆盖并保留左右两种源色`() {
-        render("<p><a href='#note'><img src='picture.png'/></a>乙</p>", 18f, "margin:0 3.2px") { _, _, pages ->
+        render("<p><a href='#note'><img src='picture.png'/></a>乙</p>", 18f, "margin:0 3.6px") { _, _, pages ->
             val page = pages.single()
             val rect = page.images.single().contentRect
             assertEquals(3.6f, rect.left, .001f)
@@ -122,16 +122,16 @@ class InlineImageMarginPaginationTest {
             val page = pages.single()
             val image = page.images.single()
             val placeholder = page.lines.single().textLayout.layoutInput.placeholders.single().item
-            assertEquals(35.75f, placeholder.width.value)
-            assertEquals(31.5f, placeholder.height.value)
-            assertEquals(page.lines.single().baseline - 18f - 7.875f, image.contentRect.top, .0001f)
+            assertEquals(36f, placeholder.width.value)
+            assertEquals(30f, placeholder.height.value)
+            assertEquals(page.lines.single().baseline - 18f - 7f, image.contentRect.top, .0001f)
             assertEquals(Size(18f, 18f), image.contentRect.size)
         }
     }
 
     private fun render(body: String, target: Float, imageStyle: String = "", width: Int = 200,
         test: (EpubChapter, StyledElement, List<ReaderPage>) -> Unit) {
-        val css = "html,body,p{margin:0;padding:0}body{font-size:16px;line-height:20px}" +
+        val css = "html,body,p{margin:0;padding:0}body{font-size:1em;line-height:20px}" +
             "img{width:18px;height:18px;margin:0 .2em;vertical-align:middle;$imageStyle}span{margin-left:.2em}"
         withEpubBook(progressBookEntries(listOf(body), css)) { book ->
             val chapter = book.loadChapter(0)

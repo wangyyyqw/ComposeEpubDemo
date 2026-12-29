@@ -79,14 +79,12 @@ data class EpubChapter(
     val packageCfiPath: String = "",
     /** 该章节对应 OPF `itemref` 的完整属性载荷。 */
     val spineProperties: EpubSpineProperties = EpubSpineProperties(),
-    /** 该书可选的多看布局扩展配置。 */
+    /** 合并全书声明和当前书脊覆盖后的版式。 */
     val layoutExtension: EpubLayoutExtension = EpubLayoutExtension.none,
     /** 读取边界已确认的普通注号类型；只保存原始来源路径，不保留归档或取消回调。 */
     internal val noteReferenceKinds: Map<List<Int>, EpubLinkKind> = emptyMap(),
     /** 真实归档的纯路径索引；手造章节为空，继续使用旧词法解析。 */
     internal val resourcePaths: EpubResourcePaths? = null,
-    /** 连续同名模式的短章节可能是扫描书，保留其原有单图版式。 */
-    internal val scanSequence: Boolean = false,
 ) {
     /** 原始 DOM 中的链接与直接注释入口，不改写正文或字符偏移。 */
     val links: List<EpubLink> by lazy { readEpubLinks(this) }
