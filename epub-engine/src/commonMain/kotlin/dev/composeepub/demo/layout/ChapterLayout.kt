@@ -172,6 +172,15 @@ internal suspend fun paginateChapterCooperatively(
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor, {
         if (useIntrinsicImageSize) imageMetadataFor(it)?.intrinsicSize else null
     }, chapter.resourcePaths)
+    if (fullPageDecision == null && useIntrinsicImageSize && !chapter.scanSequence) {
+        val pages = chapter.consecutiveTitlePages(styledRoot, IntSize(viewportWidth, viewportHeight), images, cfi, checkCancellation)
+        if (pages != null) {
+            if (resume != null) throw ChapterResumeRejected()
+            checkCancellation()
+            onStablePages?.invoke(pages, true)
+            return pages
+        }
+    }
     if (fullPageDecision != null) {
         checkCancellation()
         val sourcePath = fullPageDecision.image.sourcePath
@@ -208,8 +217,7 @@ internal suspend fun paginateChapterCooperatively(
         val selectedVariant = primary != null && variant != null && preferred != variant.originalPath
         val size = originalFacts?.intrinsicSize ?: bitmap?.let { IntSize(it.width, it.height) }
         val titlePage = !selectedVariant && fullPageDecision.automaticVariant && !fullPageDecision.cover &&
-            fullPageDecision.image.tag == "img" && !chapter.scanSequence && size != null &&
-            size.width >= 600 && size.height >= 600 && size.width.toDouble() / size.height in .5.. .9
+            fullPageDecision.image.tag == "img" && !chapter.scanSequence && size?.isTitlePageSize() == true
         val headingCover = fullPageDecision.matchesHeadingCover(size, chapter.spineIndex)
         if (!fixedImageMissing && (!needsImageCheck || selectedVariant || titlePage || headingCover)) {
             val display = fullPageDecision.forArtwork(chapter, resourcePath, size,
@@ -219,33 +227,12 @@ internal suspend fun paginateChapterCooperatively(
             } else {
                 FullPageImageGeometry(Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()))
             }
-            val page = ReaderPage(
-                spineIndex = chapter.spineIndex,
-                chapterPath = chapter.path,
-                viewportWidth = viewportWidth,
-                viewportHeight = viewportHeight,
-                firstOffset = 0,
-                endOffset = 0,
-                sourceText = "",
-                firstCfi = imageCfi,
-                endCfi = imageCfi,
-                // 冻结整页分支始终生成视口高背景块；自动 contain 的可见短图也保留这一占位。
-                preserveScrollViewport = true,
-                lines = emptyList(),
-                images = listOf(ReaderImage(
-                    anchorOffset = 0,
-                    domPath = sourcePath,
-                    cfi = imageCfi,
-                    resourcePath = resourcePath,
-                    rect = geometry.rect,
-                    bitmap = bitmap,
-                    drawRect = geometry.drawRect,
-                    drawMissingPlaceholder = false,
-                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill, display.floating, titlePage),
-                )),
-                backgrounds = emptyList(),
-                textSlices = emptyList(),
-            ).withPointerExclusions(styledRoot.excludedPointerPaths)
+            val image = ReaderImage(
+                anchorOffset = 0, domPath = sourcePath, cfi = imageCfi, resourcePath = resourcePath,
+                rect = geometry.rect, bitmap = bitmap, drawRect = geometry.drawRect, drawMissingPlaceholder = false,
+                fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill, display.floating, titlePage),
+            )
+            val page = chapter.artworkPage(styledRoot, IntSize(viewportWidth, viewportHeight), image)
             checkCancellation()
             onStablePages?.invoke(listOf(page), true)
             return listOf(page)
@@ -325,6 +312,40 @@ internal suspend fun paginateChapterCooperatively(
         try { prepared.clear() } catch (error: Throwable) { if (failure == null) throw error }
     }
 }
+
+private fun IntSize.isTitlePageSize() = width >= 600 && height >= 600 && width.toDouble() / height in .5.. .9
+
+/** 使用实际图片尺寸，不以文件名或下载地址判定。任一张无法确认时，整章仍交给普通文流。 */
+private fun EpubChapter.consecutiveTitlePages(
+    root: StyledElement, viewport: IntSize, images: ChapterImages, cfi: ChapterCfiIndex, checkCancellation: () -> Unit,
+): List<ReaderPage>? {
+    val nodes = root.consecutiveTitleImages(viewport.width.toFloat(), checkCancellation) ?: return null
+    val box = FlowBox(0f, viewport.width.toFloat(), viewport.height.toFloat(), false)
+    return nodes.map { node ->
+        checkCancellation()
+        val source = images.resolve(node, box)
+        val size = source.intrinsicSize ?: return null
+        if (!IntSize(size.width.toInt(), size.height.toInt()).isTitlePageSize()) return null
+        val path = node.sourcePath ?: return null
+        val left = (box.width - source.size.width) / 2f
+        val top = (box.height - source.size.height) / 2f
+        val image = ReaderImage(
+            anchorOffset = 0, domPath = path, cfi = cfi.pointAt(path), resourcePath = source.path,
+            rect = Rect(left, top, left + source.size.width, top + source.size.height), bitmap = source.bitmap,
+            drawMissingPlaceholder = false,
+            fullPagePaint = ReaderFullPageImagePaint(true, FullPageImageAlignment.Center, titlePage = true),
+        )
+        artworkPage(root, viewport, image)
+    }
+}
+
+private fun EpubChapter.artworkPage(root: StyledElement, viewport: IntSize, image: ReaderImage) = ReaderPage(
+    spineIndex = spineIndex, chapterPath = path, viewportWidth = viewport.width, viewportHeight = viewport.height,
+    firstOffset = 0, endOffset = 0, sourceText = "", firstCfi = image.cfi, endCfi = image.cfi,
+    // 整页图在滚动布局中同样保留视口高度，短图的可见区域由绘制阶段按整纸计算。
+    preserveScrollViewport = true, lines = emptyList(), images = listOf(image),
+    backgrounds = emptyList(), textSlices = emptyList(),
+).withPointerExclusions(root.excludedPointerPaths)
 
 // 100vh 已按版心换算为像素。改用整纸作为高度基准，让 Flex 居中和百分比遮罩共用同一包含块。
 private fun StyledElement.fitDescriptionHeight(body: StyledElement): StyledElement {

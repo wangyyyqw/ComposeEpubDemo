@@ -179,6 +179,41 @@ private fun artworkCandidate(
         cover = cover, automaticVariant = automatic, headingCover = headingCover) to (path == declared)
 }
 
+/** 纯图章节的每个顶层块必须独占一张通栏图片。先核对整章结构，避免提前消费图文混排中的图片。 */
+internal fun StyledElement.consecutiveTitleImages(width: Float, checkCancellation: () -> Unit): List<StyledElement>? {
+    val body = if (tag == "body") this else onlyArtworkChild() ?: return null
+    if (body.tag != "body" || body.children.size < 2) return null
+    if (!allowsTitleImages(width) || !body.allowsTitleImages(width)) return null
+    val images = mutableListOf<StyledElement>()
+    for (child in body.children) {
+        checkCancellation()
+        if (child.ignoredForArtwork()) continue
+        val block = child as? StyledElement ?: return null
+        if (block.style.display != CssDisplay.Block || block.hasDuokanGalleryClass()) return null
+        val image = block.onlyArtworkChild() ?: return null
+        if (!image.isTitleImage() || !block.isStandaloneArtwork(image, width, declared = false, heading = null)) return null
+        images += image
+    }
+    return images.takeIf { it.size > 1 }
+}
+
+private fun StyledElement.allowsTitleImages(width: Float) =
+    style.display == CssDisplay.Block && source == StyledElementSource.Document &&
+        !hasDuokanGalleryClass() && attributes.keys.none { it in artworkActions } &&
+        !hasCustomArtworkLayout(width, declared = false)
+
+private fun StyledElement.isTitleImage() =
+    tag == "img" && !isZhangyueNote() && style.width == CssLength(100f, CssLengthUnit.Percent) &&
+        style.height == null && style.aspectRatio == null
+
+private fun StyledNode.ignoredForArtwork() = when (this) {
+    is StyledText -> text.isBlank()
+    is StyledElement -> tag in FULL_BLEED_NO_DISPLAY_TAGS || style.display == CssDisplay.None
+}
+
+private fun StyledElement.onlyArtworkChild() =
+    children.singleOrNull { !it.ignoredForArtwork() } as? StyledElement
+
 /** 只接受单一路径。隐藏目录标题不参与排版，链接、伪元素文字与 SVG 装饰均须留在正文。 */
 private fun StyledElement.isStandaloneArtwork(
     image: StyledElement, width: Float, declared: Boolean, heading: StyledElement?,

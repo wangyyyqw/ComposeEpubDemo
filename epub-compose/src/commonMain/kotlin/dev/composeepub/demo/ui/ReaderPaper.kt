@@ -238,7 +238,7 @@ internal fun BoxScope.ReaderCornerOverlay(
     margins: ReaderContentMargins,
     showDeviceStatus: Boolean,
 ) {
-    val page = reader.currentPage
+    if (reader.currentPage?.fullPageArtwork == true) return
     if (cornerInfo.hasHeader && reader.currentPageIndex != 0) {
         ReaderCornerRow(
             reader.paperCornerValue(cornerInfo.topLeft),
@@ -249,7 +249,7 @@ internal fun BoxScope.ReaderCornerOverlay(
                 .padding(top = margins.top.dp).height(ReaderHeaderHeightCssPx.dp),
         )
     }
-    if ((cornerInfo.hasFooter || showDeviceStatus) && page?.fullPageArtwork != true) {
+    if (cornerInfo.hasFooter || showDeviceStatus) {
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(start = margins.left.dp, end = margins.right.dp)
                 .padding(bottom = margins.bottom.dp).height(ReaderFooterHeightCssPx.dp),

@@ -19,6 +19,7 @@ import dev.composeepub.demo.epub.EpubSpineProperties
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.DocumentPoint
 import dev.composeepub.demo.position.hitTest
 import kotlin.test.Test
@@ -82,6 +83,60 @@ class FullPageImagePaginationTest {
             assertEquals(Rect(-10f, -25f, 210f, 305f), image.bitmapDestination(portrait, paper))
             assertNotNull(image.cfi)
         }
+    }
+
+    @Test
+    fun 连续通栏竖图忽略外边距并按原图顺序独占整纸() {
+        val book = pictureSequence()
+        val first = ImageBitmap(985, 1284)
+        val second = ImageBitmap(823, 1107)
+        val paper = Rect(-10f, -83.2f, 374f, 770.13f)
+        val pages = paginate(book) { if (it.endsWith("first.jpg")) first else second }
+        assertEquals(2, pages.size)
+        val index = ChapterPageIndex(book, pages)
+        for ((number, page) in pages.withIndex()) {
+            val image = page.images.single()
+            val bitmap = if (number == 0) first else second
+            assertSame(bitmap, image.bitmap)
+            assertTrue(page.fullPageArtwork && page.preserveScrollViewport)
+            assertTrue(assertNotNull(image.fullPagePaint).titlePage)
+            val rect = image.bitmapDestination(bitmap, paper)
+            assertEquals(paper.width, rect.width, .01f)
+            assertEquals(paper.center.y, rect.center.y, .01f)
+            assertEquals(bitmap.width.toFloat() / bitmap.height, rect.width / rect.height, .001f)
+            val landscape = Rect(0f, 0f, 853f, 384f)
+            val rotated = image.bitmapDestination(bitmap, landscape)
+            assertEquals(landscape.height, rotated.height, .01f)
+            assertEquals(landscape.center.x, rotated.center.x, .01f)
+            assertEquals(number, index.pageForCfi(assertNotNull(index.cfiForPage(number))))
+        }
+    }
+
+    @Test
+    fun 连续图片夹有正文链接装饰或不合格图片时整章保留文流() {
+        val portrait = ImageBitmap(600, 900)
+        for (book in listOf(
+            pictureSequence(caption = "图注"), pictureSequence(link = true), pictureSequence(gallery = true),
+            pictureSequence("img{width:50%}"), pictureSequence("div{border:1px solid red}"),
+            pictureSequence("div::after{content:'说明'}"), pictureSequence().copy(scanSequence = true),
+        )) assertTrue(paginate(book) { portrait }.none { it.fullPageArtwork })
+        for (other in listOf(null, ImageBitmap(300, 400), ImageBitmap(900, 600))) {
+            val pages = paginate(pictureSequence()) { if (it.endsWith("first.jpg")) portrait else other }
+            assertTrue(pages.none { it.fullPageArtwork })
+        }
+    }
+
+    private fun pictureSequence(
+        extra: String = "", caption: String = "", link: Boolean = false, gallery: Boolean = false,
+    ): EpubChapter {
+        val first = img(src = "https://example.org/first.jpg")
+        val second = img(src = "https://example.org/second.jpg")
+        val content = if (link) EpubElement("a", mapOf("href" to "#next"), listOf(second)) else second
+        val attributes = if (gallery) mapOf("class" to "duokan-image-gallery") else emptyMap()
+        return chapter(listOf(
+            EpubElement("div", attributes, listOf(first)), EpubText("\n  "),
+            EpubElement("div", emptyMap(), listOf(content, EpubText(caption))),
+        ), stylesheet = "div{text-align:center;margin:1em 0}img{display:inline;width:100%}$extra")
     }
 
     @Test

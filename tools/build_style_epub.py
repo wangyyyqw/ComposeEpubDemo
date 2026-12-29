@@ -50,7 +50,10 @@ def chapters(directory):
                 chapter = xhtml(name, "", stylesheet=True).replace("<body></body>", html)
         except ElementTree.ParseError as exc:
             raise ValueError(f"{name}.html 不是有效的 XHTML 片段，{exc}") from exc
-        yield number, name, chapter, css, root.find(".//{http://www.w3.org/2000/svg}svg") is not None
+        # 分开命名纯图和正文样例，避免连续短章被阅读器判为整本扫描图。
+        pictures = body.find(".//{*}img") is not None and not "".join(body.itertext()).strip()
+        href = f"{number}/pictures.xhtml" if pictures else f"{number}/chapter.xhtml"
+        yield number, name, href, chapter, css, root.find(".//{http://www.w3.org/2000/svg}svg") is not None
 
 
 def build(path, directory=STYLES):
@@ -58,8 +61,7 @@ def build(path, directory=STYLES):
     manifest = ['<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>']
     spine, links = [], []
     cover = None
-    for number, name, chapter, css, has_svg in chapters(directory):
-        href = f"{number}/chapter.xhtml"
+    for number, name, href, chapter, css, has_svg in chapters(directory):
         files[f"EPUB/{href}"] = chapter
         files[f"EPUB/{number}/author.css"] = css
         svg = ' properties="svg"' if has_svg else ''

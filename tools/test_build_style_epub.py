@@ -48,6 +48,17 @@ class StyleBookTest(unittest.TestCase):
             self.assertIn("EPUB/006/Images/card.png", archive.namelist())
             self.assertIn("EPUB/011/Images/night.png", archive.namelist())
 
+    def test_picture_chapters_have_distinct_paths_and_ordered_images(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            href = opf.find(".//{*}item[@id='ch015']").get("href")
+            self.assertEqual("015/pictures.xhtml", href)
+            chapter = ElementTree.fromstring(archive.read(f"EPUB/{href}"))
+            sources = [node.get("src") for node in chapter.findall(".//{*}img")]
+            self.assertEqual(["../006/Images/card.png", "../005/Images/cover.png"], sources)
+            self.assertIn(href, archive.read(NAV).decode())
+
     def test_every_pair_has_its_own_stylesheet_and_ordered_navigation(self):
         self.record("002-蓝色", "blue")
         self.record("001-红色", "red")
