@@ -884,6 +884,18 @@ private class ChapterStyler(
 private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val TEXT_BLOCKS = HEADING_TAGS + setOf("p", "pre", "figcaption")
 
+/** 在生成内容加入后判断。图片、显式换行和保留的空白均参与排版。 */
+internal fun StyledElement.isEmptyTextBlock(): Boolean {
+    if (style.display != CssDisplay.Block || tag !in TEXT_BLOCKS) return false
+    val collapse = style.whiteSpace == CssWhiteSpace.Normal || style.whiteSpace == CssWhiteSpace.NoWrap
+    return children.all { child ->
+        when (child) {
+            is StyledText -> child.text.isEmpty() || collapse && child.text.all { it in CSS_SPACE }
+            is StyledElement -> child.style.display == CssDisplay.None
+        }
+    }
+}
+
 internal enum class CssBoxRole { Text, Container, HeadingFrame }
 
 private fun CssElementContext.boxRole(): CssBoxRole {

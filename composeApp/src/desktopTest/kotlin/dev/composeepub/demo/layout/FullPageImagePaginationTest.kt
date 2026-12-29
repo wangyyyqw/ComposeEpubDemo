@@ -88,6 +88,30 @@ class FullPageImagePaginationTest {
     }
 
     @Test
+    fun 空标题上下边距折叠后普通SVG按版心等比缩放() {
+        val heading = EpubElement("h2", mapOf("title" to "插图"), emptyList())
+        val image = EpubElement("image", mapOf("width" to "2000", "height" to "3000",
+            "xlink:href" to "plate.jpeg"), emptyList())
+        val svg = EpubElement("svg", mapOf("width" to "100%", "height" to "100%",
+            "viewBox" to "0 0 2000 3000", "preserveAspectRatio" to "xMidYMid meet"), listOf(image))
+        val book = chapter(listOf(heading, EpubElement("div", emptyMap(), listOf(svg))),
+            stylesheet = "body{margin:0 5pt}h2{font-size:1.25em;margin:.67em 0}div{text-align:center}")
+        val portrait = ImageBitmap(200, 300)
+        for (size in listOf(16f, 20f, 24f)) {
+            val root = prepareChapterStyles(book, baseFontSize = 16f, readerStyle = CssReaderStyle(fontSize = size)).root
+            for (width in listOf(320, 364)) {
+                val page = paginateChapter(book, root, width, 713, measurer, imageFor = { portrait }).single()
+                assertFalse(page.fullPageArtwork)
+                val rect = page.images.single().contentRect
+                assertEquals(13.4f, rect.top, .01f)
+                assertEquals(width / 2f, rect.center.x, .01f)
+                assertEquals(width - 10f * 96 / 72, rect.width, .01f)
+                assertEquals(rect.width * 1.5f, rect.height, .01f)
+            }
+        }
+    }
+
+    @Test
     fun 普通SVG不因内嵌图的原始尺寸改变版心() {
         val paper = Rect(-10f, -83.2f, 374f, 770.13f)
         val sampled = ImageBitmap(500, 722)

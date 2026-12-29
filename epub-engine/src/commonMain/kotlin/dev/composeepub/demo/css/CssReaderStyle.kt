@@ -27,7 +27,8 @@ internal class CssReaderScope(
     private val reader: CssReaderStyle,
 ) {
     private val css = authored.style
-    private val paragraph = element.tag == "p" && css.display == CssDisplay.Block
+    private val spacing = reader.paragraphSpacing?.takeIf { element.tag == "p" && css.display == CssDisplay.Block }
+    private val marginFont = authored.authorFont?.takeIf { element.isEmptyTextBlock() }
     private val lineHeightDeclaration = cascade.unscaledWinner(CssProperty.LineHeight)
     private val sizeDeclaration = cascade.unscaledWinner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
@@ -42,22 +43,30 @@ internal class CssReaderScope(
     }
 
     fun textStyle(): CssReaderTextStyle {
-        val style = if (paragraph && reader.paragraphSpacing != null) css.withParagraphSpacing(reader.paragraphSpacing) else css
-        val resolved = style.copy(allowProseJustify = reader.justifyUnspecifiedProse,
+        val margin = readerMargins()
+        val resolved = css.copy(margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
             relativeFontSizePx = relativeSizePx,
-            scaledVerticalMargins = if (style.margin == css.margin) verticalMargins() else null,
+            scaledVerticalMargins = if (margin == css.margin) verticalMargins() else null,
             authoredProseStructured = false)
         return CssReaderTextStyle(resolved, authored.localReaderLineHeight(lineHeightDeclaration))
     }
 
-    private fun CssStyle.withParagraphSpacing(spacing: Float): CssStyle {
+    private fun readerMargins(): CssInsets {
+        val margin = css.margin
+        if (spacing == null && marginFont == null) return margin
         val axes = CssAxes(css.direction, css.writingMode)
-        fun side(index: Int, authored: CssLength): CssLength {
+        fun side(index: Int, current: CssLength): CssLength {
+            val physical = READER_PHYSICAL_MARGINS[index]
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
-            return if (cascade.hasAuthorWinner(READER_PHYSICAL_MARGINS[index], logical)) authored else CssLength(spacing)
+            if (spacing != null && (index == 0 || index == 2) && !cascade.hasAuthorWinner(physical, logical)) {
+                return CssLength(spacing)
+            }
+            // 空文本块只占用原书的盒间距。百分比仍留给包含块，auto 和继承值沿用级联结果。
+            val font = marginFont ?: return current
+            val measure = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure ?: return current
+            return measure.length(font.size, font.root)
         }
-        // 只覆盖上下两侧，交给正式分页器按原有规则折叠相邻外边距。
-        return copy(margin = margin.copy(top = side(0, margin.top), bottom = side(2, margin.bottom)))
+        return CssInsets(side(0, margin.top), side(1, margin.right), side(2, margin.bottom), side(3, margin.left))
     }
 
     private fun verticalMargins(): Pair<Double?, Double?>? {

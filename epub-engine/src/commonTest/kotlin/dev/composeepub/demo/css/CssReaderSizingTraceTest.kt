@@ -13,6 +13,38 @@ import kotlin.test.assertIs
 
 class CssReaderSizingTraceTest {
     @Test
+    fun 空文本块按书内字号计算外边距且不影响同样式的有内容标题() {
+        val source = chapter("""
+            h1, p { font-size:1.25em; margin:.67em 0 }
+            .label::before { content:'序' }
+        """, node("h1", null), node("h1", null, EpubText("标题")), node("h1", null, EpubText(" \n ")),
+            node("h1", null, node("img", null)), node("h1", "label"), node("p", null))
+        for (size in listOf(16f, 20f, 24f)) {
+            val body = prepare(source, size).child(0)
+            for (index in 0..5) {
+                val style = body.child(index).style
+                val expected = if (index in listOf(0, 2, 5)) 13.4f else size * 1.25f * .67f
+                assertEquals(expected, style.margin.top.value, .001f)
+                assertEquals(expected, style.margin.bottom.value, .001f)
+                assertEquals(size * 1.25f, style.fontSize)
+            }
+        }
+    }
+
+    @Test
+    fun 空标题的逻辑边距使用嵌套作者字号且百分比仍随版心变化() {
+        val source = chapter("""
+            html { font-size:125% } body { font-size:75% }
+            h3 { font-size:2em; margin:5px 10%; margin-block-start:calc(1em + .5rem + 5%) }
+        """, node("h3", null))
+        val margin = prepare(source, 24f).child(0).child(0).style.margin
+        assertEquals(55f, margin.top.resolve(300f), .001f)
+        assertEquals(60f, margin.top.resolve(400f), .001f)
+        assertEquals(5f, margin.bottom.value)
+        assertEquals(40f, margin.left.resolve(400f))
+    }
+
+    @Test
     fun 容器先按书内字号居中再将阅读字号用于段落() {
         val source = chapter("""
             section { width:18em; padding:7px; border:1px solid transparent; margin:40% auto auto }

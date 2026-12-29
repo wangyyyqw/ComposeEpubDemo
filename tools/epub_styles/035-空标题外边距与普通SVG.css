@@ -1,0 +1,29 @@
+.calibre {
+  display: block;
+  font-size: 1em;
+  line-height: 1.2;
+  padding-left: 0;
+  padding-right: 0;
+  margin: 0 5pt;
+}
+
+.calibre4 {
+  display: block;
+  font-size: 1.25em;
+  font-weight: bold;
+  line-height: 1.2;
+  text-align: center;
+  margin: 0.67em 0;
+}
+
+.calibre5 {
+  display: block;
+  text-align: center;
+  margin: 0;
+  padding: 0;
+}
+
+@page {
+  margin-bottom: 5pt;
+  margin-top: 5pt;
+}
