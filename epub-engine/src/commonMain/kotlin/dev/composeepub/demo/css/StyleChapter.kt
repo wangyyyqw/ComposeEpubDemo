@@ -6,6 +6,9 @@ import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.epub.ChapterDocumentIndex
 
+private val DESCRIPTION_CONTAINERS = setOf("div", "section", "article", "aside")
+private val DESCRIPTION_TITLES = setOf("p", "h1", "h2", "h3", "h4", "h5", "h6")
+
 /**
  * 计算章节样式并保留 EPUB 原始节点和子节点下标。布局遍历应在 display: none 处跳过子树。
  * baseFontSize 为 CSS px，baseLineHeight 为无单位的行高倍率，null 表示 normal。作者声明可覆盖这些初始值。
@@ -479,7 +482,8 @@ private class ChapterStyler(
         val count = ruleIndex.match(context)
         val hints = presentationalHints(context)
         val inline = context.element.attributes["style"]
-        val slot = reusableSlot(context, parent, hints.isEmpty() && inline.isNullOrBlank())
+        val description = context.isDescriptionCandidate()
+        val slot = reusableSlot(context, parent, !description && hints.isEmpty() && inline.isNullOrBlank())
         val cached = if (slot >= 0) cachedStyles[slot] else null
         if (cached != null && cached.parent === parent &&
             cached.tag == context.tag && cached.rootFont == chapterRootFont && ruleIndex.sameMatches(cached.positions, count)
@@ -491,7 +495,7 @@ private class ChapterStyler(
         val cascade = cascadeFor(context.tag, path, StyledElementSource.Document)
         val matched = matchRules(context, path, count, cascade)
         addElementDeclarations(cascade, hints, inline, path)
-        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
+        val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation, description)
             .compute(hasParent = path.isNotEmpty())
         checkCancellation()
         val pseudoLine = matched?.get(null)
@@ -537,6 +541,17 @@ private class ChapterStyler(
             CssStyleComputer(cascade, it, chapterRootFont, baseFontSize, checkCancellation).compute()
         }
         else -> null
+    }
+
+    /** 只识别正文顶层的封面、标题和说明组合，避免把普通居中段落当成书籍卡片。 */
+    private fun CssElementContext.isDescriptionCandidate(): Boolean {
+        if (parent?.tag != "body" || element.children.size < 3 || tag !in DESCRIPTION_CONTAINERS) return false
+        val blocks = element.children.filterIsInstance<EpubElement>()
+        if (blocks.size < 3) return false
+        val first = blocks.first()
+        val cover = if (first.tag == "img") first else first.children.filterIsInstance<EpubElement>().singleOrNull()
+        return cover?.tag == "img" && blocks[1].tag in DESCRIPTION_TITLES &&
+            blocks.asSequence().drop(2).any { block -> block.children.any { it is EpubText && it.text.isNotBlank() } }
     }
 
     private fun reusableSlot(context: CssElementContext, parent: ComputedCss, noLocalInput: Boolean): Int {
@@ -622,8 +637,30 @@ private class ChapterStyler(
             if (child is StyledElement) resolveReaderStyle(child, reader, scope, path) else child
         }
         checkCancellation()
-        val style = if (!footnote && path in hiddenNotes) text.style.copy(display = CssDisplay.None) else text.style
+        val style = when {
+            !footnote && path in hiddenNotes -> text.style.copy(display = CssDisplay.None)
+            node.tag == "body" && text.style.display == CssDisplay.Block && isDescriptionPage(children) ->
+                text.style.withoutFixedPagePadding()
+            else -> text.style
+        }
         return node.copy(style = style, children = children).resolveInlineFlex()
+    }
+
+    private fun isDescriptionPage(children: List<StyledNode>): Boolean {
+        val only = children.singleOrNull {
+            when (it) {
+                is StyledText -> it.text.isNotBlank()
+                is StyledElement -> it.style.display != CssDisplay.None
+            }
+        } as? StyledElement ?: return false
+        val path = only.sourcePath ?: return false
+        return readerStyles[path to only.source]?.computed?.descriptionFrame == true
+    }
+
+    /** 独立简介页沿用阅读器的上下留白，保留作者按页面比例设置的内边距。 */
+    private fun CssStyle.withoutFixedPagePadding(): CssStyle {
+        fun CssLength.pageInset() = if (unit == CssLengthUnit.Px && calculation == null) CssLength(0f) else this
+        return copy(padding = padding.copy(top = padding.top.pageInset(), bottom = padding.bottom.pageInset()))
     }
 
     // 阅读行高作用于当前文本块和其中的行内内容。独立块按作者继承值评估自己的阅读覆盖。

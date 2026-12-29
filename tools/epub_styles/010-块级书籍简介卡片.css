@@ -1,0 +1,77 @@
+@charset "utf-8";
+/* 复用回归书的插图，未嵌入原书字体。 */
+
+/* 基础页面样式 */
+body {
+    font-family: "字魂书雅宋-M", "SimSun", serif;
+    color: #333;
+    margin: 0;
+    padding: 20px 0;
+    line-height: 1.6;
+}
+
+/* 书籍主容器 */
+.book-container {
+    width: 80%;
+    margin: 2em auto 2em auto;
+    padding: 10px;
+    border: 1px solid #d4c9a8;
+    text-align: center;
+    border-radius: 10px;
+}
+
+.none {
+  display: none;
+}
+
+/* 封面容器 */
+.cover-container {
+    margin: 2em auto 1em auto;
+    width: 70%;
+}
+
+/* 封面图片样式 */
+.cover {
+    width: 70%;
+    height: auto;
+    border: 6px double #8b0000;
+    padding: 4px;
+    background-color: #fff;
+}
+
+/* 书名样式 */
+.title {
+    font-size: 32px;
+    font-weight: bold;
+    color: #8b0000;
+    margin: 20px 0 10px;
+    padding-bottom: 10px;
+    letter-spacing: 2px;
+}
+
+/* 作者样式 */
+.author {
+    font-size: 18px;
+    color: #666;
+    margin-bottom: 15px;
+}
+
+/* 类型标签样式 */
+.genre {
+    font-size: 16px;
+    color: #8b4513;
+    margin-bottom: 30px;
+    letter-spacing: 1px;
+}
+
+/* 简介文本样式 */
+.synopsis {
+    font-size: 17px;
+    line-height: 1.8;
+    text-align: center;
+    margin: 30px auto;
+    color: #555;
+    border-top: 1px dashed #d4c9a8;
+    border-bottom: 1px dashed #d4c9a8;
+    padding: 20px 0;
+}

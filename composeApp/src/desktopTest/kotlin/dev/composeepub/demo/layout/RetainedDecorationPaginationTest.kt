@@ -4,11 +4,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -34,6 +36,50 @@ import org.jetbrains.skia.Surface
 /** 从计算样式、正式构流、稳定发布到真实像素验证装饰，不直接构造分页器片段。 */
 class RetainedDecorationPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 书籍简介固定尺寸不随阅读字号放大且封面始终等比自适应() {
+        for (size in listOf(16f, 20f, 21f)) {
+            val page = bookCard(size).single()
+            val picture = page.images.single().contentRect
+            assertEquals(80f, picture.width, .1f)
+            assertEquals(100f, picture.height, .1f)
+            assertEquals(100f, picture.center.x, .1f)
+            assertEquals(180f, page.borders.single().rect.width, .1f)
+            assertEquals(20f, page.lines.first { it.textLayout.layoutInput.text.text == "书名" }.rect.height, .1f)
+        }
+        val narrow = bookCard(20f, width = 160).single().images.single().contentRect
+        assertEquals(64f, narrow.width, .1f)
+        assertEquals(80f, narrow.height, .1f)
+    }
+
+    @Test
+    fun 圆角书籍简介仅首尾闭合且保留作者显式克隆() {
+        val pages = bookCard(20f, height = 180)
+        val borders = pages.map { it.borders.single() }
+        assertEquals(listOf(true, false), borders.map { it.starts })
+        assertEquals(listOf(false, true), borders.map { it.ends })
+        assertTrue(borders.none { it.clone })
+        val first = paint(pages.first())
+        val last = paint(pages.last())
+        assertEquals(Color.White.toArgb(), first.getRGB(100, borders.first().rect.bottom.toInt() - 1))
+        assertEquals(Color.White.toArgb(), last.getRGB(100, 0))
+        assertEquals(Color.Red.toArgb(), last.getRGB(10, 0))
+        for (prefix in listOf("", "-webkit-")) {
+            val cloned = bookCard(20f, height = 180, extra = "${prefix}box-decoration-break:clone")
+            assertTrue(cloned.all { it.borders.single().clone })
+        }
+    }
+
+    private fun bookCard(size: Float, width: Int = 200, height: Int = 300, extra: String = ""): List<ReaderPage> {
+        val css = "body{padding:30px 0}#card{width:80%;margin:0 auto;text-align:center;padding:8px;border:2px solid red;" +
+            "border-radius:10px;$extra}img{display:block;width:50%;height:auto;margin:0 auto}" +
+            "#card p{font-size:16px;line-height:20px}"
+        val cover = element("div", null, element("img", null))
+        val book = chapter(css, element("div", "card", cover, paragraph("书名"), *rows(6)))
+        val root = styleChapter(book, CssReaderStyle(fontSize = size))
+        return paginateChapter(book, root, width, height, measurer, trimTextEdges = false) { ImageBitmap(160, 200) }
+    }
 
     @Test
     fun `五行边框显式slice接受102而默认实际容器clone四加一`() {

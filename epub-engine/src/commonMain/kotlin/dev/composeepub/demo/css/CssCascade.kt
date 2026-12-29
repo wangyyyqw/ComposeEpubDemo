@@ -167,9 +167,17 @@ internal class CssCascade(
 
     private var preserveCardLengths = false
 
-    /** 居中 Flex 卡片保留作者的绝对长度，相对单位仍按父级和根字号计算。 */
-    fun resolveCardScope(parentCard: Boolean): Boolean {
-        preserveCardLengths = parentCard || reading != null &&
+    /** 带封面和简介的普通块还须有百分比宽度、自动外边距和居中排版。 */
+    fun isDescriptionFrame(): Boolean =
+        unscaledWinner(Display)?.value == CssDisplay.Block &&
+            (unscaledWinner(Width)?.value as? CssMeasure)?.unit == CssUnit.Percent &&
+            unscaledWinner(MarginLeft)?.value == CssKeyword.Auto &&
+            unscaledWinner(MarginRight)?.value == CssKeyword.Auto &&
+            unscaledWinner(TextAlign)?.value == CssTextAlign.Center
+
+    /** 卡片保留作者的绝对长度，相对单位仍按父级和根字号计算。 */
+    fun resolveCardScope(inCard: Boolean): Boolean {
+        preserveCardLengths = inCard || reading != null &&
             unscaledWinner(Display)?.value == CssDisplay.Flex &&
             unscaledWinner(JustifyContent)?.value == CssJustifyContent.Center &&
             unscaledWinner(AlignItems)?.value == CssAlignItems.Center
@@ -276,7 +284,8 @@ internal data class ComputedCss(
     val prefersDark: Boolean = false,
     val documentDark: Boolean = false,
     val dark: Boolean = documentDark,
-    val inFlexCard: Boolean = false,
+    val inCard: Boolean = false,
+    val descriptionFrame: Boolean = false,
 )
 
 internal class CssStyleComputer(
@@ -285,9 +294,11 @@ internal class CssStyleComputer(
     chapterRootFont: Float?,
     private val baseFontSize: Float,
     checkCancellation: () -> Unit = {},
+    descriptionCandidate: Boolean = false,
 ) {
     private val customProperties = cascade.resolveVariables(parent.customProperties, checkCancellation)
-    private val inFlexCard = cascade.resolveCardScope(parent.inFlexCard)
+    private val descriptionFrame = descriptionCandidate && cascade.isDescriptionFrame()
+    private val inCard = cascade.resolveCardScope(parent.inCard || descriptionFrame)
     private val inherited = parent.style
     private var backgroundLists: MutableMap<CssProperty, List<*>>? = null
     // 字号自身先以父字号求值，随后本元素长度统一使用已确定的字号和根字号。
@@ -492,7 +503,9 @@ internal class CssStyleComputer(
             textEmphasisPosition = computed(TextEmphasisPosition, inherited.textEmphasisPosition, CssTextEmphasisPosition.Over),
             rubyPosition = computed(RubyPosition, inherited.rubyPosition, CssRubyPosition.Over),
             rubyAlign = computed(RubyAlign, inherited.rubyAlign, CssRubyAlign.SpaceAround),
-            boxDecorationBreak = decorationBreak,
+            // 简介卡片只在真实首尾闭合，显式的标准或前缀分片声明优先。
+            boxDecorationBreak = decorationBreak ?: if (descriptionFrame && webkitDecorationBreak == null &&
+                components.background.borderRadiusClip != null) CssBoxDecorationBreak.Slice else null,
             webkitBoxDecorationBreak = webkitDecorationBreak,
             borderCollapse = computed(BorderCollapse, inherited.borderCollapse, CssBorderCollapse.Separate),
             borderSpacing = borderSpacing,
@@ -523,7 +536,8 @@ internal class CssStyleComputer(
             prefersDark = parent.prefersDark,
             documentDark = parent.documentDark,
             dark = dark,
-            inFlexCard = inFlexCard,
+            inCard = inCard,
+            descriptionFrame = descriptionFrame,
         )
     }
 

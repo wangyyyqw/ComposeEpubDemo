@@ -187,6 +187,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 007 | Flex 单页书籍卡片 · [CSS](tools/epub_styles/007-Flex单页书籍卡片.css) · [HTML](tools/epub_styles/007-Flex单页书籍卡片.html) | 364 × 715，阅读字号 16、20、21。双轴居中的 Flex 容器及后代保留作者的固定像素值，标题 24px、内边距 20px，标签同行，简介和页脚在同一页。封面宽 40%，高度按原图比例计算。 |
 | 008 | SVG 独立封面 · [CSS](tools/epub_styles/008-SVG独立封面.css) · [HTML](tools/epub_styles/008-SVG独立封面.html) | 外层 SVG 使用 `preserveAspectRatio="none"`，单图匹配 OPF 封面时进入整页布局。合集复用 005 的封面，显示橙色窄版。无窄版且屏幕比例差异较大时，前景按可容纳尺寸的 85% 等比居中，模糊背景铺满屏幕。 |
 | 009 | 单图扉页 · [CSS](tools/epub_styles/009-单图扉页.css) · [HTML](tools/epub_styles/009-单图扉页.html) | 无正文的独立大图按整屏等比居中，阅读字号 16、20、24 下尺寸一致，不叠加正文页边距和作者的 5pt 外边距。原图两边均至少 600px，宽高比为 0.5～0.9。缩略图、图文混排、连续扫描页保留原排版。 |
+| 010 | 块级书籍简介卡片 · [CSS](tools/epub_styles/010-块级书籍简介卡片.css) · [HTML](tools/epub_styles/010-块级书籍简介卡片.html) | 364 × 715、阅读字号 16、20、21 时完整显示一页。独立简介页不叠加 body 固定上下内边距，百分比内边距保留。标题 32px、简介 17px，封面按两层 70% 宽度等比缩放。高度 500 时只在首尾闭合圆角，页缝保留侧边，显式 `box-decoration-break: clone` 仍逐页闭合。 |
 
 ### 回归与对照采集
 
