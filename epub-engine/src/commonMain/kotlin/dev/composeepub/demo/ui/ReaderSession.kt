@@ -279,6 +279,8 @@ class ReaderSession internal constructor(
     val currentPage: ReaderPage? get() = if (positionReady) {
         (chapters[chapterIndex] as? ChapterPages.Ready)?.localPage(pageIndex)
     } else null
+    /** 书脊指定方向优先。未指定时，只让整页连续竖排改变翻页方向。 */
+    val readsFromRight: Boolean get() = book.pageProgressionRtl ?: (currentPage?.verticalFlow == true)
     val currentChapterFailed: Boolean get() = chapters[chapterIndex].hasFailed()
     /** 当前章仍有分页请求但尚未交付首批页时也算待完成，不能把 Loading 误报为空闲。 */
     val currentChapterPending: Boolean get() = when (val state = chapters[chapterIndex]) {

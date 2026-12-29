@@ -74,10 +74,26 @@ class CaptureStylesTest {
     }
 
     @Test
-    fun `竖排重分列保留原生区间且普通列按实际注音划界`() {
+    fun 整章竖排长段按版心高度断列并保留真实注音区间() {
+        val pair = "<ruby>山<rt>a</rt></ruby><ruby>川<rt>b</rt></ruby>"
+        val tail = "海".repeat(30)
+        render("<p>$pair$tail</p>", "body{writing-mode:vertical-rl;margin:0 8px} p{font-size:18px}",
+            "山川$tail") { data, pages ->
+            val lines = pages.single().lines
+            assertEquals(2, lines.first().verticalRubies.size)
+            assertTrue(lines.zipWithNext().all { (a, b) -> a.rect.left >= b.rect.right && a.rect.top == b.rect.top })
+            val records = data.records("pages").single().records("lines")
+            val runs = records.first().records("runs")
+            assertEquals(listOf(0, 1), runs.first()["displayRange"])
+            assertEquals(listOf(0f, 0f, 0f, 0f), (runs.first()["style"] as Map<*, *>)["margin"])
+        }
+    }
+
+    @Test
+    fun `局部竖排重分列保留原生区间且普通列按实际注音划界`() {
         val pair = "<ruby>山<rt>a</rt></ruby><ruby>川<rt>b</rt></ruby>"
         for (tail in listOf("", "海".repeat(30))) {
-            render("<p>$pair$tail</p>", "body{writing-mode:vertical-rl;margin:0 8px} p{font-size:18px}", "山川$tail") { data, pages ->
+            render("<p>$pair$tail</p>", "body{margin:0 8px} p{writing-mode:vertical-rl;font-size:18px}", "山川$tail") { data, pages ->
                 val line = pages.first().lines.first()
                 val records = data.records("pages").flatMap { it.records("lines") }
                 assertEquals(if (tail.isEmpty()) 2 else 0, line.verticalRubies.size)

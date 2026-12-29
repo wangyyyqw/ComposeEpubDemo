@@ -510,7 +510,8 @@ private fun ReaderPageCanvas(
                 }
                 Canvas(Modifier.fillMaxSize().graphicsLayer {
                     // 首尾备用页保持在裁剪区外，不订阅动画位移。
-                    translationX = if (parked) side * size.width else coverShift(side, turn.offset, nextTarget != null) * size.width
+                    val shift = if (parked) side.toFloat() else coverShift(side, turn.offset, nextTarget != null)
+                    translationX = shift * size.width * turn.horizontalSign
                     clip = true
                 }, onDraw = draw)
             }
@@ -529,7 +530,7 @@ private fun coverShift(side: Int, offset: Float, hasNext: Boolean): Float = when
 @Composable
 private fun CoverShadow(turn: PageTurn, hasPrevious: Boolean, hasNext: Boolean, coldPrevious: Boolean, paper: Color) {
     val brush = remember { Brush.horizontalGradient(listOf(Color(0x30000000), Color.Transparent)) }
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().graphicsLayer { scaleX = turn.horizontalSign }) {
         val offset = turn.offset
         val edge = when {
             offset < 0f && hasNext -> (1f + offset) * size.width
@@ -587,12 +588,12 @@ private fun Modifier.readerGestures(turn: PageTurn, enabled: Boolean, fullScreen
             onDragEnd = { up ->
                 tracker.addPointerInputChange(up)
                 val speed = if (up.type == PointerType.Touch) tracker.calculateVelocity().x / size.width else 0f
-                turn.releaseDrag(true, speed)
+                turn.releaseDrag(true, speed * turn.horizontalSign)
             },
             onDragCancel = { turn.endDrag(commit = false) },
             onDrag = { change, amount ->
                 tracker.addPointerInputChange(change)
-                turn.dragBy(amount.x / size.width)
+                turn.dragBy(amount.x / size.width * turn.horizontalSign)
             },
         )
     }

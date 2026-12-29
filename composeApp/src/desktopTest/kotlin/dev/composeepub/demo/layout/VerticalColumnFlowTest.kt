@@ -1,8 +1,13 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssViewport
+import dev.composeepub.demo.css.prepareStyledChapter
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.CssReaderStyle
 import dev.composeepub.demo.css.styleChapter
@@ -10,6 +15,7 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.paintDisplayBoxPage
 import kotlinx.coroutines.CancellationException
@@ -23,6 +29,55 @@ class VerticalColumnFlowTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val baseCss = "html,body,p,div {margin:0;padding:0} " +
         "body {font-family:monospace;font-size:16px;line-height:24px;text-align:left}"
+
+    @Test
+    fun 竖排正文与块级译文从右向左续栏并按实际列宽绘制圆角背景() {
+        val body = "<p>甲。<span><br/><span class='tr'>乙<br/>丙<br/>丁<br/>戊</span></span></p><p>己</p>"
+        val css = ":root{--rgb:219,175,175;--a:12}body{-webkit-writing-mode:vertical-rl;" +
+            "font-size:100%;font-family:serif-ja,serif;line-height:1.75}" +
+            ".tr{display:block;margin:8px 0;padding:12px;border-radius:4px;" +
+            "background:rgba(var(--rgb),calc(var(--a) * 1%))}"
+        withChapter(body, css) { chapter ->
+            val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f, paragraphSpacing = 10f)
+            val root = prepareStyledChapter(chapter, 16f, null, reader, { null }, null, {},
+                CssViewport(IntSize(164, 240))).root
+            val pages = paginateChapterWithImageMetadata(chapter, root, 164, 240, measurer, trimTextEdges = true,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication, imageFor = { null })
+            assertEquals(listOf("甲。\n乙\n丙\n丁\n", "戊己"), pages.map { it.sourceText })
+            assertEquals(ChapterTextCoordinates(chapter, root).text, pages.joinToString("") { it.sourceText })
+            assertEquals(listOf(129f, 82f, 47f, 12f), pages.first().lines.map { it.rect.left })
+            assertEquals(listOf(117f, 70f), pages.last().lines.map { it.rect.left })
+            assertEquals(listOf(0f, 20f, 20f, 20f), pages.first().lines.map { it.rect.top })
+            assertEquals("vert", pages.first().lines.first().verticalGlyphs.last().layout.layoutInput.style.fontFeatureSettings)
+            val expected = listOf(Rect(0f, 8f, 129f, 232f), Rect(105f, 8f, 164f, 232f))
+            for ((index, page) in pages.withIndex()) {
+                val background = page.backgrounds.single()
+                assertEquals(0x1FDBAFAFu, background.color?.toArgb()?.toUInt())
+                assertEquals(expected[index], background.rect)
+                assertNotNull(background.backgroundBox?.radius)
+                val line = page.lines.first { it.rect.top == 20f }
+                val hit = page.hitTest(line.verticalGlyphs.first().rect.center, ChapterCfiIndex(chapter))
+                assertEquals(line.firstOffset, hit?.offset)
+            }
+        }
+    }
+
+    @Test
+    fun 整章竖排列长使用页高且保留注音和原文字形() {
+        val text = "春夏秋冬春夏秋冬"
+        withChapter("<p><ruby>山<rt>音</rt></ruby>$text</p><p>月</p>",
+            "body{writing-mode:vertical-rl}rt{font-size:8px}") { chapter ->
+            val root = styleChapter(chapter)
+            val page = paginateChapterWithImageMetadata(chapter, root, 80, 180, measurer, trimTextEdges = false,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication, imageFor = { null }).single()
+            assertEquals(2, page.lines.size)
+            assertEquals(1, page.lines.first().verticalRubies.size)
+            assertEquals(144f, page.lines.first().rect.height)
+            assertEquals(0f, page.lines.last().rect.top)
+            assertTrue(page.lines.first().rect.left >= page.lines.last().rect.right)
+            assertTrue(page.verticalFlow)
+        }
+    }
 
     @Test
     fun `正式竖排仅重分列时省略注音且不污染原段落和普通排版`() {

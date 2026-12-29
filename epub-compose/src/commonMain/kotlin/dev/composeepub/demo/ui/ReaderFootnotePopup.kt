@@ -198,8 +198,11 @@ internal class ReaderFootnoteController(
         tapZones: ReaderTapZones?,
         openMenu: () -> Unit,
     ) {
-        val action = tapZones?.actionAt(position.x / size.width, position.y / size.height)
-            ?: when (readerTapRegion(position.x / size.width, position.y / size.height, fullScreenNext)) {
+        // 只镜像默认点击区，自定义九宫格按用户指定的位置生效。
+        val reverse = reader.readsFromRight && (tapZones == null || tapZones == ReaderTapZones.Defaults)
+        val x = if (reverse) 1f - position.x / size.width else position.x / size.width
+        val action = tapZones?.actionAt(x, position.y / size.height)
+            ?: when (readerTapRegion(x, position.y / size.height, fullScreenNext)) {
                 ReaderTapRegion.Previous -> ReaderTapAction.PreviousPage
                 ReaderTapRegion.Next -> ReaderTapAction.NextPage
                 ReaderTapRegion.Menu -> ReaderTapAction.Menu

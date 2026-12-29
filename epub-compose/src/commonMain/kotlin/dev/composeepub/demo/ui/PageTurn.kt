@@ -40,6 +40,8 @@ internal fun coverSettleMillis(remaining: Float, speed: Float): Int {
 }
 
 class PageTurn(private val reader: ReaderSession, private val scope: CoroutineScope) {
+    // 逻辑页序不变，手指位移、速度和纸面移动共用同一方向。
+    internal val horizontalSign: Float get() = if (reader.readsFromRight) -1f else 1f
     private var pageOffset by mutableFloatStateOf(0f)
     private var navigationVersion by mutableIntStateOf(reader.navigationVersion)
     // 菜单导航立即令旧位移不可见，不依赖下一帧 LaunchedEffect 才停止绘制旧纸面。

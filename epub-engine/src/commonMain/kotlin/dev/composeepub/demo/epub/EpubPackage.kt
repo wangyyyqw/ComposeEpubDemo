@@ -48,6 +48,7 @@ internal class EpubPackage(
     val description: String = "",
     val identifier: String = "",
     val declaredCoverPath: String? = null,
+    val pageProgressionRtl: Boolean? = null,
 )
 
 private class ManifestItem(
@@ -224,6 +225,11 @@ private fun parsePackage(
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
         documents, bookMetadata.author, bookMetadata.coverPath, progress, layoutExtension, resourceAliases,
         resourceRepairs.count, declaredCoverPath = bookMetadata.declaredCoverPath, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
+        pageProgressionRtl = when (spineElement?.attr("page-progression-direction")?.trim()?.lowercase()) {
+            "rtl" -> true
+            "ltr" -> false
+            else -> null
+        },
         missingResourceCount = resourceRepairs.missing,
         publisher = metadata?.childNamed("publisher")?.text().orEmpty(),
         date = metadata?.childNamed("date")?.text().orEmpty(),

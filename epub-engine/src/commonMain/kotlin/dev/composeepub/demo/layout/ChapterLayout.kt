@@ -1189,8 +1189,7 @@ private class ChapterFlow(
                 val applyInitialLetter = firstParagraph
                 firstParagraph = false
                 if (block.style.writingMode != CssWritingMode.HorizontalTb) {
-                    prepared.vertical(paragraphs.vertical(paragraph, block.style, box), box,
-                        box.height.takeIf { block.style.height != null })
+                    prepared.vertical(paragraph, paragraphs, block.style, box)
                     return
                 }
                 val capStyle = inlineCap

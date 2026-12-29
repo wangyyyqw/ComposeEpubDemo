@@ -28,6 +28,16 @@ class CssColorTest {
     }
 
     @Test
+    fun 颜色通道计算保留百分比和括号内除号() {
+        assertEquals(0x1FDBAFAFu, cssColor("rgba(calc(220 - 1),175,175,calc(12 * 1%))"))
+        assertEquals(0x808000FFu, cssColor("rgb(calc(100% / 2) 0 calc(5 * 51) / calc(1 / 2))"))
+        assertEquals(0xFFFF0000u, cssColor("rgb(calc(200 + calc(110 / 2)) 0 0)"))
+        assertNull(cssColor("rgba(1, 2, 3, calc(1 / 0))"))
+        assertNull(cssColor("rgb(calc(8px + 1%) 0 0)"))
+        assertNull(cssColor("rgb(calc(1% * 2%) 0 0)"))
+    }
+
+    @Test
     fun 现代颜色按画布的八位通道转换() {
         assertEquals(0x80FF4000u, cssColor("color(srgb 1 .25 0 / 50%)"))
         assertEquals(0xFFBC00FFu, cssColor("color(srgb-linear 50% 0 1)"))

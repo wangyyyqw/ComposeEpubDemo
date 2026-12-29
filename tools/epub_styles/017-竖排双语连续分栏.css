@@ -1,0 +1,41 @@
+:root {
+    --immersive-translate-theme-background-backgroundColor-rgb: 219, 175, 175;
+    --immersive-translate-theme-background-backgroundOpacity: 12;
+}
+html, body, .main, p {
+    margin: 0;
+    padding: 0;
+}
+.vrtl {
+    -webkit-writing-mode: vertical-rl;
+    font-family: serif-ja, serif;
+    line-height: 1.75;
+}
+.gfont {
+    font-family: sans-serif-ja, sans-serif;
+}
+rt { font-size: 50%; }
+[imt-state="dual"] .immersive-translate-target-translation-block-wrapper {
+    margin: 8px 0 !important;
+    display: inline-block;
+}
+[imt-state="dual"] .immersive-translate-target-translation-block-wrapper-theme-background {
+    margin: 8px 0;
+    background: rgba(var(--immersive-translate-theme-background-backgroundColor-rgb), calc(var(--immersive-translate-theme-background-backgroundOpacity) * 1%));
+    border-radius: 4px;
+    box-shadow: unset !important;
+    padding: 12px;
+    display: block;
+}
+[imt-state="dual"] .immersive-translate-target-translation-theme-background-inner {
+    background: rgba(var(--immersive-translate-theme-background-backgroundColor-rgb), calc(var(--immersive-translate-theme-background-backgroundOpacity) * 1%));
+    padding-left: 6px;
+    padding-right: 6px;
+    box-decoration-break: clone;
+}
+[imt-state="dual"] .immersive-translate-target-translation-block-wrapper .immersive-translate-target-translation-theme-background-inner {
+    background: unset;
+    padding-left: unset;
+    padding-right: unset;
+}
+.immersive-translate-target-translation-block-wrapper { display: block; }

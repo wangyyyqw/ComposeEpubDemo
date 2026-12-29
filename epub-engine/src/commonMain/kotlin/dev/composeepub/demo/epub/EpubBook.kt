@@ -20,6 +20,7 @@ class EpubBook private constructor(
     private val lock = ReaderLock()
     private var archive: FileSystem? = archive
     private val spine = publication.spine
+    internal val pageProgressionRtl = publication.pageProgressionRtl
     private val documentTargets = publication.documentTargets
     private val embeddedFonts = publication.fonts
     private val documents = publication.documents

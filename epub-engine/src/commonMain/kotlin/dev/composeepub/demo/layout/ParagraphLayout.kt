@@ -933,14 +933,16 @@ internal class ParagraphLayout(
         return IntrinsicWidths(if (table) minimumWidth else ceil(minimumWidth), maximum)
     }
 
-    fun vertical(input: InlineParagraph, css: CssStyle, box: FlowBox): MeasuredVerticalParagraph {
+    fun vertical(
+        input: InlineParagraph, css: CssStyle, box: FlowBox, pageColumnLength: Float? = null,
+    ): MeasuredVerticalParagraph {
         val paragraph = measurementText(input, css).copy(rootDecorationPaint = ReaderPaintStyle(
             css.glyphColor ?: 0xFF24211Eu, css.backgroundColor ?: box.rootDecorationBackground, css.hasExplicitTextColor,
         ))
         val projected = if (runFonts == null && subsets == null) paragraph else paragraph.copy(text = projectedText(paragraph.text, css, paragraph.styles))
         val vertical = VerticalParagraphLayout(measurer, checkCancellation)
         return MeasuredVerticalParagraph(
-            projected, css, box, vertical,
+            projected, css, box, vertical, pageColumnLength,
         ) { height ->
             val plan = softBreakPlan(paragraph, css, height)
             // 插入软点保留计划坐标并跳过零来源；原 SHY 仍按原字形逐字绘制。

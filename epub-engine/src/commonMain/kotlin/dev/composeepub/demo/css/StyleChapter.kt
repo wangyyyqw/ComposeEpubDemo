@@ -9,11 +9,13 @@ import dev.composeepub.demo.epub.ChapterDocumentIndex
 private val DESCRIPTION_CONTAINERS = setOf("div", "section", "article", "aside")
 private val DESCRIPTION_HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 
+internal fun StyledElement.documentBody(): StyledElement? = if (tag == "body") this else children.firstOrNull {
+    it is StyledElement && it.tag == "body"
+} as? StyledElement
+
 /** 独立制作信息页由封面、标题和左右浮动的字段组成，透明卡片也可使用整纸。 */
 internal fun StyledElement.standaloneCreditsBody(): StyledElement? {
-    val body = if (tag == "body") this else children.firstOrNull {
-        it is StyledElement && it.tag == "body"
-    } as? StyledElement ?: return null
+    val body = documentBody() ?: return null
     if (body.style.display != CssDisplay.Block || body.style.textAlign != CssTextAlign.Center) return null
     val frame = body.children.singleOrNull { it.hasContent() } as? StyledElement ?: return null
     return body.takeIf {
@@ -463,7 +465,8 @@ private class ChapterStyler(
         counters.clear()
         val styled = style(CssElementContext(root, checkCancellation = checkCancellation), emptyList(), defaults)
         if (readerStyle != null && popupContext == null && definitionPath == null &&
-            !index.chapter.layoutExtension.isFixedLike && styled.standaloneCreditsBody() != null) {
+            !index.chapter.layoutExtension.isFixedLike && (styled.standaloneCreditsBody() != null ||
+                viewport != null && styled.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl)) {
             // 只替换根字号，复用已解析的规则重新级联，保留作者字体、固定长度和自然行高。
             val initial = defaults.copy(style = defaults.style.copy(lineHeight = null), lineHeight = null)
             return ChapterStyler(rules, baseFontSize, null, index, null, checkCancellation, viewport,
@@ -477,9 +480,7 @@ private class ChapterStyler(
     private fun finishReaderStyle(styled: StyledElement, defaults: ComputedCss): StyledElement {
         val reader = readerStyle ?: return styled
         val reading = resolveReaderStyle(styled, reader)
-        val body = if (reading.tag == "body") reading else reading.children.firstOrNull {
-            it is StyledElement && it.tag == "body"
-        } as? StyledElement
+        val body = reading.documentBody()
         // 独立简介页只继承阅读字号。作者未声明行高的部分回到字体度量，显式行高继续级联。
         val height = defaults.lineHeight.takeUnless {
             viewport != null && body?.isFullscreenDescription(viewport.size.height.toFloat()) == true

@@ -90,32 +90,39 @@ private fun channelColor(body: String, model: String, profile: String?, preserve
     return (alpha shl 24) or (red shl 16) or (green shl 8) or blue
 }
 
-private fun String.skipColorSpace(from: Int): Int {
-    var i = from
-    while (i < length && this[i] in CSS_SPACE) i++
-    return i
-}
-
 private fun colorChannels(body: String, legacy: Boolean): List<String>? {
     val channels = ArrayList<String>(4)
-    var start = 0
+    val cursor = CssCursor(body)
     while (channels.size < 4) {
-        start = body.skipColorSpace(start)
-        var end = start
-        while (end < body.length && body[end] !in (CSS_SPACE + ",/")) end++
-        if (end == start) return null
-        val token = body.substring(start, end)
-        channels.add(if (!legacy && token == "none") "0" else token)
-        end = body.skipColorSpace(end)
-        if (end == body.length) return channels.takeIf { it.size >= 3 }
+        cursor.skipSpace()
+        // var 已由级联展开。只在括号外拆分通道，保留 calc 内的空格和除号。
+        val token = cursor.readTo(CSS_SPACE + ",/")
+        channels += when {
+            token.isEmpty() -> return null
+            !legacy && token == "none" -> "0"
+            token.startsWith("calc(") -> calculatedChannel(token) ?: return null
+            else -> token
+        }
+        cursor.skipSpace()
+        if (cursor.next == null) return channels.takeIf { it.size >= 3 }
         if (legacy || channels.size == 3) {
             val separator = if (legacy) ',' else '/'
-            if (body[end] != separator) return null
-            end++
+            if (cursor.take() != separator) return null
         }
-        start = end
     }
     return null
+}
+
+private fun calculatedChannel(token: String): String? {
+    val expression = parseCssCalculation(token) ?: return null
+    fun numeric(part: CssCalcExpression): Boolean = when (part) {
+        is CssCalcExpression.Number -> part.unit.isEmpty() || part.unit == "%"
+        is CssCalcExpression.Operation -> numeric(part.left) && numeric(part.right)
+        else -> false
+    }
+    if (!numeric(expression) || expression.lengthPower !in 0..1) return null
+    val value = expression.evaluate(0f, 0f, 100f) ?: return null
+    return if (expression.lengthPower == 1) "$value%" else value.toString()
 }
 
 private fun rgbChannels(channels: List<String>, legacy: Boolean, model: String): Triple<UInt, UInt, UInt>? {

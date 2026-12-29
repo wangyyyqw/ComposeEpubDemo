@@ -93,6 +93,15 @@ class CssAliasParityTest {
         assertEquals(0xFFBF6123u, paragraph("-duokan-text-fill:$fill").color)
     }
 
+    @Test
+    fun 展开变量后颜色分量和透明度分别参与计算() {
+        val style = paragraph("--red:109;--alpha:12;--pair:175,175;" +
+            "color:rgb(calc(var(--red) * 2 + 1) 175 175 / calc(var(--alpha) / 100));" +
+            "background:rgba(calc(var(--red) + 110),var(--pair),calc(var(--alpha) * 1%))")
+        assertEquals(0x1FDBAFAFu, style.color)
+        assertEquals(style.color, style.backgroundColor)
+    }
+
     private fun paragraph(declarations: String): CssStyle {
         val paragraph = EpubElement("p", emptyMap(), listOf(EpubText("正文")))
         val root = EpubElement("body", emptyMap(), listOf(paragraph))

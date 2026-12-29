@@ -24,6 +24,7 @@ internal class MeasuredVerticalParagraph(
     private val style: CssStyle,
     val box: FlowBox,
     private val vertical: VerticalParagraphLayout,
+    val pageColumnLength: Float? = null,
     private val measureLines: (Float) -> Pair<InlineParagraph, List<MeasuredLine>>,
 ) {
     val usesReaderStyle get() = style.usesReaderStyle
@@ -33,12 +34,31 @@ internal class MeasuredVerticalParagraph(
     val firstOffset get() = paragraph.firstOffset
     val endOffset get() = firstOffset + sourceText.length
     val writingMode get() = style.writingMode
-    // 冻结入口初排列长使用内容宽；只有分页确认溢出后才以页内可用高重排。
-    private val initial = measureLines(columnLength(style.height?.let { box.height } ?: box.width))
-    val initialColumns: List<MeasuredLine> = vertical.apply(initial.first, style, initial.second)
+    // 整章竖排直接按版心高度断列，避免先按宽度断行再重排丢失注音。
+    private val initial: InlineParagraph
+    val initialColumns: List<MeasuredLine>
+
+    init {
+        val length = pageColumnLength ?: columnLength(style.height?.let { box.height } ?: box.width)
+        val (content, lines) = measureLines(length)
+        val columns = vertical.apply(content, style, lines)
+        // 横排断行会合并标点字距，英文逐字旋转也可能比整词宽。用实际字格超出的距离校正断点。
+        val excess = if (pageColumnLength == null) 0f else columns.maxOfOrNull { it.line.rect.height - length } ?: 0f
+        if (excess > .01f && length > excess && columns.any { it.line.verticalGlyphs.size > 1 }) {
+            // 旋转的西文按单字度量，整词断行还可能忽略尾空格，至少退半个全角字格。
+            val shorter = (length - maxOf(excess, style.fontSize / 2f)).coerceAtLeast(1f)
+            val (adjusted, wrapped) = measureLines(shorter)
+            initial = adjusted
+            initialColumns = vertical.apply(adjusted, style, wrapped)
+        } else {
+            initial = content
+            initialColumns = columns
+        }
+    }
+
     // 不在准备事件上懒持有第二组TLR；未含图片的列直接复用，图片列只投影几何。
     val publicationInitialColumns: List<MeasuredLine>
-        get() = vertical.publicationImages(initial.first, style, initialColumns)
+        get() = vertical.publicationImages(initial, style, initialColumns)
 
     fun measure(availableHeight: Float): List<MeasuredLine> {
         val declaredHeight = style.height?.let { box.height }
@@ -268,7 +288,8 @@ private class VerticalColumnLayout(
             CssTextOrientation.Sideways -> false
             CssTextOrientation.Mixed -> text.scalarAt(start).isVerticalUpright()
         }
-        val layout = measureText(paragraph.text.subSequence(start, end), style)
+        val verticalMark = upright && text[start] in "，。、：；！？「」『』（）《》〈〉【】〔〕［］…—"
+        val layout = measureText(paragraph.text.subSequence(start, end), style, verticalMark)
         // 冻结正立字格和合并数字占原始 CSS 的一 em，绘制字号仍由 span 的 used 值控制。
         val size = style.computedFontSize ?: style.span.fontSize.takeUnless { it == TextUnit.Unspecified }?.value ?: css.fontSize
         val advance = ((if (upright) size else layout.verticalTextBounds().width) + extraLetterSpacing(style)).coerceAtLeast(0f)
@@ -283,9 +304,17 @@ private class VerticalColumnLayout(
             decorationSource = decoration)
     }
 
-    private fun measureText(text: AnnotatedString, run: InlineStyle): TextLayoutResult {
+    private fun measureText(text: AnnotatedString, run: InlineStyle, verticalMark: Boolean = false): TextLayoutResult {
         checkCancellation()
-        val style = input.style.merge(run.span).copy(
+        val merged = input.style.merge(run.span)
+        // 保留原字、来源与字体，只为正立标点请求字体自带的竖排字形。
+        fun features(value: String?) = when {
+            !verticalMark -> value
+            value.isNullOrBlank() -> "vert"
+            else -> "$value, vert"
+        }
+        val style = merged.copy(
+            fontFeatureSettings = features(merged.fontFeatureSettings),
             // 单字画笔按所属区间的行高居中，字格推进仍由字号和方向决定。
             lineHeight = run.lineHeight?.sp ?: TextUnit.Unspecified, textIndent = TextIndent.None, textAlign = TextAlign.Left,
             letterSpacing = 0.sp, textDecoration = TextDecoration.None,
@@ -293,7 +322,8 @@ private class VerticalColumnLayout(
         val clean = text.mapAnnotations { range ->
             val span = range.item as? SpanStyle
             if (span == null) range else AnnotatedString.Range(
-                span.copy(letterSpacing = 0.sp, textDecoration = TextDecoration.None), range.start, range.end, range.tag,
+                span.copy(letterSpacing = 0.sp, textDecoration = TextDecoration.None,
+                    fontFeatureSettings = span.fontFeatureSettings?.let(::features)), range.start, range.end, range.tag,
             )
         }.relativeFontSizes(style.fontSize.value)
         return withTextStyleCache { measurer.measure(

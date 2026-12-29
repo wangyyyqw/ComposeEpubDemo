@@ -48,6 +48,23 @@ import kotlin.test.assertTrue
 
 class PageTurnTest {
     @Test
+    fun 书脊指定的方向优先于正文竖排且局部竖排不反转翻页() {
+        val vertical = "body{writing-mode:vertical-rl}"
+        val local = "p{writing-mode:vertical-rl}"
+        fun verify(css: String, spine: String?, expected: Float) {
+            withTurn(listOf("<p>甲乙</p>"), mutableListOf(), readerCss = css, progression = spine) { reader, turn, _ ->
+                reader.setEpubContentSize(IntSize(120, 200), TextMeasurer(reader.fontResolver, Density(1f), LayoutDirection.Ltr))
+                await { reader.currentPage?.viewportWidth == 120 }
+                assertEquals(expected, turn.horizontalSign)
+            }
+        }
+        verify(vertical, null, -1f)
+        verify(vertical, "ltr", 1f)
+        verify(local, null, 1f)
+        verify(local, "rtl", -1f)
+    }
+
+    @Test
     fun `跨章未就绪时保留纸边且松手后接续动画只提交一次`() = withColdTurn { reader, turn, positions, gate, clock ->
         val initial = positions.toList()
         turn.startDrag()
@@ -845,9 +862,14 @@ class PageTurnTest {
         readerCss: String = "p { margin:0; font-size:16px; line-height:20px; }",
         fontLoader: ((BookFontRequest) -> LoadedBookFont?)? = null,
         budget: ChapterCacheBudget? = null,
+        progression: String? = null,
         test: suspend (ReaderSession, PageTurn, HoldingFrameClock) -> Unit,
     ) {
         val entries = progressBookEntries(bodies, readerCss).toMutableMap()
+        if (progression != null) {
+            entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString()
+                .replace("<spine>", "<spine page-progression-direction='$progression'>").encodeToByteArray()
+        }
         entries["OPS/block.png"] = byteArrayOf(1)
         if (fontLoader != null) {
             entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString()

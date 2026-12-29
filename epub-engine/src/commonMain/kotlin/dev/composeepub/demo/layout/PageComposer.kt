@@ -150,7 +150,7 @@ private class CollapsedCellEdges {
 
 private class PositionedPlacement(val event: PreparedPositioned, val staticTop: Float, val order: Int)
 private data class BandRange(val top: Float, val bottom: Float, val starts: Boolean, val ends: Boolean = false,
-    val order: Int = 0, val publication: Boolean = false, val bannerBleed: CssBleed? = null)
+    val order: Int = 0, val publication: Boolean = false, val bannerBleed: CssBleed? = null, val columnBox: Rect? = null)
 private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
 /** 正式竖排片：绘制范围和块leading/trailing分开，分页累加由提交器统一处理。 */
 private data class PreparedSlice(val columns: List<MeasuredLine>, val height: Float,
@@ -857,6 +857,12 @@ internal class PageComposer(
     fun vertical(measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?, endings: List<PreparedBox>) {
         checkCancellation()
         if (publicationSpecialAxis) {
+            val length = measured.pageColumnLength
+            if (length != null) {
+                pageColumns(measured.publicationInitialColumns, box, length, endings)
+                return
+            }
+            if (draft.verticalWidth > 0f) writePage()
             publicationVertical(measured, box, specifiedHeight, endings)
             return
         }
@@ -957,6 +963,74 @@ internal class PageComposer(
             cursor += line.rect.width
         }
         draft.bottomEdge = null
+    }
+
+    /** 整页正文共用一份页高，列从右往左消耗剩余宽度。换页只切在两列之间。 */
+    private fun pageColumns(
+        columns: List<MeasuredLine>, box: FlowBox, length: Float, endings: List<PreparedBox>,
+    ) {
+        if (draft.hasContent && draft.verticalWidth == 0f) writePage()
+        leading = 0f
+        clearMargin()
+        val top = activeBands.sumOf { (it.box.marginTop + it.box.insetTop).toDouble() }.toFloat()
+        val owner = activeBands.last().band
+        val inset = owner.width - box.width + owner.margin.left.resolve(width.toFloat()) +
+            owner.margin.right.resolve(width.toFloat())
+        var start = 0
+        while (start < columns.size) {
+            checkCancellation()
+            val available = box.width - draft.verticalWidth
+            var band = 0f
+            var end = start
+            while (end < columns.size) {
+                val next = band + columns[end].line.rect.width
+                if (next > available + .01f && (end > start || draft.verticalWidth > 0f)) break
+                band = next
+                end++
+            }
+            if (end != start) {
+                cloneLeading = 0f
+                val left = box.left + (available - band).coerceAtLeast(0f)
+                val rect = Rect(left, top, left + band, top + length)
+                columnBands(box, rect, endings)
+                val slice = columns.subList(start, end)
+                val clip = rect.takeUnless { slice.any { it.line.verticalRubies.isNotEmpty() } }
+                appendVerticalColumns(slice, box.copy(left = left, width = band), top, clip)
+                draft.verticalWidth += band + inset
+                flowPosition += height - used
+                used = height.toFloat()
+                acceptedEnds = endings.toSet()
+                start = end
+            }
+            if (start < columns.size) writePage()
+            publishStable()
+        }
+    }
+
+    /** 逐层还原当前页的边框盒，父框只合并本页实际占用的列，不覆盖旁边的原文。 */
+    private fun columnBands(box: FlowBox, rect: Rect, endings: List<PreparedBox>) {
+        var top = 0f
+        var bottom = height.toFloat()
+        for (active in activeBands) {
+            checkCancellation()
+            val band = active.band
+            val range = draft.bands[band]
+            val previous = range?.columnBox
+            top += active.box.marginTop
+            bottom -= active.box.marginBottom
+            val left = rect.left - (box.left - band.left)
+            val right = rect.right + (band.left + band.width - box.left - box.width)
+            val bounds = Rect(minOf(left, previous?.left ?: left), top,
+                maxOf(right, previous?.right ?: right), maxOf(top, bottom))
+            draft.bands[band] = BandRange(bounds.top, bounds.bottom, true, true,
+                range?.order ?: draft.nextOrder(), publication = true, columnBox = bounds)
+            active.pendingTop = false
+            active.hasFlowContent = true
+            if (active.box in endings) active.sliceEnded = true
+            if (active.pendingPositioned.isNotEmpty()) releasePositioned(active)
+            top += active.box.insetTop
+            bottom -= active.box.insetBottom
+        }
     }
 
     private fun publicationVertical(
@@ -2314,7 +2388,7 @@ internal class PageComposer(
             ReaderPaintGroup(
                 id, band.parentGroupId, band.opacity, range.order, band.clipPath,
                 band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
-                band.borderBox.copy(top = range.top, bottom = range.bottom).translate(shift),
+                (range.columnBox ?: band.borderBox.copy(top = range.top, bottom = range.bottom)).translate(shift),
                 band.border, band.padding, band.margin,
                 band.backdropFilters,
                 scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom).translate(shift) },
@@ -2384,6 +2458,7 @@ internal class PageComposer(
             authorPageOpacity,
             galleries,
             blockImageClips = draft.blockImageClips, openingPaper = openingPaper,
+            verticalFlow = draft.verticalWidth > 0f,
             flowExtent = flowExtent,
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
@@ -2412,6 +2487,7 @@ private class FloatContinuation(
 }
 
 private class PageDraft(val firstOffset: Int) {
+    var verticalWidth = 0f
     var continuations: List<FloatContinuation> = emptyList()
 
     /** 各浮动框暂存其后的文字。先结束的框把原文交给前一个未完的框，保持文档顺序。 */
@@ -2477,6 +2553,7 @@ private class PageDraft(val firstOffset: Int) {
     fun copy() = PageDraft(firstOffset).also { result ->
         result.continuations = continuations.map { it.snapshot() }
         result.keepOpeningMargin = keepOpeningMargin
+        result.verticalWidth = verticalWidth
         result.positioned.addAll(positioned)
         result.sourceText.append(sourceText)
         result.paintOrder = paintOrder
@@ -2501,7 +2578,7 @@ private class PageDraft(val firstOffset: Int) {
     }
 }
 
-private fun PageBand.rect(range: BandRange) = Rect(left, range.top, left + width, range.bottom)
+private fun PageBand.rect(range: BandRange) = range.columnBox ?: Rect(left, range.top, left + width, range.bottom)
 
 /** 相对定位的组偏移沿组父子链累加；子组同时继承祖先的相对偏移。 */
 private class RelativeGroupOffsets(

@@ -84,6 +84,7 @@ class ReaderPage internal constructor(
     internal val preserveScrollViewport: Boolean = false,
     internal val blockImageClips: Map<Int, ReaderBlockImageClip> = emptyMap(),
     internal val openingPaper: Rect? = null,
+    internal val verticalFlow: Boolean = false,
 ) {
     /** 仅包含可由连续滚动宿主动态定位的 CSS sticky 组。 */
     val stickyGroups: List<ReaderStickyGroup> = paintGroups.mapNotNull { group ->
@@ -153,7 +154,7 @@ internal fun ReaderPage.withImages(images: List<ReaderImage>, galleries: List<Re
     flowExtent = flowExtent,
     tailTextTrim = tailTextTrim,
     preserveScrollViewport = preserveScrollViewport,
-    blockImageClips = blockImageClips, openingPaper = openingPaper,
+    blockImageClips = blockImageClips, openingPaper = openingPaper, verticalFlow = verticalFlow,
 ).withPointerExclusions(excludedPointerPaths).withInlineBoxes(inlineBoxes).withTableFlowLines(tableFlowLines)
     .withScrollSlice(isScrollSlice)
 

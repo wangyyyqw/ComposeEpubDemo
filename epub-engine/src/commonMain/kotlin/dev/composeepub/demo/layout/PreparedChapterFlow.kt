@@ -19,6 +19,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.canGrowForReaderText
+import dev.composeepub.demo.css.documentBody
 import dev.composeepub.demo.css.isRubyAnnotation
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
@@ -261,6 +262,8 @@ internal class PreparedChapterFlow(
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     strictHeight: Boolean = false,
 ) {
+    private val verticalBody = layoutContract == ChapterLayoutContract.FrozenPublication &&
+        root.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl
     private val preflight = inspectFlow(root, checkCancellation)
     private val floatFlow = root.hasFloatFlow(checkCancellation)
     // 子页会整体嵌入格位，不能把普通章节的两像素容差带到外部边框。
@@ -400,7 +403,17 @@ internal class PreparedChapterFlow(
         emitContent(PreparedDropCap(layout, box))
     }
 
-    fun vertical(measured: MeasuredVerticalParagraph, box: FlowBox, specifiedHeight: Float?) {
+    // 只有竖排正文中的普通自动尺寸块跨段续栏，局部竖排和明确尺寸的独立盒仍单独布局。
+    fun vertical(paragraph: InlineParagraph, paragraphs: ParagraphLayout, style: CssStyle, box: FlowBox) {
+        val continuous = verticalBody && style.writingMode == CssWritingMode.VerticalRl &&
+            style.float == CssFloat.None && !style.outOfFlowPosition && style.width == null &&
+            style.height == null && !box.centerVerticalText
+        val length = if (continuous) {
+            val margins = boxes.sumOf { (it.marginTop + it.marginBottom).toDouble() }.toFloat()
+            (box.height - box.pageInsets - margins).coerceAtLeast(1f)
+        } else null
+        val measured = paragraphs.vertical(paragraph, style, box, length)
+        val specifiedHeight = box.height.takeIf { style.height != null }
         offset = measured.endOffset
         if (measured.initialColumns.isEmpty()) return
         val owner = boxes.last()
