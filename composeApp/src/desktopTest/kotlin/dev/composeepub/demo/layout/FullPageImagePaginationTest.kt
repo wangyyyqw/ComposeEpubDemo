@@ -35,6 +35,40 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
+    fun 首章小封面忽略标题外边距并按整纸等比居中() {
+        val art = EpubElement("img", mapOf("src" to "art.jpg", "alt" to "封面"), emptyList())
+        val heading = EpubElement("h1", emptyMap(), listOf(art))
+        val frame = EpubElement("div", mapOf("data-wr-bd" to "1"), listOf(heading))
+        val section = EpubElement("section", mapOf("class" to "readerChapterContent"), listOf(frame))
+        val script = EpubElement("script", mapOf("src" to "scripts/common.js"), emptyList())
+        val book = chapter(listOf(section, script), stylesheet = "body{line-height:1.8;font-size:16px}").copy(
+            resourcePaths = EpubResourcePaths(listOf("OPS/art.jpg", "OPS/book.jpg"), declaredCoverPath = "OPS/book.jpg"),
+        )
+        val cover = ImageBitmap(428, 591)
+        for (size in listOf(16f, 20f, 24f)) {
+            val root = prepareChapterStyles(book, readerStyle = CssReaderStyle(fontSize = size)).root
+            val page = paginate(book, root) { cover }.single()
+            val image = page.images.single()
+            assertTrue(page.fullPageArtwork)
+            assertTrue(assertNotNull(image.fullPagePaint).floating)
+            assertEquals("OPS/art.jpg", image.resourcePath)
+            for (width in listOf(320f, 384f)) {
+                val paper = Rect(-10f, -83f, width - 10f, 770f)
+                val rect = image.bitmapDestination(cover, paper)
+                assertEquals(paper.center.x, rect.center.x, .001f)
+                assertEquals(paper.center.y, rect.center.y, .001f)
+                assertEquals(width * .85f, rect.width, .001f)
+                assertEquals(428f / 591f, rect.width / rect.height, .001f)
+            }
+        }
+        assertFalse(paginate(book) { ImageBitmap(800, 400) }.first().fullPageArtwork)
+        val volume = chapter(listOf(heading.copy(attributes = mapOf("title" to "卷封"))))
+            .copy(spineIndex = 1, resourcePaths = book.resourcePaths)
+        assertFalse(paginate(volume) { cover }.first().fullPageArtwork)
+        assertTrue(paginate(volume) { ImageBitmap(600, 900) }.single().fullPageArtwork)
+    }
+
+    @Test
     fun 单图扉页忽略阅读页边距并按整纸等比居中() {
         val chapter = titlePage()
         val portrait = ImageBitmap(600, 900)

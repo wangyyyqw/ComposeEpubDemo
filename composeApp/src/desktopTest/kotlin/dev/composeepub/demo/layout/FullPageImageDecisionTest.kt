@@ -25,6 +25,34 @@ import kotlin.test.assertSame
 
 class FullPageImageDecisionTest {
     @Test
+    fun 首章封面替代文字和标题自身的封面标记允许单图标题() {
+        val book = chapter(EpubLayoutType.Reflow).copy(
+            resourcePaths = EpubResourcePaths(listOf("EPUB/book.jpg", "EPUB/art.jpg", "EPUB/cover.jpg"),
+                declaredCoverPath = "EPUB/book.jpg"),
+        )
+        val later = book.copy(spineIndex = 1)
+        val art = image(attributes = mapOf("src" to "art.jpg", "alt" to "封面"))
+        for (tag in listOf("h1", "h2", "h3", "h4", "h5", "h6")) {
+            val page = root(element(tag, listOf(art)), element("script"))
+            assertEquals(true, decision(book, page)?.cover)
+            assertNull(decision(later, page))
+        }
+        for (marker in listOf("title" to "第二卷封面", "class" to "chapter front-cover", "id" to "cover",
+            "role" to "doc-cover", "epub:type" to "cover")) {
+            val page = root(element("h2", listOf(image("art.jpg")), attributes = mapOf(marker)))
+            assertEquals(true, decision(later, page)?.cover)
+        }
+        assertEquals(true, decision(later, root(element("h1", listOf(image("book.jpg")))))?.cover)
+        assertNull(decision(book, root(element("h1", listOf(image("art.jpg"))))))
+        assertNull(decision(book, root(element("h1", listOf(image("cover.jpg"))))))
+        val hidden = element("h1", display = CssDisplay.None, attributes = mapOf("class" to "cover"))
+        assertNull(decision(later, root(hidden, element("h2", listOf(art)))))
+        assertNull(decision(book, root(element("h1", listOf(art, StyledText("图注"))))))
+        assertNull(decision(book, root(element("h1", listOf(element("a", listOf(art)))))))
+        assertNull(decision(book, root(element("h1", listOf(art), attributes = mapOf("onclick" to "open()")))))
+    }
+
+    @Test
     fun 仅声明封面的单图外层允许关闭视框比例约束() {
         val path = "EPUB/cover.jpg"
         fun book(cover: String) = chapter(EpubLayoutType.Reflow).copy(
