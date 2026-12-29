@@ -134,6 +134,22 @@ class FullPageImagePaperPaintTest {
     }
 
     @Test
+    fun 双百分百单图按整张纸绘制且安全区不限制等比居中() {
+        val entries = displayBoxEntries(DisplayBoxBookSpec(
+            "<img src='picture.png' style='width:100%;height:100%;object-fit:fill'/>", picture = patternPng(),
+        ))
+        withEpubBook(entries) { book ->
+            val page = pages(book, 0, IntSize(156, 72)).single()
+            assertTrue(page.isCssFullPageImage)
+            val paint = prepareReaderPagePaint(page, capturePalette, Rect(4f, 18f, 172f, 98f))
+            for (size in listOf(IntSize(180, 120), IntSize(180, 300), IntSize(240, 120))) {
+                val actual = raster(size, 1f) { drawPaperPage(page, 0f, Offset(12f, 28f), paint) }
+                assertImageGeometry(reference(page, size, FitSpec(contain = true)), actual)
+            }
+        }
+    }
+
+    @Test
     fun `全屏图和相邻作者底色跨过安全区且正文仍在原位置`() {
         val size = IntSize(180, 300)
         val safe = Rect(6f, 25f, 174f, 288f)

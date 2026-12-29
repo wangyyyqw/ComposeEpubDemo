@@ -204,7 +204,8 @@ internal suspend fun paginateChapterCooperatively(
                 false -> true
                 null -> bitmap == null
             })
-        if (!fixedImageMissing) {
+        val cssFullPage = fullPageDecision.mode == FullPageImageDecisionMode.CssFullPage
+        if (!fixedImageMissing && (!cssFullPage || bitmap != null)) {
             val flags = chapter.spineProperties
             val display = when {
                 fallback != null -> fullPageDecision.copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center)
@@ -212,15 +213,20 @@ internal suspend fun paginateChapterCooperatively(
                     !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen -> fullPageDecision.copy(fill = true)
                 else -> fullPageDecision
             }
+            val cssFullPageSize = if (cssFullPage && bitmap != null) {
+                originalFacts?.intrinsicSize ?: IntSize(bitmap.width, bitmap.height)
+            } else null
             val geometry = if (bitmap != null) {
-                fullPageImageGeometry(bitmap.width, bitmap.height, viewportWidth, viewportHeight, display)
+                fullPageImageGeometry(cssFullPageSize?.width ?: bitmap.width, cssFullPageSize?.height ?: bitmap.height,
+                    viewportWidth, viewportHeight, display)
             } else {
                 FullPageImageGeometry(Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()))
             }
             val image = ReaderImage(
                 anchorOffset = 0, domPath = sourcePath, cfi = imageCfi, resourcePath = resourcePath,
                 rect = geometry.rect, bitmap = bitmap, drawRect = geometry.drawRect, drawMissingPlaceholder = false,
-                fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill),
+                fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill,
+                    cssFullPageSize = cssFullPageSize),
             )
             val page = chapter.artworkPage(styledRoot, IntSize(viewportWidth, viewportHeight), image)
             checkCancellation()

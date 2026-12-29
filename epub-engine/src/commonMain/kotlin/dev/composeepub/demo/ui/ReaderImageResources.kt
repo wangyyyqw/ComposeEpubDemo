@@ -216,7 +216,7 @@ internal class ReaderImageResources(
                 if (facts.entryExists == true) metadata[facts.sourceKey] = facts
             }
         }
-        val target = fullPageTarget(chapter, styled, viewport, devicePixelRatio)
+        val target = fullPageTarget(chapter, styled, viewport, devicePixelRatio, paper)
         val variant = target?.let { fullscreenVariant(chapter, it, viewport, metadata, paper) }
         for (path in variant?.candidates.orEmpty()) {
             context.ensureActive()
@@ -241,7 +241,7 @@ internal class ReaderImageResources(
     }
 
     private fun fullPageTarget(
-        chapter: EpubChapter, styled: StyledChapter, viewport: IntSize, devicePixelRatio: Float,
+        chapter: EpubChapter, styled: StyledChapter, viewport: IntSize, devicePixelRatio: Float, paper: Rect?,
     ): FullPageTarget? {
         if (!sources.allowArchive) return null
         val decision = decideFullPageImage(chapter, styled.root) ?: return null
@@ -249,11 +249,14 @@ internal class ReaderImageResources(
         val path = attrs["src"] ?: attrs["xlink:href"] ?: attrs["href"] ?: attrs["data"] ?: return null
         val archive = resolveEpubImageForDisplay(chapter.path, path, chapter.resourcePaths)
             as? EpubImageReference.Archive ?: return null
-        val width = sampleFullPage?.let { ceil(viewport.width * devicePixelRatio).toInt().coerceAtLeast(1) }
+        val paperWidth = paper?.width?.takeIf { decision.mode == FullPageImageDecisionMode.CssFullPage }
+        val width = sampleFullPage?.let {
+            ceil((paperWidth ?: viewport.width.toFloat()) * devicePixelRatio).toInt().coerceAtLeast(1)
+        }
         return FullPageTarget(archive.key, decision, width)
     }
 
-    /** 普通正文按显示框延迟解码，整页图直接按内容视口准备。 */
+    /** 普通正文按显示框延迟解码，整页图在分页前准备，避免把待解码图片误判为缺图。 */
     suspend fun prepareForDisplayBoxes(
         chapter: EpubChapter,
         styled: StyledChapter,
@@ -271,7 +274,8 @@ internal class ReaderImageResources(
         if (sampler == null && !planned) return ReaderPageImagePreparation(
             prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, paper, readArchive))
         val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
-            !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
+            !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
+            decideFullPageImage(chapter, styled.root) == null
         val usages = if (ordinary) displayBoxImageUsages(
             chapter.path, styled.root, context, styled.resourcePaths, sampleGalleries = owner != null && planImageDecode != null,
         )?.filter { allowed(it.reference) } else null

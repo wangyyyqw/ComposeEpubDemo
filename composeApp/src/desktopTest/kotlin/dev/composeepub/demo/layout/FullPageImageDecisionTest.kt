@@ -242,12 +242,21 @@ class FullPageImageDecisionTest {
     }
 
     @Test
-    fun 普通单图的尺寸与容器不触发整页() {
+    fun 仅独立的双百分百图片可接管重排页() {
         val chapter = chapter(EpubLayoutType.Reflow)
         val full = CssLength(100f, CssLengthUnit.Percent)
         val art = image()
+        val sized = art.copy(style = CssStyle(width = full, height = full, maxWidth = full))
+        val hidden = element("p", listOf(StyledText("隐藏内容")), display = CssDisplay.None)
+        val body = root(StyledText("  "), hidden, element("section", listOf(sized)))
+        assertEquals(FullPageImageDecisionMode.CssFullPage, decision(chapter.copy(spineIndex = 7), body)?.mode)
+        assertNull(decision(chapter, root(sized, StyledText("图注"))))
+        assertNull(decision(chapter, root(sized, sized)))
         for (node in listOf(
-            art, art.copy(style = CssStyle(width = full, height = full, maxWidth = full)),
+            art, art.copy(style = CssStyle(width = full)), art.copy(style = CssStyle(height = full)),
+            sized.copy(attributes = sized.attributes + ("width" to "100%")),
+            element("a", listOf(sized), attributes = mapOf("href" to "#next")),
+            element("div", listOf(sized), attributes = mapOf("class" to "duokan-image-gallery")),
             art.copy(attributes = art.attributes + ("width" to "320")),
             element("div", listOf(art), attributes = mapOf("class" to "duokan-image-gallery")),
             element("object", attributes = mapOf("data" to "cover.jpg")),

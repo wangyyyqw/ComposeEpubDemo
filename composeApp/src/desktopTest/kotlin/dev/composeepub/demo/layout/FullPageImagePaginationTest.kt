@@ -183,18 +183,33 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun 全尺寸容器内的填充只使用正文视口() {
-        val cover = EpubElement("div", emptyMap(), listOf(img()))
+    fun 双百分百单图在整纸等比居中并保留来源和原始比例() {
+        val frame = EpubElement("div", emptyMap(), listOf(img(src = "art.png")))
         val css = "html,body,div,img{width:100%;height:100%}div{position:relative;display:flex;" +
             "justify-content:center;align-items:center}img{object-fit:fill}"
-        val page = paginate(chapter(listOf(cover), stylesheet = css)) { bitmap }.single()
+        val book = chapter(listOf(frame), stylesheet = css).copy(spineIndex = 5)
+        val page = paginate(book) { bitmap }.single()
         val image = page.images.single()
-        assertFalse(page.fullPageArtwork)
-        assertNull(image.fullPagePaint)
-        assertEquals(Rect(0f, 0f, 200f, 200f), image.rect)
-        for (extra in listOf("div{height:50%}", "div{padding:8px}", "img{object-fit:contain}")) {
-            val inset = paginate(chapter(listOf(cover), stylesheet = css + extra)) { bitmap }.first()
-            assertFalse(inset.fullPageArtwork)
+        assertTrue(page.fullPageArtwork && page.isCssFullPageImage)
+        assertEquals("OPS/art.png", image.resourcePath)
+        assertNotNull(image.cfi)
+        assertTrue(assertNotNull(image.fullPagePaint).contain)
+        assertEquals(Rect(0f, 100f, 300f, 200f), image.bitmapDestination(bitmap, Rect(0f, 0f, 300f, 300f)))
+        assertEquals(Rect(30f, 0f, 330f, 100f), image.bitmapDestination(bitmap, Rect(0f, 0f, 360f, 100f)))
+        val missing = paginate(book) { null }.single()
+        assertFalse(missing.fullPageArtwork)
+        assertTrue(missing.images.single().drawMissingPlaceholder)
+    }
+
+    @Test
+    fun 双百分百图片保留受限容器和作者装饰() {
+        val frame = EpubElement("div", emptyMap(), listOf(img()))
+        val css = "html,body,div,img{width:100%;height:100%}"
+        for (extra in listOf("div{height:50%}", "div{padding:8px}", "div{width:70%}", "img{max-height:80%}",
+            "img{border-radius:8px}", "img{position:absolute}", "div{position:relative;left:1em}",
+            "div::after{content:'说明'}", "div{background:red}", "img{height:auto}")) {
+            val chapter = chapter(listOf(frame), stylesheet = css + extra)
+            assertNull(decideFullPageImage(chapter, styleChapter(chapter)), extra)
         }
     }
 

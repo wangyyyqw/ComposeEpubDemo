@@ -1,5 +1,6 @@
 package dev.composeepub.demo.ui
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.IntSize
@@ -7,6 +8,7 @@ import com.sun.net.httpserver.HttpServer
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.layout.ReaderPage
+import dev.composeepub.demo.layout.bitmapDestination
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.layout.withImages
 import dev.composeepub.demo.position.ChapterCfiIndex
@@ -360,6 +362,33 @@ class ReaderDisplayBoxSessionTest {
                 assertEquals(120, assertNotNull(image.bitmap).width)
             }
         } finally { server.stop(0) }
+    }
+
+    @Test
+    fun 单图铺页按纸宽采样并使用图片头的原始比例() {
+        val spec = DisplayBoxBookSpec("<img src='picture.png' style='width:100%;height:100%'/>",
+            picture = displayBoxPng(108, 240))
+        withDisplayBoxBook(spec) { book ->
+            val directory = displayBoxCacheDirectory()
+            val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal,
+                sampleImage = { _, _ -> error("整页图不能走正文延迟解码") },
+                sampleFullPage = { bytes, width -> sampleDisplayBoxBitmap(bytes, width) })
+            try {
+                withDisplayBoxSession(book, resources) { reader, measurer ->
+                    val paper = Rect(-5f, -10f, 88f, 140f)
+                    reader.setEpubContentSize(IntSize(83, 120), measurer, null, 1f, paper, false)
+                    val page = awaitDisplayBoxChapter(reader).single()
+                    assertTrue(page.isCssFullPageImage)
+                    val image = page.images.single()
+                    val bitmap = assertNotNull(image.bitmap)
+                    assertEquals(93, bitmap.width)
+                    assertEquals(Rect(7.75f, -10f, 75.25f, 140f), image.bitmapDestination(bitmap, paper))
+                }
+            } finally {
+                resources.close()
+                removeDisplayBoxCache(directory)
+            }
+        }
     }
 
     @Test

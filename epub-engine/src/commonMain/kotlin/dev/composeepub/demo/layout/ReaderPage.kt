@@ -25,6 +25,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssClipPath
 import dev.composeepub.demo.css.CssFilter
@@ -99,8 +100,9 @@ class ReaderPage internal constructor(
     internal val hasFixedBackground = hasFixedBlockBackground ||
         authorPageBackgroundImage.hasFixedAttachment() || authorPageGradient.hasFixedAttachment()
     internal val paintPlan by lazy(LazyThreadSafetyMode.PUBLICATION) { ReaderPaintPlan(this) }
-    /** 仅表示由书内明确声明接管的整页图片，不控制阅读器界面。 */
     val fullPageArtwork = images.any { it.fullPagePaint != null }
+    /** CSS 铺页单图按整纸等比绘制，区别于显式窗口适配的安全区。 */
+    val isCssFullPageImage: Boolean get() = images.singleOrNull()?.fullPagePaint?.cssFullPageSize != null
 
     internal var excludedPointerPaths: Set<List<Int>> = emptySet()
         private set
@@ -462,6 +464,8 @@ internal data class ReaderFullPageImagePaint(
     val horizontalAlignment: FullPageImageAlignment,
     val fill: Boolean = false,
     val floating: Boolean = false,
+    /** 单图铺页保留原图尺寸，避免采样取整改变宽高比。 */
+    val cssFullPageSize: IntSize? = null,
 )
 
 internal data class ReaderBackground(
@@ -1280,11 +1284,13 @@ private fun DrawScope.drawReaderVerticalDecoration(
 // 保留双精度直到四条纸面边界分别落到画布，避免先舍入宽度再平分余量。
 private fun ReaderFullPageImagePaint.destination(bitmap: ImageBitmap, bounds: Rect): Rect {
     if (fill) return bounds
-    val sx = bounds.width.toDouble() / bitmap.width
-    val sy = bounds.height.toDouble() / bitmap.height
+    val imageWidth = cssFullPageSize?.width ?: bitmap.width
+    val imageHeight = cssFullPageSize?.height ?: bitmap.height
+    val sx = bounds.width.toDouble() / imageWidth
+    val sy = bounds.height.toDouble() / imageHeight
     val scale = if (contain) minOf(sx, sy) else maxOf(sx, sy)
-    val width = bitmap.width * scale
-    val height = bitmap.height * scale
+    val width = imageWidth * scale
+    val height = imageHeight * scale
     val left = when (horizontalAlignment) {
         FullPageImageAlignment.Left -> bounds.left.toDouble()
         FullPageImageAlignment.Center -> bounds.left + (bounds.width - width) / 2

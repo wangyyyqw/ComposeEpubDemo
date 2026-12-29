@@ -1,0 +1,22 @@
+/* 原书的 html、body 和 Flex 容器都占满页面，图片明确指定双百分百和 fill。 */
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+}
+
+.cover {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}

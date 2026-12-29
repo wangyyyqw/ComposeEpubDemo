@@ -165,13 +165,15 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 
 从现在起，每次适配 EPUB 样式，都要在同一次变更中记录对应的 CSS 和 HTML，重新生成《EPUB 样式适配回归》并复查新增章节。以前的适配不回填。
 
-普通章节以相同版心、根字号、行高和字体下的 Chrome 为对照。阅读器先扣除安全区、页眉页脚和阅读边距，再将正文视口交给排版引擎。阅读信息只由阅读设置控制。根背景可以覆盖纸面，背景的固定定位、尺寸和是否加载成功都不改变正文宽度。百分比上下外边距按包含块宽度计算。
+普通章节以相同版心、根字号、行高和字体下的 Chrome 为对照。阅读器先扣除安全区、页眉页脚和阅读边距，再将正文视口交给排版引擎。普通页的阅读信息由阅读设置控制。根背景可以覆盖纸面，背景的固定定位、尺寸和是否加载成功都不改变正文宽度。百分比上下外边距按包含块宽度计算。
 
 - 分页模式沿用墨屿的整页背景规则。`html` 背景按整张纸定位和绘制，包含阅读边距及安全区。`html` 透明且无背景图时，`body` 背景传播到根，只绘制一次。纸面的中心与正文高度、空段落和根盒边距无关。`background-size: 100%` 按纸宽等比缩放，若图片高于纸面，超出部分按 `background-position` 裁剪。
 - 未传播的 `body` 与普通元素遵循 Chrome 的盒模型。`background-origin` 决定定位区域，`background-clip` 决定绘制范围，百分比内边距按包含块宽度计算。固定背景按视口定位。参见 [CSS 背景定位与裁剪](https://www.w3.org/TR/css-backgrounds-3/#background-origin)。
 - 阅读字号、行高和段距提供缺省值。作者的固定像素保持原值，百分比、em、rem 和 calc() 按层叠结果计算。内容超出版心时按正常规则分页。
 - 文件名、图像比例、标题层级、字数、卡片结构、封面元数据与同目录的窄图都不指定版式。普通 SVG、连续图片及 Flex 项遵循各自的 CSS 盒模型。
-- 仅按显式声明启用扩展。多看保留出血、图集、音频、全屏与窗口适配。只有多看全屏参与窄版选择。EPUB 全书版式读取 `rendition:layout`，书脊项的 `rendition:layout-pre-paginated` 或 `rendition:layout-reflowable` 优先。固定版沿用已有单图绘制能力，复杂固定版仍有局限。参见 [EPUB 3.3 版式声明](https://www.w3.org/TR/epub-33/#layout)。
+- 重排章节只有一张可见的 `img`，且作者 CSS 同时指定 `width: 100%` 和 `height: 100%` 时，沿用墨屿的单图铺页规则。图片按整张纸等比居中显示，包含安全区和阅读边距，即使原书写了 `object-fit: fill` 也不拉伸。图片和纸面比例不同会在两侧或上下对称留白。该页隐藏阅读页眉、页脚与设备信息，翻到普通页后沿用原设置。
+- 单图铺页不依赖章节位置、书名、类名或图片文件名。混排正文、图集、链接、HTML 宽高属性、受限容器、装饰和缺图保留普通排版。只指定图片宽度时，仍按版心自适应。显式版式优先。
+- 多看保留出血、图集、音频、全屏与窗口适配。只有多看全屏参与窄版选择。EPUB 全书版式读取 `rendition:layout`，书脊项的 `rendition:layout-pre-paginated` 或 `rendition:layout-reflowable` 优先。固定版沿用已有单图绘制能力，复杂固定版仍有局限。参见 [EPUB 3.3 版式声明](https://www.w3.org/TR/epub-33/#layout)。
 
 1. 在 [tools/epub_styles](tools/epub_styles) 中按顺序新增一对同名文件，例如 `001-标题居中.css` 和 `001-标题居中.html`。从 `001` 开始，每种独立场景一个三位编号。`000` 是使用说明，不计入适配记录。
 2. CSS 保留复现所需的选择器、声明顺序和媒体条件。HTML 写符合 XHTML 语法的正文片段，保留必要的祖先结构、类名和行内样式，用原创短文替换原书内容。涉及整页选择器时可保留完整的 `<body>` 元素。在片段开头用 HTML 注释写明复现条件和预期效果。
@@ -216,6 +218,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 028 | EPUB显式固定版 · [CSS](tools/epub_styles/028-EPUB显式固定版.css) · [HTML](tools/epub_styles/028-EPUB显式固定版.html) · [书脊](tools/epub_styles/028-EPUB显式固定版.properties) | 本章 itemref 显式声明 rendition:layout-pre-paginated。固定版单图等比居中，使用 005 的原图，不启用多看窄版选择。 |
 | 029 | 根背景定位与画布绘制 · [CSS](tools/epub_styles/029-根背景定位与画布绘制.css) · [HTML](tools/epub_styles/029-根背景定位与画布绘制.html) | 透明根元素承接 body 背景。360×920 纸面上，图片等比缩放至 360×800，上下各留 60px。空段落和段距不影响居中。 |
 | 030 | 整页根背景与普通盒背景 · [CSS](tools/epub_styles/030-整页根背景与普通盒背景.css) · [HTML](tools/epub_styles/030-整页根背景与普通盒背景.html) | html 的竖图按纸宽等比居中。body 的白色底仅覆盖自身内边距盒。子块的蓝色渐变仅占内容盒右半边，四周浅色内边距等宽。 |
+| 031 | 独立单图整页等比居中 · [CSS](tools/epub_styles/031-独立单图整页等比居中.css) · [HTML](tools/epub_styles/031-独立单图整页等比居中.html) | 无书脊扩展声明。Flex 内的单图在 360×800 纸面上完整铺满，在 400×800 纸面上左右各留 20px。页眉页脚隐藏，图片不变形。 |
 
 ### 回归与对照采集
 
