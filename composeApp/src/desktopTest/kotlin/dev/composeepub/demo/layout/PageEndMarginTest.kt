@@ -106,6 +106,39 @@ class PageEndMarginTest {
     }
 
     @Test
+    fun 仅含换行的定高块整块占位且背景不产生空白续页() {
+        val css = "body{background:url(bg.png) no-repeat center/cover}div{width:600px;height:800px;margin:auto}"
+        val page = pages("<div><br/></div>", css, 713).single()
+        assertNotNull(page.authorPageBackgroundImage)
+        assertEquals(800f, page.flowExtent, .01f)
+        assertEquals("", page.sourceText)
+        assertTrue(page.lines.single().hardBreak)
+        assertEquals(1, page.lines.single().sourceMarkers.size)
+    }
+
+    @Test
+    fun 多个换行随定高块整体换页且前后正文与空行来源完整() {
+        val css = "section{height:120px;padding:2px;border:1px solid}"
+        val result = pages("<p>甲</p><section><br/><span><br/></span></section><p>乙</p>", css, 100)
+        assertEquals(listOf("甲", "", "乙"), result.map { it.sourceText })
+        val blank = result[1]
+        assertEquals(126f, blank.flowExtent, .01f)
+        assertEquals(2, blank.lines.size)
+        assertTrue(blank.lines.all { it.hardBreak && it.sourceMarkers.size == 1 })
+        assertTrue(blank.borders.single().ends)
+    }
+
+    @Test
+    fun 仅换行的短框按原高占位且真实长文仍可跨页() {
+        val css = "div{height:40px}"
+        val short = pages("<div><br/></div><p>甲</p>", css, 80).single()
+        assertEquals(40f, short.lines.last().rect.top, .01f)
+        val text = pages("<div>甲<br/>乙<br/>丙<br/>丁</div>", "div{height:80px}", 40)
+        assertEquals(2, text.size)
+        assertEquals("甲乙丙丁", text.joinToString("") { it.sourceText }.replace("\n", ""))
+    }
+
+    @Test
     fun 自动高度中间盒切断百分比基准且末行和边框一起收尾() {
         val body = "<section><div>" + "甲乙丙丁".map { "<p>$it</p>" }.joinToString("") + "</div></section>"
         val css = "html,body{height:100%}div{border:1px solid;padding:3px;background:rgba(255,255,255,.8)}"

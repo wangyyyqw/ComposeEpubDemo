@@ -20,6 +20,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.canGrowForReaderText
 import dev.composeepub.demo.css.documentBody
+import dev.composeepub.demo.css.isPercentBased
 import dev.composeepub.demo.css.isRubyAnnotation
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
@@ -53,6 +54,7 @@ internal class PreparedBox(
     var lastContent: PreparedContent? = null
     var hasContent = false
     var hasFlowText = false
+    var atomicBreaks = false
     var verticalEvents = 0
     val hasEmptyExtent get() = insetTop + insetBottom + resolveHeight(0f) > 0f
     val needsCapture get() = insetTop > 0f || insetBottom > 0f || node.style.height != null ||
@@ -93,8 +95,8 @@ internal class PreparedParagraph(
     val lines: List<MeasuredLine>,
     val measureFrom: (Int, Float) -> List<MeasuredLine>,
 ) : PreparedContent() {
-    /** 仅由完整捕获形状确认的纯文字叶盒；消费时仍须检查当前页余高。 */
-    var heightOverflowBox: PreparedBox? = null
+    /** 完整捕获后确认的定高叶段落，换行占位和正文溢出分别决定是否整块放置。 */
+    var declaredHeightBox: PreparedBox? = null
 
     override fun consume(pages: PageComposer) = pages.paragraph(this, endings)
 }
@@ -316,19 +318,34 @@ internal class PreparedChapterFlow(
         }
         if (capture) {
             val events = captures.removeAt(captures.lastIndex)
-            markHeightOverflow(box, events)
+            markDeclaredParagraph(box, events)
             emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid,
                 box.node.tag == "figure"))
         }
     }
 
-    private fun markHeightOverflow(box: PreparedBox, events: List<PreparedEvent>) {
+    private fun markDeclaredParagraph(box: PreparedBox, events: List<PreparedEvent>) {
         val style = box.node.style
         if (style.height == null && style.maxHeight == null) return
         if (box.hasBlockChild || box.promoted || box.node.source != StyledElementSource.Document ||
-            box.node.tag in setOf("html", "body") ||
-            style.display != CssDisplay.Block || !style.isPlainHeightTextFlow()
+            box.node.tag in setOf("html", "body") || style.display != CssDisplay.Block
         ) return
+        if (events.size != 5 || events[0] !is PreparedMargin ||
+            (events[1] as? PreparedBegin)?.box !== box ||
+            (events[3] as? PreparedEnd)?.box !== box || events[4] !is PreparedMargin
+        ) return
+        val paragraph = events[2] as? PreparedParagraph ?: return
+        // 只认最终布局中的硬换行。行内图片和行内盒带有对象占位符，不能当作空行。
+        val text = paragraph.paragraph.text
+        if (style.height != null && !style.height.isPercentBased() && style.writingMode == CssWritingMode.HorizontalTb &&
+            style.float == CssFloat.None && (style.position == CssPosition.Static || style.position == CssPosition.Relative) &&
+            text.isNotEmpty() && text.all { it == '\n' }
+        ) {
+            box.atomicBreaks = true
+            paragraph.declaredHeightBox = box
+            return
+        }
+        if (!style.isPlainHeightTextFlow()) return
         // 不把祖先高度、特殊排版或合成组的语义扩入这个叶段落分支。
         if (boxes.any {
                 val parent = it.node.style
@@ -336,16 +353,11 @@ internal class PreparedChapterFlow(
                     parent.minHeight != null || parent.maxHeight != null
             }
         ) return
-        if (events.size != 5 || events[0] !is PreparedMargin ||
-            (events[1] as? PreparedBegin)?.box !== box ||
-            (events[3] as? PreparedEnd)?.box !== box || events[4] !is PreparedMargin
-        ) return
-        val paragraph = events[2] as? PreparedParagraph ?: return
         if (paragraph.paragraph.images.isNotEmpty() || paragraph.paragraph.rubies.isNotEmpty() ||
             paragraph.paragraph.sourceMarkers.any { it.kind != ReaderSourceMarkerKind.HardBreak } ||
             !hasOnlyPlainText(box.node)
         ) return
-        paragraph.heightOverflowBox = box
+        paragraph.declaredHeightBox = box
     }
 
     private fun hasOnlyPlainText(node: StyledElement): Boolean = node.children.all { child ->

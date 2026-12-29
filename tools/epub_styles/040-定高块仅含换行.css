@@ -1,0 +1,15 @@
+/* 保留书内普通块与定高外框的声明。背景沿用原书 body 行内样式，样书使用自制图。 */
+div {
+  margin: 0px;
+  padding: 0px;
+  line-height: 100%;
+  text-align: justify;
+  font-family: "zw";
+}
+
+.frame {
+  width: 600px;
+  height: 800px;
+  margin: auto;
+  padding: auto;
+}

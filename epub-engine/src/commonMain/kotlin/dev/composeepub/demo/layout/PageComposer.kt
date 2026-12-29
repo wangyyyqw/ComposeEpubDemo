@@ -325,8 +325,9 @@ internal class PageComposer(
         publishStable()
     }
 
-    // 单行 Flex 随已落页的行绘制尾部装饰，保留盒高。实际内容或声明高度超页时仍走分页。
-    private fun PreparedBox.keepsFlexTail(extent: Float): Boolean {
+    // 整块占位的换行和已落页的单行 Flex 随内容绘制尾部装饰。
+    private fun PreparedBox.keepsAtomicTail(extent: Float): Boolean {
+        if (atomicBreaks) return true
         if (extent > insetBottom || node.style.display != CssDisplay.Flex || hasBlockChild) return false
         val table = (lastContent as? PreparedTable)?.table ?: return false
         return table.rowHeights.size == 1 && table.height <= height + fitPolicy.tolerance
@@ -411,7 +412,7 @@ internal class PageComposer(
         var remaining = extent
         advanceLeading()
         if (accepted && (flowTop(false) + extent <= height + fitPolicy.tolerance ||
-                activeBands.last().box.keepsFlexTail(extent))) {
+                activeBands.last().box.keepsAtomicTail(extent))) {
             advanceSpace(extent, endings)
             return
         }
@@ -578,7 +579,7 @@ internal class PageComposer(
         afterStablePage: () -> Unit,
     ) {
         checkCancellation()
-        if (placeHeightOverflow(paragraph, endings)) return
+        if (placeDeclaredParagraph(paragraph, endings)) return
         val height = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
         val top = flowTop(trimMargin = false)
         if (floats.hasBandIn(top, top + height + fitPolicy.tolerance)) {
@@ -670,12 +671,29 @@ internal class PageComposer(
         return floats.firstCollisionBottom(top, bottom, paragraph.box.left, paragraph.box.left + paragraph.box.width)
     }
 
-    /** 当前页放得下声明盒时，文字同页外溢；放不下则保留原逐行路径。 */
-    private fun placeHeightOverflow(paragraph: PreparedParagraph, endings: List<PreparedBox>): Boolean {
-        val owner = paragraph.heightOverflowBox ?: return false
+    /** 纯换行按声明高整块占位；真实正文仅在当前页放得下声明盒时同页外溢。 */
+    private fun placeDeclaredParagraph(paragraph: PreparedParagraph, endings: List<PreparedBox>): Boolean {
+        val owner = paragraph.declaredHeightBox ?: return false
         if (!floats.isEmpty) return false
         val natural = paragraph.lines.sumOf { it.box.height.toDouble() }.toFloat()
         val declared = owner.resolveHeight(natural)
+        if (!owner.atomicBreaks && !fitsHeightOverflow(paragraph, endings, natural, declared)) return false
+        val (contentTop) = place(LineBox(0f, declared), endings)
+        var lineTop = contentTop
+        for (measured in paragraph.lines) {
+            checkCancellation()
+            placeLine(measured, paragraph.box.left, lineTop, 0f)
+            lineTop += measured.box.height
+        }
+        // place 只推进声明高；endBlock 据此收尾，不再以自然文字高做负差回退。
+        draft.bottomEdge = null
+        publishStable()
+        return true
+    }
+
+    private fun fitsHeightOverflow(
+        paragraph: PreparedParagraph, endings: List<PreparedBox>, natural: Float, declared: Float,
+    ): Boolean {
         if (declared >= natural) return false
         val top = flowTop(trimMargin = false)
         val limit = height + fitPolicy.tolerance
@@ -687,16 +705,6 @@ internal class PageComposer(
         ) return false
         val edge = paragraph.lines.last().box.bottomEdge
         if (edge != null && top + natural - edge.value + tail + bottom <= limit) return false
-        val (contentTop) = place(LineBox(0f, declared), endings)
-        var lineTop = contentTop
-        for (measured in paragraph.lines) {
-            checkCancellation()
-            placeLine(measured, paragraph.box.left, lineTop, 0f)
-            lineTop += measured.box.height
-        }
-        // place 只推进声明高；endBlock 据此收尾，不再以自然文字高做负差回退。
-        draft.bottomEdge = null
-        publishStable()
         return true
     }
 
