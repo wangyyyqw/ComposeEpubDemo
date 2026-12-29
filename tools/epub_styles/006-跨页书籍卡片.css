@@ -1,0 +1,122 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  background: linear-gradient(135deg, #fff7ed 0%, #fef6f3 100%);
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-family: 'Noto Serif SC', serif;
+  color: #333;
+  padding: 20px;
+}
+
+.book-card {
+  width: 95%;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  padding: 20px;
+  position: relative;
+  overflow: hidden;
+}
+
+.card-content {
+  position: relative;
+  z-index: 1;
+}
+
+.book-cover {
+  display: block;
+  margin: 12px auto;
+  text-align: center;
+  width: 40%;
+  box-shadow: 0 15px 30px rgba(0, 0, 0, 0.15);
+  border: 2px solid #fcf9f5;
+  border-radius: 8px;
+}
+
+.book-title {
+  font-size: 24px;
+  text-align: center;
+  margin-bottom: 5px;
+  font-weight: 700;
+  color: #3e2723;
+  letter-spacing: 4px;
+  font-family: 'Ma Shan Zheng', cursive;
+}
+
+.book-author {
+  font-size: 18px;
+  text-align: center;
+  margin-bottom: 10px;
+  color: #5d4037;
+  letter-spacing: 1px;
+}
+
+.divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #e0d0c0, transparent);
+  margin: 15px 0;
+}
+
+.tag {
+  display: inline-block;
+  background: rgba(166, 216, 200, 0.3);
+  color: #2e7d5f;
+  padding: 3px 5px;
+  border-radius: 5px;
+  font-size: 14px;
+  margin: 0 5px;
+  border: 1px dashed #88c0aa;
+}
+
+.tags {
+  text-align: center;
+  margin: 20px 0 25px;
+}
+
+.book-description {
+  font-size: 16px;
+  line-height: 1.5;
+  text-align: justify;
+  margin-bottom: 20px;
+  text-indent: 2em;
+  color: #4e4e4e;
+}
+
+.book-source {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #7d7d7d;
+  margin-bottom: 5px;
+  letter-spacing: 1px;
+}
+
+.book-creator {
+  text-align: center;
+  font-size: 12px;
+  color: #7d7d7d;
+  letter-spacing: 1px;
+  position: relative;
+}
+
+.book-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.book-creator::before {
+  content: "✦";
+  display: inline-block;
+  margin-right: 8px;
+  color: #f8b195;
+  animation: rotate 4s linear infinite;
+}

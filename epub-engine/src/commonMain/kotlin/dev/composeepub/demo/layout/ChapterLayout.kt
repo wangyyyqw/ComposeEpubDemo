@@ -660,7 +660,7 @@ private class ChapterFlow(
                 content(node, activeBox.content.copy(height = extent, centerVerticalText = true))
             } else {
                 val childBox = openingBannerBox(node, activeBox.content)
-                content(node, if (panelWidth != null) childBox.copy(fittedPanel = true) else childBox)
+                content(node.centeredFlexFallback(), if (panelWidth != null) childBox.copy(fittedPanel = true) else childBox)
             }
         }
     }
@@ -705,6 +705,20 @@ private class ChapterFlow(
             image.style.width != CssLength(100f, CssLengthUnit.Percent) || image.style.float != CssFloat.None
         ) return box
         return box.copy(left = paper.left, width = paper.width)
+    }
+
+    /** 带溢出裁剪的长卡片退回普通分页时，仍由两侧等分剩余宽度。 */
+    private fun StyledElement.centeredFlexFallback(): StyledElement {
+        if (style.display != CssDisplay.Flex || style.justifyContent != CssJustifyContent.Center ||
+            style.flexDirection !in setOf(CssFlexDirection.Row, CssFlexDirection.RowReverse)) return this
+        val item = children.singleOrNull {
+            it !is StyledText || it.text.isNotBlank()
+        } as? StyledElement ?: return this
+        val css = item.style
+        if (css.width == null || css.display != CssDisplay.Block ||
+            css.margin.left != CssLength(0f) || css.margin.right != CssLength(0f)) return this
+        val centered = item.copy(style = css.copy(margin = css.margin.copy(left = autoMargin, right = autoMargin)))
+        return copy(children = children.map { if (it === item) centered else it })
     }
 
     private suspend fun content(node: StyledElement, box: FlowBox) {

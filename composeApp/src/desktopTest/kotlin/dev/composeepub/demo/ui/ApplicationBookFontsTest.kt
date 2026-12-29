@@ -254,6 +254,21 @@ class ApplicationBookFontsTest {
     }
 
     @Test
+    fun 手写族缺失时汉字回退应用宋体而拉丁字母仍用手写族() {
+        val fonts = ApplicationFontTracker().fonts
+        fonts.fontRunClusters = { dev.composeepub.demo.layout.graphemeClusterEnds(it) }
+        val lease = fonts.chapterLease(applicationChapter()) { null }
+        try {
+            val resolver = lease.resolve as dev.composeepub.demo.layout.FontRunResolver
+            val family = assertNotNull(resolver(listOf("Ma Shan Zheng", "cursive")))
+            val faces = resolver.facesFor(family, FontWeight.Normal, FontStyle.Normal)
+            assertSame(FontFamily.Cursive, faces.first { it.covers('A'.code) }.family())
+            val han = faces.first { it.covers('长'.code) }.family()
+            assertEquals(FontFamily(ApplicationTestFont(1, FontWeight.Normal, FontStyle.Normal)), han)
+        } finally { lease.close(); fonts.close() }
+    }
+
+    @Test
     fun `generic中间屏障不加载后续书内或应用来源`() {
         var chain: BookFontChain? = null
         val fixture = ApplicationFontTracker { chain = it; FontFamily.Cursive }

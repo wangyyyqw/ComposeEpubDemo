@@ -300,6 +300,38 @@ class AuthorBackgroundLayersTest {
         } }
     }
 
+    @Test
+    fun 跨页单卡片保留主轴居中和左右投影() {
+        val css = "body{display:flex;justify-content:center}" +
+            ".card{width:80%;overflow:hidden;background:white;box-shadow:0 0 0 4px red}" +
+            "p{font-size:12px;line-height:24px}"
+        val result = pages(css, "<div class='card'>" + "<p>甲</p>".repeat(8) + "</div>")
+        assertEquals(2, result.size)
+        for (page in result) {
+            val card = page.backgrounds.first { it.color == Color.White }
+            assertEquals(50f, card.rect.center.x, .01f)
+            pixels(page) { color ->
+                assertEquals(Color.Red, color(28, 55))
+                assertEquals(Color.Red, color(112, 55))
+            }
+        }
+    }
+
+    @Test
+    fun 块图圆角裁掉四角且百分比宽度随容器等比变化() {
+        for (width in listOf(80, 100)) {
+            val page = page("div{width:${width}px}img{display:block;width:80%;border-radius:20px}",
+                "<div><img src='red.png'/></div>")
+            val rect = page.images.single().contentRect
+            assertEquals(width * .8f, rect.width, .01f)
+            assertEquals(rect.width, rect.height, .01f)
+            pixels(page) { color ->
+                assertEquals(Color.White, color(21, 21))
+                assertEquals(Color.Red, color(50, 50))
+            }
+        }
+    }
+
     private fun page(css: String, body: String = "", expected: Set<String>? = null): ReaderPage =
         pages(css, body, expected).single()
 

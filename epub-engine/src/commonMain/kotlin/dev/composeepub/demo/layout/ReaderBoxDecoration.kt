@@ -59,7 +59,7 @@ internal fun ReaderBackgroundBox.paddingShape(bounds: Rect): ReaderBackgroundBox
 /** 同类阴影共用裁剪，逆序绘制使第一层位于最上方。跨页片段不在页缝重复投影。 */
 internal fun DrawScope.drawBoxShadows(box: ReaderBackgroundBox, bounds: Rect, inset: Boolean, opaque: Boolean = false) {
     val shadows = box.decoration?.shadows ?: return
-    if (!box.starts || !box.ends || bounds.isEmpty) return
+    if (bounds.isEmpty) return
     val last = shadows.indexOfLast { it.inset == inset && it.visibleOnBox }
     if (last < 0) return
     val rect = if (inset) box.paddingBox(bounds) else bounds
@@ -72,7 +72,11 @@ internal fun DrawScope.drawBoxShadows(box: ReaderBackgroundBox, bounds: Rect, in
             if (layer.inset == inset && layer.visibleOnBox) drawShadowLayer(shape, layer, rect)
         }
     }
-    clipShadowLayers(shape, rect, inset, opaque, draw)
+    if (box.starts && box.ends) return clipShadowLayers(shape, rect, inset, opaque, draw)
+    // 跨页切口只显示两侧投影，阴影源延伸到切口外，避免横向暗线。
+    clipRect(top = if (box.starts) -size.height else rect.top, bottom = if (box.ends) size.height * 2 else rect.bottom) {
+        clipShadowLayers(shape, rect, inset, opaque, draw)
+    }
 }
 
 private fun DrawScope.clipShadowLayers(
@@ -92,7 +96,10 @@ private fun DrawScope.clipShadowLayers(
 private fun DrawScope.drawShadowLayer(box: ReaderBackgroundBox, shadow: CssBoxShadow, rect: Rect) {
     val inset = shadow.inset
     val delta = if (inset) -shadow.spread else shadow.spread
-    val shifted = rect.inflate(delta).translate(Offset(shadow.x, shadow.y))
+    val reach = shadow.blur * 2f + kotlin.math.abs(shadow.y) + kotlin.math.abs(delta) + 1f
+    val source = rect.copy(top = if (box.starts) rect.top else rect.top - reach,
+        bottom = if (box.ends) rect.bottom else rect.bottom + reach)
+    val shifted = source.inflate(delta).translate(Offset(shadow.x, shadow.y))
     if (!inset && shifted.isEmpty) return
     val color = Color(shadow.color.toInt())
     if (!inset && box.radius == null && shadow.blur == 0f) {

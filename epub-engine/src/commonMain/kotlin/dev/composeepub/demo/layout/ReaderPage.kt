@@ -457,6 +457,7 @@ internal fun ResolvedImage.readerImageFit(): ReaderImageFit? {
 internal data class ReaderBlockImageClip(
     val leading: Float, val insetTop: Float, val insetBottom: Float,
     val bleed: CssBleed = noBleed, val paper: Rect = Rect.Zero,
+    val roundedBox: ReaderBackgroundBox? = null,
 )
 
 internal data class ReaderFullPageImagePaint(
@@ -1359,6 +1360,17 @@ private fun DrawScope.drawPageBitmap(bitmap: ImageBitmap, destination: Rect) {
 internal expect fun DrawScope.drawSampledImage(bitmap: ImageBitmap, rect: Rect): Boolean
 
 private fun DrawScope.drawReaderImage(image: ReaderImage, paint: ReaderPagePaint?, clip: ReaderBlockImageClip? = null) {
+    val rect = image.contentRect
+    val box = clip?.roundedBox
+    if (box != null) {
+        val border = box.border
+        val outer = Rect(rect.left - border.left.effectiveWidth, rect.top - border.top.effectiveWidth,
+            rect.right + border.right.effectiveWidth, rect.bottom + border.bottom.effectiveWidth)
+        clipPath(box.paddingShape(outer).shape(rect)) { drawImageContent(image, paint, clip) }
+    } else drawImageContent(image, paint, clip)
+}
+
+private fun DrawScope.drawImageContent(image: ReaderImage, paint: ReaderPagePaint?, clip: ReaderBlockImageClip?) {
     val rect = image.contentRect
     val renderer = paint?.decorations?.image
     if (renderer != null) {

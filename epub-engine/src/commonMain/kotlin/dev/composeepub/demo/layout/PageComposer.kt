@@ -1087,6 +1087,7 @@ internal class PageComposer(
             draft.blockImageClips[order] = ReaderBlockImageClip(
                 maxOf(top - before, block.insetTop), block.insetTop, block.insetBottom,
                 edges, block.band.paper,
+                block.band.backgroundBox?.takeIf { block.node === node && it.radius != null },
             )
         }
         val created = ReaderImage(

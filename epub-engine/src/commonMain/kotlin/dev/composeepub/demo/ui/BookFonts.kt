@@ -491,6 +491,14 @@ internal class BookFonts(
     ): List<FontRunFace> = buildList {
         for (key in candidates) {
             if (key.generic != null) {
+                // 平台 cursive 常仅有拉丁字形。书内字体优先，汉字缺字时使用随应用提供的宋体。
+                if (key.generic == FontFamily.Cursive && applicationFonts != null) {
+                    val song = RequestedFontFamily("builtin_song", FontSourceDomain.Application, null, implicit = true)
+                    val fallback by lazy(LazyThreadSafetyMode.NONE) { fonts(song)?.matching(weight, style)?.let { FontFamily(it) } }
+                    add(FontRunFace({ checkNotNull(fallback) }, { point ->
+                        (point in 0x3400..0x9fff || point in 0x20000..0x323af) && fallback != null
+                    }))
+                }
                 add(FontRunFace({ key.generic }, { true }))
                 break
             }
