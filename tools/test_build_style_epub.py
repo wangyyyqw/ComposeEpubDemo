@@ -68,6 +68,18 @@ class StyleBookTest(unittest.TestCase):
                 self.assertIn("EPUB/" + image, archive.namelist())
                 self.assertIn("EPUB/" + audio, archive.namelist())
 
+    def test_credits_have_two_distinct_embedded_faces_and_a_background(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            items = {node.get("href"): node.get("media-type") for node in opf.iterfind(".//{*}item")}
+            css = archive.read("EPUB/024/author.css").decode()
+            for path in ("Fonts/probe.ttf", "Fonts/upper-probe.ttf", "Images/lake.png"):
+                self.assertIn(path, css)
+                self.assertEqual("font/ttf" if path.endswith(".ttf") else "image/png", items["024/" + path])
+                self.assertIn("EPUB/024/" + path, archive.namelist())
+            self.assertNotEqual(archive.read("EPUB/024/Fonts/probe.ttf"), archive.read("EPUB/024/Fonts/upper-probe.ttf"))
+
     def test_picture_chapters_have_distinct_paths_and_ordered_images(self):
         build(self.book)
         with ZipFile(self.book) as archive:

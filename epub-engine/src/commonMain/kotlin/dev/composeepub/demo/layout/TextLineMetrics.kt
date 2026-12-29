@@ -76,17 +76,18 @@ internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boo
 
 /** 仅在本次章节构流内复用。键包含实际字串、跨度和字体，禁止用字号推测回退字体范围。 */
 internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f) {
-    private data class Key(val text: AnnotatedString, val style: TextStyle, val direction: LayoutDirection)
+    private data class Key(val text: AnnotatedString, val style: TextStyle, val direction: LayoutDirection,
+                           val familyProbe: Boolean = false)
     private data class LineMetrics(
         val height: Float, val extents: FontExtents?, val resolver: FontFamily.Resolver, val fonts: MultiParagraphIntrinsics,
     )
     private val cache = linkedMapOf<Key, NaturalFontExtents>()
     private val measured = linkedMapOf<Key, LineMetrics>()
 
-    fun natural(text: AnnotatedString, style: TextStyle, direction: LayoutDirection,
+    fun natural(text: AnnotatedString, style: TextStyle, direction: LayoutDirection, familyProbe: Boolean = false,
                 measure: () -> NaturalFontExtents): NaturalFontExtents {
         if (text.length > 128 || text.spanStyles.size > 8) return measure()
-        val key = Key(text, style, direction)
+        val key = Key(text, style, direction, familyProbe)
         cache[key]?.let { return it }
         val result = measure()
         if (cache.size == 256) cache.remove(cache.keys.first())
@@ -172,6 +173,9 @@ internal class TextLineMetrics(
     private val mixedStrut by lazy {
         natural(strutSample).inlineHeight(checkNotNull(css.lineHeight), metrics.devicePixelRatio)
     }
+    private val familyStrut by lazy {
+        natural(strutSample, familyProbe = true).inlineHeight(checkNotNull(css.lineHeight), 1f)
+    }
 
     private fun sample(font: SpanStyle, actual: CharSequence? = text.text): AnnotatedString =
         AnnotatedString(fontSample(baseFont.merge(font), actual), font)
@@ -202,8 +206,13 @@ internal class TextLineMetrics(
         val start = line.layoutStart
         val end = line.layoutEnd - if (line.hardBreak) 1 else 0
         val hasInlineBox = images.isNotEmpty() || boxes.isNotEmpty()
-        val mixed = hasMixedMetrics(runs, start, end)
-        val base = if (mixed) mixedStrut else strut.extents
+        val mix = metricMix(runs, start, end)
+        val mixed = mix != null
+        val base = when (mix) {
+            MetricMix.Size -> mixedStrut
+            MetricMix.Family -> familyStrut
+            null -> strut.extents
+        }
         var used = base
         var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
@@ -217,7 +226,7 @@ internal class TextLineMetrics(
             if (fragment.isEmpty()) continue
             val raw = natural(fragment)
             val offset = run.item.baselineOffset
-            val box = runBox(run.item, fragment, raw, base, mixed)
+            val box = runBox(run.item, fragment, raw, base, mix)
             content = content.merge(raw.shifted(offset))
             if (box !== base) used = used.merge(box)
             if (offset != 0f) {
@@ -268,24 +277,35 @@ internal class TextLineMetrics(
         )
     }
 
-    private fun hasMixedMetrics(runs: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int): Boolean {
-        if (css.lineHeight == null || css.writingMode != CssWritingMode.HorizontalTb) return false
+    private enum class MetricMix { Size, Family }
+
+    private fun metricMix(runs: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int): MetricMix? {
+        if (css.lineHeight == null || css.writingMode != CssWritingMode.HorizontalTb) return null
         // 表格将下一块的分隔字体并入上一行，格根与分隔符必须共用原生度量。
-        if (css.display == CssDisplay.TableCell || css.display == CssDisplay.TableCaption) return false
-        return runs.any {
-            it.start < end && it.end > start && !it.item.isImage && it.item.lineHeight != null &&
-                (it.item.computedFontSize != css.fontSize || it.item.lineHeight != css.lineHeight)
+        if (css.display == CssDisplay.TableCell || css.display == CssDisplay.TableCaption) return null
+        var mix: MetricMix? = null
+        for (run in runs) {
+            val item = run.item
+            if (run.start >= end || run.end <= start || item.isImage || item.lineHeight == null) continue
+            if (item.computedFontSize != css.fontSize || item.lineHeight != css.lineHeight) return MetricMix.Size
+            val declared = item.spacingCss ?: continue
+            val family = item.span.fontFamily ?: continue
+            if (family != baseFont.fontFamily && declared.fontFamilies != css.fontFamilies) mix = MetricMix.Family
         }
+        return mix
     }
 
     /** 显式行高使用首选字体，回退字形的真实范围仍用于内容边界和裁边。 */
     private fun runBox(
-        item: InlineStyle, fragment: AnnotatedString, raw: FontExtents, base: FontExtents, mixed: Boolean,
+        item: InlineStyle, fragment: AnnotatedString, raw: FontExtents, base: FontExtents, mix: MetricMix?,
     ): FontExtents {
         if (css.lineHeight != null && item.spacingCss?.sameLineFont(css) == true) return base
-        if (!mixed || item.lineHeight == null) return leading(fragment, item.lineHeight, raw)
+        if (mix == null || item.lineHeight == null) return leading(fragment, item.lineHeight, raw)
         val font = if (item.baselineOffset == 0f) item.span else item.span.copy(baselineShift = null)
-        return natural(sample(font, fragment.text)).inlineHeight(item.lineHeight, metrics.devicePixelRatio)
+        // 同字号换族时，两个字体各自按 CSS 像素分配行距，再合并基线两侧的最大值。
+        val familyProbe = mix == MetricMix.Family
+        return natural(sample(font, fragment.text), familyProbe)
+            .inlineHeight(item.lineHeight, if (familyProbe) 1f else metrics.devicePixelRatio)
     }
 
     fun inlineBackgroundRuns(
@@ -361,13 +381,13 @@ internal class TextLineMetrics(
         bottom
     }
 
-    private fun natural(text: AnnotatedString): FontExtents {
+    private fun natural(text: AnnotatedString, familyProbe: Boolean = false): FontExtents {
         checkCancellation()
-        val raw = metrics.natural(text, naturalStyle, input.layoutDirection) measure@{
+        val raw = metrics.natural(text, naturalStyle, input.layoutDirection, familyProbe) measure@{
             // Android 可以直接取得同质文本片段的真实回退字体范围，无需先建立一次无换行段落。
             val probe = TextLayoutInput(text, naturalStyle, emptyList(), Int.MAX_VALUE, false, TextOverflow.Visible,
                 cssDensity, input.layoutDirection, input.fontFamilyResolver, Constraints())
-            platformNaturalFontExtents(probe)?.let { return@measure it.copy(shaped = true) }
+            platformNaturalFontExtents(probe, familyProbe)?.let { return@measure it.copy(shaped = true) }
             val layout = withTextStyleCache { measurer.measure(
                 text = text, style = naturalStyle, overflow = TextOverflow.Visible, softWrap = false,
                 layoutDirection = input.layoutDirection, density = cssDensity,

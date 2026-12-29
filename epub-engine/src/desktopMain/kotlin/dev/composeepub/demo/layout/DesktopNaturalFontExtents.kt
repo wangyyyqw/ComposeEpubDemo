@@ -18,7 +18,7 @@ import org.jetbrains.skia.Font
 import kotlin.math.roundToInt
 
 // 桌面光标范围已经保留 Skia 的小数字体度量。
-internal actual fun platformNaturalFontExtents(input: TextLayoutInput): NaturalFontExtents? = null
+internal actual fun platformNaturalFontExtents(input: TextLayoutInput, familyProbe: Boolean): NaturalFontExtents? = null
 
 internal actual fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline> {
     if (layout.layoutInput.placeholders.isNotEmpty()) return emptyList()

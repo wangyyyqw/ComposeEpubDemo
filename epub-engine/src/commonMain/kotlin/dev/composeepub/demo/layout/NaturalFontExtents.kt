@@ -12,7 +12,7 @@ import androidx.compose.ui.text.TextLayoutResult
 internal data class NaturalFontExtents(val ascent: Float, val descent: Float, val shaped: Boolean = false)
 
 /** 无法等价复现输入的字体、跨度或平台塑形时返回 null，继续使用原排版结果。 */
-internal expect fun platformNaturalFontExtents(input: TextLayoutInput): NaturalFontExtents?
+internal expect fun platformNaturalFontExtents(input: TextLayoutInput, familyProbe: Boolean = false): NaturalFontExtents?
 
 /** 仅当实际字体和线位可确认时替换原生下划线，其他情况仍由段落绘制。 */
 internal expect fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline>

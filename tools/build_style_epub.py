@@ -16,14 +16,16 @@ STYLES = Path(__file__).with_name("epub_styles")
 GUIDE = "000-使用说明"
 LARGE_FONT = "Fonts/large-probe.ttf"
 PROBE_FONT = "Fonts/probe.ttf"
+UPPER_FONT = "Fonts/upper-probe.ttf"
 
 
-def probe_font(large):
+def probe_font(path):
     """复用项目自制的多边形字形，仅在大型字体样例中补零至 33 MiB。"""
     source = ROOT / "composeApp/src/commonTest/kotlin/dev/composeepub/demo/epub/SyntheticEpubFonts.kt"
-    data = source.read_text(encoding="utf-8").split("fun syntheticTrueTypeFont()", 1)[1].split('"""', 2)[1]
+    function = "syntheticUpperTrueTypeFont" if path == UPPER_FONT else "syntheticTrueTypeFont"
+    data = source.read_text(encoding="utf-8").split(f"fun {function}()", 1)[1].split('"""', 2)[1]
     font = b64decode(data)
-    return font.ljust(33 * 1024 * 1024, b"\0") if large else font
+    return font.ljust(33 * 1024 * 1024, b"\0") if path == LARGE_FONT else font
 
 
 def chapters(directory):
@@ -69,9 +71,9 @@ def build(path, directory=STYLES):
         svg = ' properties="svg"' if has_svg else ''
         manifest.append(f'<item id="ch{number}" href="{href}" media-type="application/xhtml+xml"{svg}/>')
         manifest.append(f'<item id="css{number}" href="{number}/author.css" media-type="text/css"/>')
-        for font, prefix in ((LARGE_FONT, "font"), (PROBE_FONT, "probe")):
+        for font, prefix in ((LARGE_FONT, "font"), (PROBE_FONT, "probe"), (UPPER_FONT, "upper")):
             if font in css:
-                files[f"EPUB/{number}/{font}"] = probe_font(font == LARGE_FONT)
+                files[f"EPUB/{number}/{font}"] = probe_font(font)
                 manifest.append(f'<item id="{prefix}{number}" href="{number}/{font}" media-type="font/ttf"/>')
         for index, asset in enumerate(sorted((directory / name).glob("*.m4a"))):
             path_in_book = f"{number}/Audio/{asset.name}"

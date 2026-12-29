@@ -11,7 +11,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import platform.Foundation.NSRecursiveLock
 
 // iOS 继续使用同一 TextLayoutResult 的原生自然范围。
-internal actual fun platformNaturalFontExtents(input: TextLayoutInput): NaturalFontExtents? = null
+internal actual fun platformNaturalFontExtents(input: TextLayoutInput, familyProbe: Boolean): NaturalFontExtents? = null
 
 internal actual fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline> = emptyList()
 

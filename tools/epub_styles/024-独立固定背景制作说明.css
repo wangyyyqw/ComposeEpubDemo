@@ -1,0 +1,102 @@
+/* 原书分别使用 ../Fonts/cc.ttf 和 ../Fonts/sy.ttf。样书用两套上升、下降度量不同的自制字体。 */
+@font-face {
+  font-family: "cc";
+  src: url("Fonts/upper-probe.ttf");
+}
+@font-face {
+  font-family: "sy";
+  src: url("Fonts/probe.ttf");
+}
+
+body {
+  padding: 0%;
+  margin-top: 0%;
+  margin-bottom: 0%;
+  margin-left: 1%;
+  margin-right: 1%;
+  line-height: 130%;
+  text-align: justify;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+p {
+  text-align: justify;
+  text-indent: 2em;
+  line-height: 130%;
+  margin-right: 1%;
+  margin-left: 1%;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+div {
+  margin: 0px;
+  padding: 0px;
+  line-height: 130%;
+  text-align: center;
+  font-family: "zw";
+}
+
+body.zhizuobA1 {
+  background: #fff no-repeat center;
+  background-size: cover;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  background-position: bottom center;
+  background-image: url(Images/lake.png);
+}
+
+div.zhizuodA1 {
+  margin: 0.5em 3em 0em 1em;
+  padding: 1em 0em 1em 0em;
+  background-color: rgba(247, 250, 249, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.8);
+  border-radius: 28px;
+  box-shadow: 0px 0px 2px rgba(25, 25, 112, 0.8);
+}
+
+h2.zhizuohA1 {
+  margin: 1em 0em 0.5em 0em;
+  padding: 0 4px;
+  font-family: "cc", "楷体", sans-serif;
+  font-size: 85%;
+  color: #903e55;
+  text-align: center;
+}
+
+p.zhizuopA1 {
+  margin: 0.5em 0em 0.5em 0em;
+  font-family: "cc", "楷体", sans-serif;
+  text-indent: 0em;
+  duokan-text-indent: 0em;
+  text-align: left;
+  color: #4b6272;
+  font-size: 80%;
+}
+
+p.zhizuopA2 {
+  margin: 0.5em 0em 0.5em 0em;
+  font-family: "cc", "楷体", sans-serif;
+  color: #3b5b95;
+  font-size: 65%;
+  text-align: left;
+  text-indent: 0em;
+  duokan-text-indent: 0em;
+}
+
+span.zhizuosA1 {
+  font-family: "sy", "楷体", sans-serif;
+  color: #d71345;
+  font-size: 1.0em;
+}
+
+span.zhizuosA2 {
+  font-family: "sy", "楷体", sans-serif;
+  color: #f58220;
+  font-size: 1.0em;
+}
+
+span.zhizuosA3 {
+  font-family: "sy", "楷体", sans-serif;
+  color: #0c212b;
+  font-size: 1.0em;
+}

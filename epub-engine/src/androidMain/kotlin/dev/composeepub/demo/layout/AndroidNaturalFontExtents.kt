@@ -29,15 +29,17 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.unit.TextUnitType
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
-internal actual fun platformNaturalFontExtents(input: TextLayoutInput): NaturalFontExtents? {
+internal actual fun platformNaturalFontExtents(input: TextLayoutInput, familyProbe: Boolean): NaturalFontExtents? {
     if (Build.VERSION.SDK_INT < 31) return null
     val uniform = input.uniformNaturalFontStyle() ?: return null
     if (input.hasPotentialEmojiReplacement()) return null
     val direction = input.naturalTextDirection() ?: return null
     val paint = input.naturalTextPaint(uniform) ?: return null
-    return shapeNaturalFontExtents(input.text.text, direction, paint)
+    return shapeNaturalFontExtents(input.text.text, direction, paint, familyProbe)
 }
 
 internal data class UniformNaturalFontStyle(val style: SpanStyle, val fontSizePx: Float)
@@ -116,7 +118,9 @@ private fun TextLayoutInput.hasPotentialEmojiReplacement(): Boolean {
 }
 
 @TargetApi(31)
-private fun shapeNaturalFontExtents(text: String, direction: TextDirectionHeuristic, paint: TextPaint): NaturalFontExtents? {
+private fun shapeNaturalFontExtents(
+    text: String, direction: TextDirectionHeuristic, paint: TextPaint, familyProbe: Boolean,
+): NaturalFontExtents? {
     // TextShaper 不支持制表位，也不能用单段结果替代硬换行的多段范围。
     if (text.any { it == '\t' || it == '\n' || it == '\r' || it == '\u2028' || it == '\u2029' }) return null
     var ascent = 0f
@@ -124,13 +128,44 @@ private fun shapeNaturalFontExtents(text: String, direction: TextDirectionHeuris
     var shaped = false
     TextShaper.shapeText(text, 0, text.length, direction, paint) { _, _, glyphs, _ ->
         if (glyphs.glyphCount() > 0) {
-            // PositionedGlyphs 已合并同一塑形段实际使用的 fallback 字体。
-            ascent = maxOf(ascent, -glyphs.ascent)
-            descent = maxOf(descent, glyphs.descent)
+            // 单字探针才读取实际命中的字体。正文仍使用平台合并过的回退字形范围。
+            val face = if (familyProbe && glyphs.glyphCount() == 1)
+                horizontalFontExtents(glyphs.getFont(0).buffer, paint.textSize) else null
+            ascent = maxOf(ascent, face?.ascent ?: -glyphs.ascent)
+            descent = maxOf(descent, face?.descent ?: glyphs.descent)
             shaped = true
         }
     }
     return if (shaped) NaturalFontExtents(ascent, descent) else null
+}
+
+/** Android 可选用 OS/2 的排印度量。横排混合字体按 hhea 对齐，与浏览器在同一基线上合并。 */
+internal fun horizontalFontExtents(buffer: ByteBuffer, size: Float): NaturalFontExtents? {
+    val font = buffer.duplicate().order(ByteOrder.BIG_ENDIAN)
+    if (font.limit() < 12) return null
+    // 文件后缀不能区分 TrueType 和使用 CFF 轮廓的 OpenType，两者共享字体表目录。
+    when (font.getInt(0)) {
+        0x00010000, 0x4f54544f -> Unit
+        else -> return null
+    }
+    val count = font.getShort(4).toInt() and 0xffff
+    if (count > (font.limit() - 12) / 16) return null
+    var head = -1
+    var hhea = -1
+    for (index in 0 until count) {
+        val record = 12 + index * 16
+        when (font.getInt(record)) {
+            0x68656164 -> if (font.getInt(record + 12) >= 20) head = font.getInt(record + 8) // head
+            0x68686561 -> if (font.getInt(record + 12) >= 8) hhea = font.getInt(record + 8) // hhea
+            0x66766172 -> return null // 可变字体继续使用当前实例的原生度量。
+        }
+    }
+    if (head !in 0..font.limit() - 20 || hhea !in 0..font.limit() - 8) return null
+    val units = font.getShort(head + 18).toInt()
+    val up = font.getShort(hhea + 4).toInt()
+    val down = -font.getShort(hhea + 6).toInt()
+    if (units !in 16..16384 || up <= 0 || down < 0) return null
+    return NaturalFontExtents(size * up / units, size * down / units)
 }
 
 internal actual fun platformUnderlines(layout: TextLayoutResult, text: AnnotatedString): List<ReaderUnderline> = emptyList()

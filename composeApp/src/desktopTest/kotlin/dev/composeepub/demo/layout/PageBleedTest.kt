@@ -305,6 +305,35 @@ class PageBleedTest {
     }
 
     @Test
+    fun 固定背景制作说明使用整纸宽度保留左右不同的外边距() {
+        val css = """
+            body{margin:0 1%;background:url(lake.jpg) no-repeat bottom center fixed;background-size:cover}
+            div{margin:.5em 3em 0 1em;padding:1em 0;background:rgba(247,250,249,.9);
+                border:1px solid black;border-radius:28px;box-shadow:0 0 2px navy;line-height:130%}
+            h2{margin:1em 0 .5em;font-size:85%;text-align:center}
+            p{font-size:65%;line-height:130%;margin:.5em 0;text-align:center}
+        """
+        val html = "<div><h2><u>制作说明</u></h2><p><b>云海</b></p>" +
+            "<p>绘图<br/><span>星河</span></p><p>版本<br/>一</p></div>"
+        val sheet = Rect(-10f, -83.2f, 374f, 770.13f)
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f, paragraphSpacing = 28f)
+        val page = pages(html, css, sheet, reader).single()
+        assertTrue(page.fullPageArtwork)
+        assertTrue(page.hasFixedBackground)
+        val card = page.borders.single().rect
+        assertEquals(sheet.top + 10f, card.top, .02f)
+        assertEquals(sheet.left + 23.84f, card.left, .02f)
+        assertEquals(sheet.right - 63.84f, card.right, .02f)
+        assertEquals(card.center.x, page.lines.first().rect.center.x, .5f)
+        assertEquals(26f, page.lines.first().rect.height, .02f)
+        assertEquals(16.9f, page.lines.last().rect.height, .02f)
+        assertFalse(pages(html, css.replace("fixed", "scroll"), sheet, reader).first().fullPageArtwork)
+        assertFalse(pages(html + "<p>正文</p>", css, sheet, reader).first().fullPageArtwork)
+        assertFalse(pages(html.replace("星河", "文".repeat(601)), css, sheet, reader).first().fullPageArtwork)
+        assertFalse(pages(html.replace("星河", banner), css, sheet, reader).first().fullPageArtwork)
+    }
+
+    @Test
     fun 独立固定背景介绍页保留装饰行和空标题行且按整纸换行() {
         val page = introduction().single()
         assertTrue(page.fullPageArtwork)

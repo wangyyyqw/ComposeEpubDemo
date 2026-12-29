@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import dev.composeepub.demo.epub.syntheticUpperTrueTypeFont
+import java.nio.ByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -31,6 +33,21 @@ import kotlin.test.assertNull
 
 /** 本地 JVM 只验证可等价表达的输入；TextShaper 的实际字体范围由真机正式分页验收。 */
 class AndroidNaturalFontStyleTest {
+    @Test
+    fun 同字号混排行盒使用横排字体上下沿并拒绝截断的字体表() {
+        val data = ByteBuffer.wrap(syntheticUpperTrueTypeFont())
+        for (signature in listOf(0x00010000, 0x4f54544f)) {
+            data.putInt(0, signature)
+            val font = data.asReadOnlyBuffer()
+            val extents = assertNotNull(horizontalFontExtents(font, 13f))
+            assertEquals(13.78f, extents.ascent, .001f)
+            assertEquals(4.42f, extents.descent, .001f)
+            assertEquals(0, font.position())
+            font.limit(64)
+            assertNull(horizontalFontExtents(font, 13f))
+        }
+    }
+
     @Test
     fun `基准小数字号保留而全跨度Sp字号镜像原生取整`() {
         assertEquals(18.4f, assertNotNull(input().uniformNaturalFontStyle()).fontSizePx)

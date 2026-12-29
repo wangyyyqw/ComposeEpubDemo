@@ -15,6 +15,7 @@ import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
+import dev.composeepub.demo.epub.syntheticUpperTrueTypeFont
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -22,17 +23,35 @@ import kotlin.test.assertEquals
 class CoveredFontMetricTest {
     private val syntheticFamily = FontFamily(Font("合成度量字体", syntheticTrueTypeFont(),
         FontWeight.Normal, FontStyle.Normal))
+    private val upperFamily = FontFamily(Font("高基线度量字体", syntheticUpperTrueTypeFont(),
+        FontWeight.Normal, FontStyle.Normal))
     private val resolver = object : FontRunResolver {
         override val supportsFontRuns = true
         override fun invoke(names: List<String>) = resolve(names, 100f)
-        override fun resolve(names: List<String>, stretch: Float) =
-            syntheticFamily.takeIf { names.firstOrNull().equals("CoveredProbe", ignoreCase = true) }
+        override fun resolve(names: List<String>, stretch: Float) = when (names.firstOrNull()?.lowercase()) {
+            "coveredprobe" -> syntheticFamily
+            "upperprobe" -> upperFamily
+            else -> null
+        }
         override fun clusterEnds(text: String) = text.indices.map { it + 1 }
         override fun facesFor(family: FontFamily, weight: FontWeight, style: FontStyle) =
-            if (family == syntheticFamily) listOf(FontRunFace({ syntheticFamily },
+            if (family == syntheticFamily || family == upperFamily) listOf(FontRunFace({ family },
                 { point -> point == ' '.code || point == 'A'.code || point == '甲'.code })) else emptyList()
     }
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun 同字号切换内嵌字体时分别合并段落和行内字体的上下沿() {
+        val css = "font-family:UpperProbe;font-size:13px;line-height:130%"
+        val span = EpubElement("span", mapOf("style" to "font-family:CoveredProbe"), listOf(EpubText("甲")))
+        val br = EpubElement("br", emptyMap(), emptyList())
+        val lines = page(css, EpubText("甲"), br, span, br, EpubText("甲")).single().lines
+        assertEquals(3, lines.size)
+        assertEquals(16.9f, lines.first().rect.height, .01f)
+        assertEquals(18.9f, lines[1].rect.height, .01f)
+        assertEquals(35.8f, lines.last().rect.top - lines.first().rect.top, .01f)
+        assertEquals(16.9f, lines.last().rect.height, .01f)
+    }
 
     @Test
     fun `缺x拉丁探针的首选字体按已覆盖文字计算显式行高基线`() {

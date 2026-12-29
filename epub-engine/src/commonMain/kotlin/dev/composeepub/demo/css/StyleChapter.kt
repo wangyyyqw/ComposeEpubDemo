@@ -21,12 +21,29 @@ internal fun StyledElement.standaloneOpeningBody(viewportHeight: Float?): Styled
         val full = CssLength(100f, CssLengthUnit.Percent)
         return body.takeIf { style.height == full && body.style.height == full && body.isShortDedication() }
     }
-    if (body.style.display != CssDisplay.Block || body.style.textAlign != CssTextAlign.Center) return null
+    if (body.style.display != CssDisplay.Block) return null
+    val fixed = body.style.isFixedCover() && body.style.writingMode == CssWritingMode.HorizontalTb
+    if (!fixed && body.style.textAlign != CssTextAlign.Center) return null
     val frame = body.children.singleOrNull { it.hasContent() } as? StyledElement ?: return null
+    if (frame.tag !in DESCRIPTION_CONTAINERS || frame.style.writingMode != CssWritingMode.HorizontalTb) return null
+    if (fixed && frame.isFixedCreditsCard()) return body
     return body.takeIf {
-        frame.tag in DESCRIPTION_CONTAINERS && frame.style.isCenteredFrame() &&
-            frame.style.writingMode == CssWritingMode.HorizontalTb && frame.hasShortDescription(0..1) &&
+        body.style.textAlign == CssTextAlign.Center && frame.style.isCenteredFrame() && frame.hasShortDescription(0..1) &&
             frame.hasCreditsLayout()
+    }
+}
+
+/** 固定底图上的制作说明按整纸排版，左右外边距由作者控制。 */
+private fun StyledElement.isFixedCreditsCard(): Boolean {
+    if (style.display != CssDisplay.Block || !style.hasBorderRadius || (style.backgroundColor?.shr(24) ?: 0u) == 0u ||
+        style.padding.top.value + style.padding.bottom.value <= 0f
+    ) return false
+    val rows = children.filter { it.hasContent() }
+    val heading = rows.firstOrNull() as? StyledElement ?: return false
+    if (heading.tag !in DESCRIPTION_HEADINGS || rows.size < 3 || !hasShortDescription(0..0)) return false
+    return rows.all { row ->
+        row is StyledElement && (row === heading || row.tag == "p") &&
+            row.style.textAlign == CssTextAlign.Center && row.isShortCaption()
     }
 }
 
@@ -143,12 +160,12 @@ private fun StyledElement.galleryImageCount(): Int? = when {
         row.size.takeIf { it > 0 && row.all { item -> item is StyledElement && item.tag == "img" } }
     }
     tag == "hr" -> 0
-    tag == "p" && style.textAlign == CssTextAlign.Center && isGalleryCaption() -> 0
+    tag == "p" && style.textAlign == CssTextAlign.Center && isShortCaption() -> 0
     tag == "table" && isAudioPanel() -> 0
     else -> null
 }
 
-private fun StyledElement.isGalleryCaption(): Boolean {
+private fun StyledElement.isShortCaption(): Boolean {
     var length = 0
     fun caption(node: StyledNode): Boolean = when (node) {
         is StyledText -> {
