@@ -163,8 +163,8 @@ internal suspend fun paginateChapterCooperatively(
     checkCancellation()
     val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth.toFloat())
     if (resume != null && fullPageDecision != null) throw ChapterResumeRejected()
-    val needsVariant = fullPageDecision?.needsVariant(viewportWidth.toFloat()) == true
-    val useIntrinsicImageSize = (fullPageDecision == null || needsVariant) && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
+    val needsImageCheck = fullPageDecision?.needsImageCheck(viewportWidth.toFloat()) == true
+    val useIntrinsicImageSize = (fullPageDecision == null || needsImageCheck) && chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
         !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow
     // 仅普通正文启用原始尺寸；整页、显式 OPF 及漫画分支保持既有几何。
     val images = ChapterImages(chapter.path, viewportHeight.toFloat(), imageFor, {
@@ -204,8 +204,11 @@ internal suspend fun paginateChapterCooperatively(
                 null -> bitmap == null
             })
         val selectedVariant = primary != null && variant != null && preferred != variant.originalPath
-        if (!fixedImageMissing && (!needsVariant || selectedVariant)) {
-            val size = originalFacts?.intrinsicSize ?: bitmap?.let { IntSize(it.width, it.height) }
+        val size = originalFacts?.intrinsicSize ?: bitmap?.let { IntSize(it.width, it.height) }
+        val titlePage = !selectedVariant && fullPageDecision.automaticVariant && !fullPageDecision.cover &&
+            fullPageDecision.image.tag == "img" && !chapter.scanSequence && size != null &&
+            size.width >= 600 && size.height >= 600 && size.width.toDouble() / size.height in .5.. .9
+        if (!fixedImageMissing && (!needsImageCheck || selectedVariant || titlePage)) {
             val display = fullPageDecision.forArtwork(chapter, resourcePath, size,
                 IntSize(viewportWidth, viewportHeight).pageAspect(paperBounds), fallback != null)
             val geometry = if (bitmap != null) {
@@ -235,7 +238,7 @@ internal suspend fun paginateChapterCooperatively(
                     bitmap = bitmap,
                     drawRect = geometry.drawRect,
                     drawMissingPlaceholder = false,
-                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill, display.floating),
+                    fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill, display.floating, titlePage),
                 )),
                 backgrounds = emptyList(),
                 textSlices = emptyList(),

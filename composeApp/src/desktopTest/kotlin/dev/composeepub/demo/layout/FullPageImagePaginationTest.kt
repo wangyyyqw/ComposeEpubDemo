@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.epub.EpubChapter
@@ -12,6 +14,7 @@ import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubLayoutExtension
 import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.EpubNode
+import dev.composeepub.demo.epub.EpubResourcePaths
 import dev.composeepub.demo.epub.EpubSpineProperties
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
@@ -30,6 +33,40 @@ class FullPageImagePaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
     private val bitmap = ImageBitmap(300, 100)
     private val smallBitmap = ImageBitmap(30, 10)
+
+    @Test
+    fun 单图扉页忽略阅读页边距并按整纸等比居中() {
+        val chapter = titlePage()
+        val portrait = ImageBitmap(600, 900)
+        val paper = Rect(-10f, -60f, 210f, 340f)
+        for (size in listOf(16f, 20f, 24f)) {
+            val root = prepareChapterStyles(chapter, readerStyle = CssReaderStyle(fontSize = size)).root
+            val page = paginate(chapter, root) { portrait }.single()
+            val image = page.images.single()
+            assertTrue(page.fullPageArtwork)
+            assertTrue(assertNotNull(image.fullPagePaint).titlePage)
+            assertEquals(Rect(-10f, -25f, 210f, 305f), image.bitmapDestination(portrait, paper))
+            assertNotNull(image.cfi)
+        }
+    }
+
+    @Test
+    fun 小图长图扫描页和带正文或装饰的图保留原排版() {
+        val portrait = ImageBitmap(600, 900)
+        for (chapter in listOf(titlePage().copy(scanSequence = true), titlePage("img{width:60%}"),
+            titlePage("div{box-shadow:0 2px 4px black}"), titlePage(text = "说明"))) {
+            assertFalse(paginate(chapter) { portrait }.first().fullPageArtwork)
+        }
+        for (image in listOf(ImageBitmap(599, 900), ImageBitmap(600, 1201), ImageBitmap(900, 600))) {
+            assertFalse(paginate(titlePage()) { image }.first().fullPageArtwork)
+        }
+    }
+
+    private fun titlePage(extra: String = "", text: String = ""): EpubChapter {
+        val frame = EpubElement("div", emptyMap(), listOf(img(src = "title.jpg"), EpubText(text)))
+        val css = "body{margin:0 5pt}div{text-align:center}img{width:100%;height:auto}$extra"
+        return chapter(listOf(frame), stylesheet = css).copy(resourcePaths = EpubResourcePaths(listOf("OPS/title.jpg")))
+    }
 
     @Test
     fun 全尺寸容器内显式填充的单图铺满整纸且不裁切() {

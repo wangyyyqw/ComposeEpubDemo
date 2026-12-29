@@ -465,7 +465,10 @@ internal data class ReaderFullPageImagePaint(
     val horizontalAlignment: FullPageImageAlignment,
     val fill: Boolean = false,
     val floating: Boolean = false,
-)
+    val titlePage: Boolean = false,
+) {
+    val standalone get() = floating || titlePage
+}
 
 internal data class ReaderBackground(
     val color: Color?,
@@ -568,7 +571,7 @@ fun DrawScope.drawReaderPage(
     // 整页图保留原布局及来源，只在纸面入口提供 bounds 时按整纸重新解析 fit 和对齐。
     for (image in page.images) {
         if (image.fullPagePaint == null) continue
-        if (fullPageBounds != null || image.fullPagePaint.floating) {
+        if (fullPageBounds != null || image.fullPagePaint.standalone) {
             val bounds = fullPageBounds ?: Rect(0f, 0f, page.viewportWidth.toFloat(), page.viewportHeight.toFloat())
             drawReaderFullPageImage(image, bounds, paint)
         } else {
@@ -1319,8 +1322,11 @@ private fun DrawScope.drawReaderFullPageImage(image: ReaderImage, bounds: Rect, 
         if (paint?.decorations?.image?.invoke(this, image, bounds) == true) return@clipRect
         val bitmap = image.bitmap ?: return@clipRect
         val destination = image.bitmapDestination(bitmap, bounds)
-        if (image.fullPagePaint?.floating == true) {
-            drawCoverBackdrop(bitmap, bounds, paint?.palette?.background ?: Color.White)
+        val layout = image.fullPagePaint
+        if (layout?.floating == true || layout?.titlePage == true && !bitmap.hasAlpha &&
+            retainedFraction(bitmap.width.toDouble() / bitmap.height, bounds.width.toDouble() / bounds.height) < .92
+        ) drawCoverBackdrop(bitmap, bounds, paint?.palette?.background ?: Color.White)
+        if (layout?.floating == true) {
             val radius = CornerRadius(8f)
             drawBlurFilterLayer(this, destination.inflate(20f), 9f) {
                 drawRoundRect(Color(0x66000000), destination.topLeft + Offset(0f, 3f), destination.size, radius)

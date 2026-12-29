@@ -1,0 +1,30 @@
+@page {
+  margin-bottom: 5pt;
+  margin-top: 5pt;
+}
+
+.calibre {
+  background-color: transparent;
+  display: block;
+  font-size: 1em;
+  padding-left: 0;
+  padding-right: 0;
+  margin: 0 5pt;
+}
+
+.title_img {
+  display: block;
+  text-align: center;
+  vertical-align: middle;
+  margin: 0;
+  padding: 0;
+}
+
+.pic-img {
+  height: auto;
+  text-align: center;
+  vertical-align: middle;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}

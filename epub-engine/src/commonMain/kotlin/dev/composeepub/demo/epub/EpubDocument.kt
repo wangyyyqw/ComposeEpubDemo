@@ -85,6 +85,8 @@ data class EpubChapter(
     internal val noteReferenceKinds: Map<List<Int>, EpubLinkKind> = emptyMap(),
     /** 真实归档的纯路径索引；手造章节为空，继续使用旧词法解析。 */
     internal val resourcePaths: EpubResourcePaths? = null,
+    /** 连续同名模式的短章节可能是扫描书，保留其原有单图版式。 */
+    internal val scanSequence: Boolean = false,
 ) {
     /** 原始 DOM 中的链接与直接注释入口，不改写正文或字符偏移。 */
     val links: List<EpubLink> by lazy { readEpubLinks(this) }

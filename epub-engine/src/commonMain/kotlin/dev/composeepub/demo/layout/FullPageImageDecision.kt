@@ -29,8 +29,8 @@ internal data class FullPageImageDecision(
     val automaticVariant: Boolean = false,
     val floating: Boolean = false,
 ) {
-    /** 普通插图没有选中窄版时，仍按书中的尺寸和位置排版。 */
-    fun needsVariant(width: Float) = automaticVariant && !cover &&
+    /** 带尺寸的普通图须由原图尺寸或选中的窄版确认整页资格。 */
+    fun needsImageCheck(width: Float) = automaticVariant && !cover &&
         (image.hasHtmlDimensions() || image.hasAuthorImageLayout(width))
 }
 
@@ -148,7 +148,8 @@ private fun artworkCandidate(
         coverName.matches(image.attributes["alt"].orEmpty().trim()) ||
         coverName.matches((if (direct) stem.dropLast(5) else stem).substringAfterLast('/'))
     val automatic = mode == FullPageImageDecisionMode.AutomaticReflow
-    if (!cover && (!automatic || direct || paths.slimSiblings(path).isEmpty())) return null
+    val titlePage = image.tag == "img" && !chapter.scanSequence
+    if (!cover && (!automatic || direct || !titlePage && paths.slimSiblings(path).isEmpty())) return null
     return FullPageImageDecision(image, contain = true, FullPageImageAlignment.Center, mode,
         cover = cover, automaticVariant = automatic) to (path == declared)
 }
@@ -189,7 +190,7 @@ private fun StyledElement.hasCustomArtworkLayout(width: Float, declared: Boolean
     val css = style
     if (css.display == CssDisplay.None || css.visibility != CssVisibility.Visible || css.opacity < 1f ||
         css.float != CssFloat.None || css.position != CssPosition.Static || css.transforms.isNotEmpty() ||
-        css.filters.isNotEmpty() || css.clipPath != null || css.hasBorderRadius || css.backgroundImageUrl != null ||
+        css.filters.isNotEmpty() || css.components.decoration.box?.visible == true || css.clipPath != null || css.hasBorderRadius || css.backgroundImageUrl != null ||
         css.writingMode != CssWritingMode.HorizontalTb || css.backgroundGradient != null ||
         css.border.horizontal + css.border.vertical > 0f || css.components.box.objectPosition != null ||
         css.components.box.objectFit != null) return true

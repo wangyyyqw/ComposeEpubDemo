@@ -107,7 +107,29 @@ class EpubBook private constructor(
         checkCancellation()
         readEpubChapter(zip, item, text, resourcePaths, checkCancellation) { direction ->
             spine.getOrNull(index + direction)?.path
-        }.copy(layoutExtension = layoutExtension)
+        }.copy(layoutExtension = layoutExtension, scanSequence = text.length <= 2048 && zip.isScanSequence(index))
+    }
+
+    /** 与墨屿一致，只查看 ZIP 目录中连续八个同模式短章节，不解压相邻正文。 */
+    private fun FileSystem.isScanSequence(index: Int): Boolean {
+        if (spine.size < 8) return false
+        val digits = Regex("[0-9]+")
+        val pattern = spine[index].sourceHref.replace(digits, "#")
+        fun short(i: Int): Boolean {
+            val item = spine.getOrNull(i) ?: return false
+            return item.sourceHref.replace(digits, "#") == pattern &&
+                (metadataOrNull("/${item.path}".toPath())?.size ?: Long.MAX_VALUE) <= 2048
+        }
+        if (!short(index)) return false
+        var count = 1
+        for (step in listOf(-1, 1)) {
+            var i = index + step
+            while (short(i)) {
+                if (++count == 8) return true
+                i += step
+            }
+        }
+        return false
     }
 
     /** 只解析真实资源路径，不读取资源；脚注导出仍保留其文档相对 URL。 */
