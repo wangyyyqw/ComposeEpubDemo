@@ -7,7 +7,10 @@ import dev.composeepub.demo.css.StyledChapter
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubChapter
+import dev.composeepub.demo.epub.EpubLink
+import dev.composeepub.demo.epub.LinkedDocumentCache
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,9 +33,13 @@ internal class ReaderContentCache(
     private val maxChapterBytes: Long = 4L * 1024 * 1024,
     private val maxPrepared: Int = 4,
     private val maxPreparedBytes: Long = 12L * 1024 * 1024,
-) {
-    private data class ChapterKey(val spineIndex: Int, val path: String)
-    private data class ChapterEntry(val chapter: EpubChapter, val bytes: Long, val domBytes: Long, val stamp: Long)
+) : LinkedDocumentCache {
+    // 空下标指仅解析 DOM 的链接目标。不得当成已完成出站链接分类的正文章。
+    private data class ChapterKey(val spineIndex: Int?, val path: String)
+    private data class ChapterEntry(
+        val chapter: EpubChapter, val bytes: Long, val domBytes: Long, val stamp: Long,
+        val noteIndex: ChapterDocumentIndex? = null,
+    )
 
     private class PreparedKey(
         val chapter: EpubChapter,
@@ -69,8 +76,35 @@ internal class ReaderContentCache(
     private var preparedMisses = 0L
     private var evictions = 0L
 
-    fun chapter(spineIndex: Int, path: String): EpubChapter? = monitor.withLock {
-        val key = ChapterKey(spineIndex, path)
+    override fun linkedDocument(path: String, load: () -> EpubChapter?): EpubChapter? {
+        val key = ChapterKey(null, path)
+        return chapter(key) ?: load()?.also { putChapter(it, key) }
+    }
+
+    /** 配对时已有链接就直接建索引，其余注释首次点击再建。构建期间不阻塞正文缓存。 */
+    override fun noteIndex(
+        chapter: EpubChapter, checkCancellation: () -> Unit, links: List<EpubLink>?,
+    ): ChapterDocumentIndex {
+        val key = ChapterKey(null, chapter.path)
+        val entry = monitor.withLock { chapters[key]?.takeIf { it.chapter === chapter } }
+        entry?.noteIndex?.let { return it }
+        val index = if (links == null) ChapterDocumentIndex(chapter, checkCancellation)
+            else ChapterDocumentIndex(chapter, checkCancellation, links)
+        if (entry == null) return index
+        val extra = index.estimatedBytes
+        checkCancellation()
+        monitor.withLock {
+            if (chapters[key] === entry && chapterBytes + extra <= maxChapterBytes) {
+                chapters[key] = entry.copy(bytes = entry.bytes + extra, noteIndex = index)
+                chapterBytes += extra
+            }
+        }
+        return index
+    }
+
+    fun chapter(spineIndex: Int, path: String): EpubChapter? = chapter(ChapterKey(spineIndex, path))
+
+    private fun chapter(key: ChapterKey): EpubChapter? = monitor.withLock {
         val found = chapters.remove(key)
         if (found == null) {
             chapterMisses++
@@ -82,14 +116,15 @@ internal class ReaderContentCache(
         }
     }
 
-    fun putChapter(chapter: EpubChapter) {
+    fun putChapter(chapter: EpubChapter) = putChapter(chapter, ChapterKey(chapter.spineIndex, chapter.path))
+
+    private fun putChapter(chapter: EpubChapter, key: ChapterKey) {
         val domBytes = chapter.root.estimatedCacheBytes()
         val bytes = domBytes + chapter.styleSheets.sumOf {
             64L + (it.path.length + it.text.length) * 2L
         }
         if (maxChapters <= 0 || bytes > maxChapterBytes) return
         monitor.withLock {
-            val key = ChapterKey(chapter.spineIndex, chapter.path)
             if (chapters.containsKey(key)) removeChapter(key)
             chapters[key] = ChapterEntry(chapter, bytes, domBytes, ++stamp)
             chapterBytes += bytes

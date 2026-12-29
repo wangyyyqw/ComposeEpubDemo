@@ -13,7 +13,6 @@ import dev.composeepub.demo.css.prepareChapterStylesWithCancellation
 import dev.composeepub.demo.css.prepareDirectFootnoteFallbackWithCancellation
 import dev.composeepub.demo.css.prepareFootnotePopupWithCancellation
 import dev.composeepub.demo.css.prepareStyles
-import dev.composeepub.demo.epub.ChapterDocumentIndex
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubResolvedLink
@@ -87,7 +86,7 @@ internal class ReaderFootnotePreparation(
         val viewport = styles.viewport
         return contentCache.prepared(chapter, styles.author, viewport.size.width, viewport.size.height, viewport.dark,
             baseFontSize, baseLineHeight, readerStyle)?.styled
-            ?: ChapterDocumentIndex(chapter, checkCancellation).prepareStyles(
+            ?: contentCache.noteIndex(chapter, checkCancellation).prepareStyles(
                 ChapterStyleOptions(readerStyle, viewport, styles.author), loadResource, checkCancellation,
                 definitionPath = definitionPath,
             )

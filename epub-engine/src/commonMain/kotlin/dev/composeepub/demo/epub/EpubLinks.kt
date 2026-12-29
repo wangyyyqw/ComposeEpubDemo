@@ -144,7 +144,8 @@ private fun EpubChapter.fileNoteGroups(
 
 /** 仅接受两端文件、锚点编号和完整可见注号都互相对应的链接。 */
 private fun EpubChapter.pairedFileNotes(
-    groups: Map<FileNote, List<EpubLink>>, checkCancellation: () -> Unit, load: (String) -> EpubChapter?,
+    groups: Map<FileNote, List<EpubLink>>, checkCancellation: () -> Unit,
+    cache: LinkedDocumentCache?, load: (String) -> EpubChapter?,
 ): MutableMap<List<Int>, EpubLinkKind> {
     val kinds = mutableMapOf<List<Int>, EpubLinkKind>()
     for ((file, keys) in groups.keys.groupBy { it.file }) {
@@ -153,38 +154,44 @@ private fun EpubChapter.pairedFileNotes(
         if (target.path == path) continue
         val other = load(target.path) ?: continue
         val fragments = mutableSetOf<String>()
-        val reverse = other.fileNoteGroups(collectLinks(other, fragments, checkCancellation), fragments, checkCancellation)
+        val links = collectLinks(other, fragments, checkCancellation)
+        val reverse = other.fileNoteGroups(links, fragments, checkCancellation)
+        var hasNotes = false
         for (key in keys) {
             checkCancellation()
             val back = FileNote(path.substringAfterLast('/').drop(1), key.opposite, key.number)
             if (back !in reverse) continue
             val kind = if (key.type == "note") EpubLinkKind.Footnote else EpubLinkKind.Backlink
+            if (kind == EpubLinkKind.Footnote) hasNotes = true
             for (part in groups.getValue(key)) kinds[part.sourcePath] = kind
         }
+        // 复用配对时已收集的回链，首次点击也无需重扫整份注释文档。
+        if (hasNotes) cache?.noteIndex(other, checkCancellation, links)
     }
     return kinds
 }
 
 /** 弱注号只在真实目标也具有冻结注释特征时分类，正文手势可直接使用该结果。 */
 internal fun linkedEpubNoteKinds(
-    chapter: EpubChapter, adjacent: (Int) -> String?, checkCancellation: () -> Unit, loadDocument: (String) -> EpubChapter?,
+    chapter: EpubChapter, adjacent: (Int) -> String?, checkCancellation: () -> Unit,
+    cache: LinkedDocumentCache?, loadDocument: (String, LinkedDocumentCache?) -> EpubChapter?,
 ): Map<List<Int>, EpubLinkKind> {
     val documents = mutableMapOf<String, EpubChapter?>(chapter.path to chapter)
     val fragments = if (chapter.path.substringAfterLast('/').startsWith('x')) mutableSetOf<String>() else null
     val links = collectLinks(chapter, fragments, checkCancellation)
     val groups = fragments?.let { chapter.fileNoteGroups(links, it, checkCancellation) }.orEmpty()
-    val kinds = chapter.pairedFileNotes(groups, checkCancellation) { path ->
-        documents.getOrPut(path) { loadDocument(path) }
+    val kinds = chapter.pairedFileNotes(groups, checkCancellation, cache) { path ->
+        documents.getOrPut(path) { loadDocument(path, cache) }
     }
     chapter.pairSplitNotes(links, kinds, checkCancellation) { step ->
-        adjacent(step)?.let { path -> documents.getOrPut(path) { loadDocument(path) } }
+        adjacent(step)?.let { path -> documents.getOrPut(path) { loadDocument(path, cache) } }
     }
     for (reference in links) {
         checkCancellation()
         if (reference.kind != EpubLinkKind.Link || reference.sourcePath in kinds) continue
         val target = reference.href?.let { resolveEpubDocumentReference(chapter.path, it) } ?: continue
         val fragment = target.fragment?.takeIf(String::isNotEmpty) ?: continue
-        val document = documents.getOrPut(target.path) { loadDocument(target.path) } ?: continue
+        val document = documents.getOrPut(target.path) { loadDocument(target.path, null) } ?: continue
         val noteTarget = resolveNoteTarget(chapter, document, reference, fragment, checkCancellation) ?: continue
         val pair = chapter.pairedNoteKind(reference, document, noteTarget.path, checkCancellation)
         if (pair != null) {
@@ -379,6 +386,7 @@ private fun List<EpubElement>.startsNoteParagraph(): Boolean {
 
 internal fun resolveEpubLink(
     book: EpubBook, source: EpubChapter, reference: EpubLink, checkCancellation: () -> Unit = {},
+    cache: LinkedDocumentCache? = null,
 ): EpubResolvedLink {
     checkCancellation()
     val fileNote = reference.fileNote()?.takeIf {
@@ -386,7 +394,7 @@ internal fun resolveEpubLink(
             source.root.findFragmentPath(reference.href?.drop(1), checkCancellation).isEmpty()
     }
     val split = book.splitNoteHref(source, reference, checkCancellation)
-    val linked = (fileNote?.destination ?: split ?: reference.href)?.let { book.linkedDocument(source, it, checkCancellation) }
+    val linked = (fileNote?.destination ?: split ?: reference.href)?.let { book.linkedDocument(source, it, cache, checkCancellation) }
     val marker = fileNote?.let { reference.copy(label = "[${it.number}]") } ?: reference
     val target = linked?.let { (chapter, fragment) ->
         fragment?.takeIf(String::isNotEmpty)?.let { resolveNoteTarget(source, chapter, reference, it, checkCancellation) }

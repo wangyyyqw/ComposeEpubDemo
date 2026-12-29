@@ -156,10 +156,6 @@ internal fun ReaderPaper(
     LaunchedEffect(reader.currentPage, reader.currentChapterIndex, reader.navigationVersion, interaction.enabled) {
         footnotes.dismiss()
     }
-    LaunchedEffect(footnotes.popup?.requestId) {
-        footnotes.loadPopupImages()
-    }
-    val visiblePopup = footnotes.visiblePopup(interaction.enabled)
     val paperModifier = modifier
         .readerInteraction(reader, turn, interaction.enabled, preferences.fullScreenTapNext, preferences.tapZones,
             tapHandler) { menuCallback.value() }
@@ -172,12 +168,19 @@ internal fun ReaderPaper(
         Box(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).onSizeChanged { measuredSize.value = it }) {
             PaperOverlays(reader, turn, preferences, palette)
         }
-        visiblePopup?.let { popup ->
-            popup.resolved.footnote?.let { footnote ->
-                ReaderFootnoteDialog(footnote, popup.images, footnotes::dismiss, popup.fonts, reader.fontResolver)
-            }
-        }
+        PagedFootnoteDialog(reader, footnotes, interaction.enabled)
     }
+}
+
+/** 弹窗和图片进度在独立作用域读取，避免重组整张阅读纸面。 */
+@Composable
+private fun PagedFootnoteDialog(reader: ReaderSession, footnotes: ReaderFootnoteController, enabled: Boolean) {
+    val popup = footnotes.visiblePopup(enabled) ?: return
+    val footnote = popup.resolved.footnote ?: return
+    if (footnote.imagePaths.isNotEmpty()) {
+        LaunchedEffect(popup.requestId) { footnotes.loadPopupImages() }
+    }
+    ReaderFootnoteDialog(footnote, popup.images, footnotes::dismiss, popup.fonts, reader.fontResolver)
 }
 
 @Composable

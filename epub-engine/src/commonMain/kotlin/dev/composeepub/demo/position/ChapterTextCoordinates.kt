@@ -12,6 +12,7 @@ import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
 import dev.composeepub.demo.epub.EpubLink
+import dev.composeepub.demo.epub.estimatedBytes
 import dev.composeepub.demo.epub.findFragmentPath
 import dev.composeepub.demo.epub.ChapterDocumentIndex
 import kotlin.math.roundToInt
@@ -271,8 +272,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
         val imageBytes = copiedImages.sumOf { checkCancellation(); 32L + it.size * 4L }
         val linkBytes = linksByPath.values.sumOf {
             checkCancellation()
-            96L + it.sourcePath.size * 4L +
-                (it.label.length.toLong() + (it.href?.length ?: 0) + (it.inlineNote?.length ?: 0)) * 2L
+            it.estimatedBytes
         }
         checkCancellation()
         return CoordinateData(value, copiedRuns, sourceRunsOrdered, copiedElements, copiedImages, linksByPath,

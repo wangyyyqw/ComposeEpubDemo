@@ -108,7 +108,9 @@ internal data class ReaderFootnotePopup(
     val chapterIndex: Int,
     val navigationVersion: Int,
     val resolved: EpubResolvedLink,
-    val images: ReaderFootnoteImages? = null,
+    // 纯文字注释首次发布即已完整，无需再提交一次空的图片快照。
+    val images: ReaderFootnoteImages? = if (resolved.footnote?.imagePaths?.isEmpty() == true)
+        ReaderFootnoteImages(emptyList(), null) else null,
     val fonts: ReaderFootnoteFonts? = null,
 )
 
@@ -260,6 +262,7 @@ internal suspend fun loadReaderFootnoteImages(
     publish: (ReaderFootnoteImages) -> Boolean,
 ) {
     val footnote = request.resolved.footnote ?: return
+    if (footnote.imagePaths.isEmpty()) return
     val paths = footnote.imagePaths.distinct()
     val completed = mutableMapOf<String, ReaderFootnoteImage>()
     val owner = reader.footnoteImageLease()
@@ -278,8 +281,6 @@ internal suspend fun loadReaderFootnoteImages(
             completed[image.path] = image
             deliver()
         }
-        currentCoroutineContext().ensureActive()
-        if (paths.isEmpty()) deliver()
     } finally { owner?.close() }
 }
 

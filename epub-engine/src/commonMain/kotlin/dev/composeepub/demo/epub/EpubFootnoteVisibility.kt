@@ -3,7 +3,7 @@ package dev.composeepub.demo.epub
 import dev.composeepub.demo.css.CssColorScheme
 import dev.composeepub.demo.css.cssDocumentScheme
 
-/** 仅在本次准备期间共享。原文坐标保留链接表，其他信息随样式准备结束释放。 */
+/** 仅保留不可变的文档信息。跨章注释可随目标文档复用，不持有请求的取消回调。 */
 internal class ChapterDocumentIndex(
     val chapter: EpubChapter, checkCancellation: () -> Unit,
     links: List<EpubLink> = readEpubLinks(chapter, checkCancellation),
@@ -21,9 +21,15 @@ internal class ChapterDocumentIndex(
         }
     }
 
+    val estimatedBytes: Long get() = linksByPath.values.sumOf { it.estimatedBytes } +
+        hidden.sumOf { 40L + it.size * 4L }
+
     fun defaultDark(prefersDark: Boolean): Boolean =
         scheme == CssColorScheme.Dark || scheme == CssColorScheme.Both && prefersDark
 }
+
+internal val EpubLink.estimatedBytes: Long get() = 96L + sourcePath.size * 4L +
+    (label.length.toLong() + (href?.length ?: 0) + (inlineNote?.length ?: 0)) * 2L
 
 /** 正文与比例索引共用定义块归属；原始 DOM 和链接目标保留给导航与脚注弹层。 */
 private fun hiddenEpubNoteDefinitions(

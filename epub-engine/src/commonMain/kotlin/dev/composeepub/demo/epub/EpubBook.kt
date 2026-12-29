@@ -11,6 +11,12 @@ import okio.Path
 import okio.Path.Companion.toPath
 import okio.use
 
+/** 归档锁内只复用未分类的原始目标文档，生命周期和容量由阅读会话管理。 */
+internal interface LinkedDocumentCache {
+    fun linkedDocument(path: String, load: () -> EpubChapter?): EpubChapter?
+    fun noteIndex(chapter: EpubChapter, checkCancellation: () -> Unit, links: List<EpubLink>? = null): ChapterDocumentIndex
+}
+
 class EpubBook private constructor(
     archive: FileSystem,
     val title: String,
@@ -68,28 +74,37 @@ class EpubBook private constructor(
 
     /** 已命中的引用无需再次扫描来源章；取消回调仅在当前目标与载荷准备期间使用。 */
     internal fun resolveLinkWithCancellation(
-        chapter: EpubChapter, reference: EpubLink, checkCancellation: () -> Unit,
-    ): EpubResolvedLink = lock.withLock { resolveEpubLink(this, chapter, reference, checkCancellation) }
+        chapter: EpubChapter, reference: EpubLink, cache: LinkedDocumentCache? = null, checkCancellation: () -> Unit,
+    ): EpubResolvedLink = lock.withLock { resolveEpubLink(this, chapter, reference, checkCancellation, cache) }
 
     internal fun linkedDocument(
-        source: EpubChapter, href: String, checkCancellation: () -> Unit = {},
+        source: EpubChapter, href: String, cache: LinkedDocumentCache? = null, checkCancellation: () -> Unit = {},
     ): Pair<EpubChapter, String?>? = lock.withLock {
         checkCancellation()
         val reference = resolveEpubDocumentReference(source.path, href) ?: return@withLock null
         val target = linkedDocumentTargets.resolve(reference) ?: return@withLock null
         if (target.path == source.path) return@withLock source to reference.fragment
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
-        val item = documents[target.chapterIndex]
-        val bytes = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES) ?: return@withLock null
-        checkCancellation()
-        return@withLock try {
-            val text = bytes.decodeEpubText()
+        val chapter = readLinkedDocument(zip, documents[target.chapterIndex], cache, checkCancellation)
+        chapter?.let { it to reference.fragment }
+    }
+
+    private fun readLinkedDocument(
+        zip: FileSystem, item: EpubSpineItem, cache: LinkedDocumentCache?, checkCancellation: () -> Unit,
+    ): EpubChapter? {
+        fun load(): EpubChapter? {
+            val bytes = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES) ?: return null
             checkCancellation()
-            // 定位目标只需原始 DOM 和样式，避免沿注释回链再次读取各章。正常打开章节时再分类出站链接。
-            readEpubChapterContent(zip, item, text, resourcePaths, checkCancellation) to reference.fragment
-        } catch (_: IOException) {
-            null
+            return try {
+                val text = bytes.decodeEpubText()
+                checkCancellation()
+                // 只读 DOM 和样式，避免沿回链递归解析来源章。
+                readEpubChapterContent(zip, item, text, resourcePaths, checkCancellation)
+            } catch (_: IOException) {
+                null
+            }
         }
+        return if (cache == null) load() else cache.linkedDocument(item.path, ::load)
     }
 
     /** OPF 清单中的字体候选，按清单顺序排列。 */
@@ -99,16 +114,28 @@ class EpubBook private constructor(
     fun loadChapter(index: Int): EpubChapter = loadChapterWithCancellation(index) {}
 
     /** 取消回调仅用于本次章节准备，不存入返回的 DOM 或延迟链接。 */
-    fun loadChapterWithCancellation(index: Int, checkCancellation: () -> Unit): EpubChapter = lock.withLock {
+    fun loadChapterWithCancellation(index: Int, checkCancellation: () -> Unit): EpubChapter =
+        loadChapterForReading(index, null, checkCancellation)
+
+    internal fun loadChapterForReading(
+        index: Int, cache: LinkedDocumentCache?, checkCancellation: () -> Unit,
+    ): EpubChapter = lock.withLock {
         checkCancellation()
         val zip = checkNotNull(archive) { "EPUB 已关闭" }
         val item = spine.getOrNull(index) ?: throw IndexOutOfBoundsException("章节索引超出范围：$index")
         val text = zip.readEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES, checkCancellation)?.decodeEpubText()
             ?: throw IOException("找不到 EPUB 章节「${item.path}」")
         checkCancellation()
-        readEpubChapter(zip, item, text, resourcePaths, checkCancellation) { direction ->
-            spine.getOrNull(index + direction)?.path
-        }.copy(layoutExtension = layoutExtension, scanSequence = text.length <= 2048 && zip.isScanSequence(index))
+        val chapter = readEpubChapterContent(zip, item, text, resourcePaths, checkCancellation)
+        val kinds = linkedEpubNoteKinds(chapter, { spine.getOrNull(index + it)?.path }, checkCancellation, cache) { path, notes ->
+            // 仅注号配对复用目标自己的书脊信息。普通跳转的探测文档不进入会话缓存。
+            val target = notes?.let { linkedDocumentTargets.resolve(EpubDocumentReference(path, null)) }
+            if (target?.path == path) readLinkedDocument(zip, documents[target.chapterIndex], notes, checkCancellation)
+            else readLinkedDocument(zip, item.copy(path = path), null, checkCancellation)
+        }
+        checkCancellation()
+        chapter.copy(noteReferenceKinds = kinds, layoutExtension = layoutExtension,
+            scanSequence = text.length <= 2048 && zip.isScanSequence(index))
     }
 
     /** 与墨屿一致，只查看 ZIP 目录中连续八个同模式短章节，不解压相邻正文。 */

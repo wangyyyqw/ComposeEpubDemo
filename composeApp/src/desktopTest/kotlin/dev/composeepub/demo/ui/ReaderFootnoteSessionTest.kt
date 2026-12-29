@@ -39,11 +39,33 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.jetbrains.skia.Image
 
 /** 以真实包与正式 ReaderSession 覆盖脚注引用命中和迟到图片结果。 */
 class ReaderFootnoteSessionTest {
+    @Test
+    fun 纯文字脚注一次发布且不因空图片结果替换弹窗() = withFootnoteSession(entries = sameChapterEntries()) { fixture ->
+        val reader = fixture.reader
+        reader.setViewport(IntSize(360, 500), fixture.measurer)
+        val page = awaitCurrentPage(reader)
+        val link = fixture.book.loadChapter(0).links.first { it.href == "#note_1" }
+        val point = hitFor(reader, page, link).rect.center
+        val scope = CoroutineScope(currentCoroutineContext())
+        val controller = ReaderFootnoteController(reader, PageTurn(reader, scope), scope)
+        try {
+            controller.tap(point, IntSize(360, 500), Offset.Zero, 1f, fullScreenNext = false,
+                enabled = true, openMenu = { error("误开菜单") })
+            withTimeout(5_000) { while (controller.popup == null) delay(1) }
+            val popup = assertNotNull(controller.popup)
+            assertEquals("第一条", popup.resolved.footnote?.displayText)
+            assertTrue(assertNotNull(popup.images).values.isEmpty())
+            controller.loadPopupImages()
+            assertSame(popup, controller.popup)
+        } finally { controller.dismiss() }
+    }
+
     @Test
     fun 多看图片注号共用标题时分别显示目标注文及其作者样式() {
         val entries = Fixture.entries() + ("OPS/chapter0.xhtml" to """

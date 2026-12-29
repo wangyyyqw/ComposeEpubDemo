@@ -12,6 +12,7 @@ import dev.composeepub.demo.layout.withImages
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
 import dev.composeepub.demo.position.DocumentPoint
+import dev.composeepub.demo.position.boundsForRange
 import java.util.Base64
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -21,6 +22,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.Test
@@ -34,6 +38,44 @@ import kotlin.test.assertTrue
 
 /** 正式 Session 的新 API 绿测；和 baseline-red 的旧 API 行为红测分开注入。 */
 class ReaderDisplayBoxSessionTest {
+    @Test
+    fun 追加章尾页面不取消首屏已命中的脚注() {
+        val image = CountDownLatch(1)
+        val publish = CountDownLatch(1)
+        val first = CompletableDeferred<ReaderFootnoteFonts>()
+        val spec = DisplayBoxBookSpec(
+            "<p style='break-after:page'><a role='doc-noteref' href='#fn'>注</a></p>" +
+                "<img src='picture.png' style='display:block;width:60px;height:40px'/>" +
+                "<aside id='fn' role='doc-footnote'>首屏注文</aside>",
+            picture = displayBoxPng(300, 200),
+        )
+        withSampledDisplayBoxSession(spec, sample = { bytes, width ->
+            check(image.await(5, TimeUnit.SECONDS))
+            sampleDisplayBoxBitmap(bytes, width)
+        }) { _, reader, measurer -> coroutineScope {
+            try {
+                reader.setViewport(IntSize(200, 80), measurer)
+                withTimeout(5_000) { while (reader.currentPage == null) delay(1) }
+                val page = assertNotNull(reader.currentPage)
+                assertTrue(reader.currentChapterPending)
+                val hit = assertNotNull(reader.hitTestCurrentPage(page.boundsForRange(0, 1).first().center))
+                val request = async {
+                    reader.prepareFootnoteFromHit(hit, page, 0, reader.navigationVersion) {
+                        first.complete(it)
+                        check(publish.await(5, TimeUnit.SECONDS))
+                    }
+                }
+                val fonts = withTimeout(5_000) { first.await() }
+                try {
+                    image.countDown()
+                    assertSame(page, awaitDisplayBoxChapter(reader).first())
+                    publish.countDown()
+                    assertEquals("首屏注文", request.await()?.resolved?.footnote?.displayText)
+                } finally { fonts.close() }
+            } finally { image.countDown(); publish.countDown() }
+        } }
+    }
+
     @Test
     fun `纯文首屏先发布且章尾正文图解码可稍后完成`() {
         val imageStarted = CompletableDeferred<Unit>()

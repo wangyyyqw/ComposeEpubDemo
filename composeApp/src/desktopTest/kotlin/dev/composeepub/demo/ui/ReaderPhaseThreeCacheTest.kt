@@ -46,6 +46,41 @@ import kotlin.test.assertTrue
 
 class ReaderPhaseThreeCacheTest {
     @Test
+    fun 跨章注释配对后首次和连续点击均不重读归档且不污染正文缓存() {
+        fun marker(from: Int, to: Int, type: String, n: Int) = "[$n]".map {
+            "<a id='xchapter$from.xhtml_${type}_$n' href='#chapter$to.xhtml_${type}_$n'>$it</a>"
+        }.joinToString("")
+        val main = (1..2).joinToString("") { "<p><sup>${marker(0, 1, "note", it)}</sup></p>" }
+        val notes = (1..2).joinToString("") { "<p>${marker(1, 0, "noteBack", it)}第${it}条</p>" }
+        val entries = progressBookEntries(listOf(main, notes)).mapKeys { it.key.replace("chapter", "xchapter") }
+            .mapValues { (path, bytes) ->
+                if (path.endsWith(".opf")) bytes.decodeToString().replace("chapter", "xchapter").encodeToByteArray() else bytes
+            }
+        withEpubBook(entries) { book ->
+            val reads = ChapterSourceReads(book)
+            val cache = ReaderContentCache()
+            val chapter = book.loadChapterForReading(0, cache) {}
+            val before = cache.parsedBytes
+            val target = book.chapters[1].path
+            assertEquals(1, reads.count("xchapter1.xhtml"))
+            assertNull(cache.chapter(1, target))
+            for (n in listOf(1, 2, 1)) {
+                val marker = chapter.links.first { it.label == n.toString() }
+                val resolved = book.resolveLinkWithCancellation(chapter, marker, cache) {}
+                val note = assertNotNull(resolved.footnote)
+                assertEquals("第${n}条", note.text)
+                val document = assertNotNull(note.sourceChapter)
+                cache.noteIndex(document, { error("已配对的注释不应重建索引") })
+                assertEquals(1, book.chapterIndexForCfi(assertNotNull(resolved.destination?.cfi)))
+            }
+            assertEquals(1, reads.count("xchapter1.xhtml"))
+            assertEquals(before, cache.parsedBytes)
+            assertTrue(cache.evictOne())
+            assertEquals(0L, cache.parsedBytes)
+        }
+    }
+
+    @Test
     fun `同章并发首次加载只解析一次`() = withEpubBook(progressBookEntries(listOf("<p>并发章节</p>"))) { book ->
         val cache = ReaderContentCache()
         val started = CompletableDeferred<Unit>()

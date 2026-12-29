@@ -328,12 +328,15 @@ internal fun ReaderScrollPaper(
             val message = if (reader.currentChapterFailed) "无法读取这一章。" else "正在排版…"
             ReaderNotice(message, Modifier.align(Alignment.Center).padding(16.dp))
         }
-        footnotes.popup?.let { popup ->
-            popup.resolved.footnote?.let {
-                ReaderFootnoteDialog(it, popup.images, footnotes::dismiss, popup.fonts, reader.fontResolver)
-            }
-        }
+        ScrollFootnoteDialog(reader, footnotes)
     }
+}
+
+@Composable
+private fun ScrollFootnoteDialog(reader: ReaderSession, footnotes: ScrollFootnoteController) {
+    val popup = footnotes.popup ?: return
+    val note = popup.resolved.footnote ?: return
+    ReaderFootnoteDialog(note, popup.images, footnotes::dismiss, popup.fonts, reader.fontResolver)
 }
 
 /** 前章需准备到章尾，回拖接近章首时提前请求；离开章界后恢复普通预算策略。 */

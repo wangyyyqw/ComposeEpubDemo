@@ -453,7 +453,7 @@ class ReaderSession internal constructor(
         if (worker.withLock { fontResourcesClosed }) return@withContext null
         context.ensureActive()
         if (!isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) return@withContext null
-        val resolved = book.resolveLinkWithCancellation(ready.chapter, nearest, checkTraversal)
+        val resolved = book.resolveLinkWithCancellation(ready.chapter, nearest, contentCache, checkTraversal)
             .takeIf { it.footnote != null }
         context.ensureActive()
         if (resolved == null || !isFootnoteRequestCurrent(expectedPage, expectedChapterIndex, expectedNavigationVersion, ready)) null
@@ -511,10 +511,12 @@ class ReaderSession internal constructor(
         ready: ChapterPages.Ready,
     ): Boolean {
         if (scope.coroutineContext[Job]?.isActive == false) return false
-        if (navigationVersion != expectedNavigationVersion || expectedChapterIndex !in nearbyChapterIndices() ||
-            (chapters[expectedChapterIndex] as? ChapterPages.Ready) !== ready) return false
+        if (navigationVersion != expectedNavigationVersion || expectedChapterIndex !in nearbyChapterIndices()) return false
+        // 后续批次追加稳定页时会替换 Ready，但沿用同一分页索引和已发布的页面。
+        val current = chapters[expectedChapterIndex] as? ChapterPages.Ready ?: return false
+        if (current.index !== ready.index) return false
         return if (readingLayoutMode == ReadingLayoutMode.ContinuousScroll) {
-            ready.pages.any { it === page }
+            current.pages.any { it === page }
         } else chapterIndex == expectedChapterIndex && currentPage === page
     }
 
@@ -1688,7 +1690,7 @@ class ReaderSession internal constructor(
         val path = book.chapters[index].path
         val chapter = try {
             contentCache.chapterOrLoad(index, path) {
-                book.loadChapterWithCancellation(index) { context.ensureActive() }
+                book.loadChapterForReading(index, contentCache) { context.ensureActive() }
             }
         } catch (error: okio.IOException) {
             throw ChapterReadFailure(error)

@@ -133,30 +133,6 @@ data class EpubElement(
 /** [path] 是表内相对引用的基准，内联样式使用章节路径。 */
 data class EpubStyleSheet(val path: String, val text: String, val media: String = "")
 
-internal fun readEpubChapter(
-    zip: FileSystem,
-    item: EpubSpineItem,
-    text: String,
-    resourcePaths: EpubResourcePaths,
-    checkCancellation: () -> Unit,
-    adjacent: (Int) -> String?,
-): EpubChapter {
-    val chapter = readEpubChapterContent(zip, item, text, resourcePaths, checkCancellation)
-    val kinds = linkedEpubNoteKinds(chapter, adjacent, checkCancellation) { path ->
-        val bytes = zip.readOptionalEpubEntry(path, MAX_EPUB_CHAPTER_BYTES)
-        checkCancellation()
-        bytes?.let {
-            try {
-                readEpubChapterContent(zip, item.copy(path = path), it.decodeEpubText(), resourcePaths, checkCancellation)
-            } catch (_: IOException) {
-                null
-            }
-        }
-    }
-    checkCancellation()
-    return if (kinds.isEmpty()) chapter else chapter.copy(noteReferenceKinds = kinds)
-}
-
 internal fun readEpubChapterContent(
     zip: FileSystem, item: EpubSpineItem, text: String, resourcePaths: EpubResourcePaths, checkCancellation: () -> Unit,
 ): EpubChapter {
