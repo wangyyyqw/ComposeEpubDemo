@@ -69,61 +69,77 @@ class AuthorBackgroundLayersTest {
     }
 
     @Test
-    fun 正文背景按根盒居中且空段落上下段距参与自动高度() {
-        val css = "body{background:url(portrait.png) center / 100% no-repeat}" +
-            "p{margin:10px 0;font-size:20px;line-height:32px}"
-        val page = page(css, "<p>&#160;</p>")
-        val scroll = ScrollChapterLayout.fromPages(0, listOf(page)).segments.single().content
-        for (content in listOf(page, scroll)) {
-            for (width in listOf(108, 135)) pixels(content, paperWidth = width) { color ->
-                // 根高 52，原图 9:16。图片从负坐标开始，越过根盒后仍绘制到画布上。
-                val bottom = 26 + width * 8 / 9
-                assertEquals(Color.Blue, color(0, 0))
-                assertEquals(Color.Blue, color(width - 1, bottom - 1))
-                assertEquals(Color.White, color(width / 2, bottom))
+    fun 根背景与传播的正文背景按纸宽等比缩放并在整页居中() {
+        for (selector in listOf("html", "body")) {
+            val css = "$selector{background:url(portrait.png) center / 100% no-repeat}" +
+                "p{margin:10px 0;font-size:20px;line-height:32px}"
+            val page = page(css, "<p>&#160;</p>")
+            for (width in listOf(108, 126)) pixels(page, paper = IntSize(width, 240)) { color ->
+                // 9∶16 的图片按纸宽缩放，空段落和段距不参与背景定位。
+                val top = 120 - width * 8 / 9
+                assertEquals(Color.White, color(0, top - 1))
+                assertEquals(Color.Blue, color(0, top))
+                assertEquals(Color.Blue, color(width - 1, 239 - top))
+                assertEquals(Color.White, color(width - 1, 240 - top))
             }
         }
     }
 
     @Test
-    fun 根盒高度为零也可绘制有固有比例的图片() {
+    fun 续页和短尾页使用相同的整纸背景坐标() {
+        val css = "body{background:url(red.png) center / 100% no-repeat}p{font:16px/20px monospace}"
+        val pages = pages(css, "<p>正文</p>".repeat(9))
+        assertEquals(2, pages.size)
+        for (page in pages) pixels(page) { color ->
+            assertEquals(Color.White, color(0, 9))
+            assertEquals(Color.Red, color(0, 10))
+            assertEquals(Color.Red, color(139, 149))
+            assertEquals(Color.White, color(139, 150))
+        }
+    }
+
+    @Test
+    fun 空文档的整页背景也以纸面中心定位() {
         val page = page("body{background:url(red.png) center / 100% no-repeat}")
         pixels(page) { color ->
-            assertEquals(Color.Red, color(40, 69))
-            assertEquals(Color.White, color(40, 70))
+            assertEquals(Color.White, color(40, 9))
+            assertEquals(Color.Red, color(40, 10))
+            assertEquals(Color.Red, color(40, 149))
+            assertEquals(Color.White, color(40, 150))
         }
     }
 
     @Test
-    fun 根背景各层分别按内容盒和固定视口定位且底色延伸到整纸() {
+    fun 根盒的尺寸和内外边距不改变整纸背景位置() {
         val page = page("""html{margin:10px auto;width:60px;height:40px;padding:10px;border:2px solid transparent}
-            body{background-color:blue;background-image:url(red.png),linear-gradient(lime,lime);
-            background-origin:content-box;background-clip:content-box;background-attachment:scroll,fixed;
-            background-position:right bottom;background-size:12px 12px;background-repeat:no-repeat}""")
+            body{background:blue url(red.png) right bottom / 12px 12px no-repeat content-box}""")
         pixels(page) { color ->
             assertEquals(Color.Blue, color(1, 1))
-            assertEquals(Color.Red, color(99, 61))
-            assertEquals(Color.Blue, color(100, 62))
-            assertEquals(Color.Green, color(139, 159))
+            assertEquals(Color.Blue, color(127, 147))
+            assertEquals(Color.Red, color(128, 148))
+            assertEquals(Color.Red, color(139, 159))
         }
     }
 
     @Test
-    fun 根背景的百分比内边距根据纸宽计算且不改变子块高度() {
-        val page = page("""html{width:50%;padding:10%}
-            body{background:url(red.png) right bottom / 10px 10px no-repeat content-box}
-            div{height:40px}""", "<div></div>")
+    fun 未传播的正文背景按自身内容盒定位并按包含块宽计算内边距() {
+        val page = page("""html{background:blue}
+            body{width:50%;padding:10%;height:40px;
+                background:lime url(red.png) right bottom / 10px 10px no-repeat content-box}""")
         pixels(page) { color ->
-            // 纸宽 140，内容盒为 (14,14) 至 (84,54)。
-            assertEquals(Color.Red, color(74, 44))
-            assertEquals(Color.Red, color(83, 53))
-            assertEquals(Color.White, color(84, 54))
+            // 版心宽 100，纸面偏移 20，正文内容盒从 (30,30) 至 (80,70)。
+            assertEquals(Color.Blue, color(29, 29))
+            assertEquals(Color.Green, color(30, 30))
+            assertEquals(Color.Green, color(69, 59))
+            assertEquals(Color.Red, color(70, 60))
+            assertEquals(Color.Red, color(79, 69))
+            assertEquals(Color.Blue, color(80, 70))
         }
     }
 
     @Test
     fun `整纸图片与渐变独立定位并且多层位图均预取和计量`() {
-        val css = """html{height:100%;
+        val css = """html{
             background-image:url(red.png),linear-gradient(#00ff00,#00ff00),url(blue.png);
             background-position:right 20px center,left top,center;
             background-size:20px 30px,50% 100%,cover;
@@ -167,6 +183,18 @@ class AuthorBackgroundLayersTest {
             assertEquals(Color.Red, color(21, 21))
             assertEquals(Color.Red, color(98, 98))
             assertEquals(Color.White, color(101, 98))
+        }
+    }
+
+    @Test
+    fun 普通块的空内容盒仍可定位内边距区域内的图片() {
+        val css = """div{width:60px;height:0;padding:10px;
+            background:url(red.png) center / 8px 8px no-repeat content-box padding-box}"""
+        pixels(page(css, "<div/>")) { color ->
+            assertEquals(Color.White, color(60, 25))
+            assertEquals(Color.Red, color(60, 26))
+            assertEquals(Color.Red, color(60, 33))
+            assertEquals(Color.White, color(60, 34))
         }
     }
 
@@ -277,7 +305,7 @@ class AuthorBackgroundLayersTest {
 
     @Test
     fun `无位图渐变逆序叠加并沿两个方向独立平铺`() {
-        val page = page("""html{height:100%}body{
+        val page = page("""body{
             background-image:linear-gradient(red,red),linear-gradient(blue,blue);
             background-size:40px 60px,100% 100%;background-repeat:space round,no-repeat;}""")
         pixels(page) { color ->
@@ -417,13 +445,14 @@ class AuthorBackgroundLayersTest {
     }
 
     private fun pixels(
-        page: ReaderPage, shift: Float = 0f, fixedViewport: Rect? = null, paperWidth: Int = 140,
+        page: ReaderPage, shift: Float = 0f, fixedViewport: Rect? = null,
+        paper: IntSize = IntSize(140, 160),
         verify: ((Int, Int) -> Color) -> Unit,
     ) {
-        Surface.makeRasterN32Premul(paperWidth, 160).use { surface ->
+        Surface.makeRasterN32Premul(paper.width, paper.height).use { surface ->
             val prepared = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
             val paint = fixedViewport?.let(prepared::withFixedBackgroundViewport) ?: prepared
-            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(paperWidth.toFloat(), 160f)) {
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(paper.width.toFloat(), paper.height.toFloat())) {
                 drawPaperPage(page, shift, Offset(20f, 20f), paint)
             }
             Bitmap().use { pixels ->

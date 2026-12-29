@@ -182,7 +182,6 @@ internal class PageComposer(
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     private val pageBreaks: TextPageBreaks? = null,
     private val excludedPointerPaths: Set<List<Int>> = emptySet(),
-    private val canvasStyle: CssStyle? = null,
 ) {
     private val pages = mutableListOf<ReaderPage>()
     private val activeBands = mutableListOf<ActiveBand>()
@@ -2448,11 +2447,6 @@ internal class PageComposer(
             blockImageClips = draft.blockImageClips,
             verticalFlow = draft.verticalWidth > 0f,
             flowExtent = flowExtent,
-            canvasBackground = canvasStyle?.let { style ->
-                val last = activeBands.isEmpty()
-                ReaderCanvasBackground(style, width.toFloat(), if (last) flowExtent else height.toFloat(),
-                    first = pages.isEmpty(), last = last)
-            },
             tailTextTrim = tailTextTrim,
             // 正式构流已回退普通路径；真实固定单图由 ChapterLayout 独立返回。
             preserveScrollViewport = preserveScrollViewport && layoutContract == ChapterLayoutContract.RawViewport,

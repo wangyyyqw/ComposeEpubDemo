@@ -207,7 +207,6 @@ private fun ReaderPage.copyForScroll(
         ) },
         authorPageBackground = authorPageBackground,
         authorPageGradient = authorPageGradient,
-        canvasBackground = canvasBackground,
         authorPageBackgroundImage = authorPageBackgroundImage,
         rubies = rubies.map { it.copy(origin = it.origin + shift) },
         tableLines = tableLines.map { it.translatedForScroll(shift, 0f) },

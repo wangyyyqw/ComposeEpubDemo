@@ -43,9 +43,6 @@ import dev.composeepub.demo.css.CssRadialRadii
 import dev.composeepub.demo.css.CssRadialShape
 import dev.composeepub.demo.css.CssRadialSize
 import dev.composeepub.demo.css.CssStyle
-import dev.composeepub.demo.css.resolveBlockMargins
-import dev.composeepub.demo.css.resolveBoxHeight
-import dev.composeepub.demo.css.resolveBoxWidth
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ceil
@@ -104,6 +101,7 @@ internal data class ReaderBackgroundBox(
     val border: CssBorders, val padding: CssInsets, val colorClip: CssBackgroundClip, val radius: CssClipPath?,
     val starts: Boolean = true, val ends: Boolean = true,
     val decoration: CssBoxDecoration? = null,
+    val containingWidth: Float? = null,
 ) {
     fun slice(first: Boolean, last: Boolean): ReaderBackgroundBox =
         if (radius == null && decoration == null || first && last) this else copy(starts = first, ends = last)
@@ -115,7 +113,8 @@ internal data class ReaderBackgroundBox(
         rect.right - border.right.effectiveWidth, rect.bottom - border.bottom.effectiveWidth,
     )
 
-    private fun contentBox(rect: Rect, referenceWidth: Float = rect.width): Rect {
+    private fun contentBox(rect: Rect): Rect {
+        val referenceWidth = containingWidth ?: rect.width
         val inner = paddingBox(rect)
         return Rect(
             inner.left + padding.left.resolve(referenceWidth), inner.top + padding.top.resolve(referenceWidth),
@@ -129,19 +128,20 @@ internal data class ReaderBackgroundBox(
         CssBackgroundClip.Text, CssBackgroundClip.PaddingBox -> paddingBox(rect)
     }
 
-    fun origin(rect: Rect, mode: CssBackgroundOrigin, referenceWidth: Float = rect.width): Rect = when (mode) {
+    fun origin(rect: Rect, mode: CssBackgroundOrigin): Rect = when (mode) {
         CssBackgroundOrigin.BorderBox -> rect
-        CssBackgroundOrigin.ContentBox -> contentBox(rect, referenceWidth)
+        CssBackgroundOrigin.ContentBox -> contentBox(rect)
         CssBackgroundOrigin.PaddingBox -> paddingBox(rect)
     }
 }
 
-internal fun CssStyle.readerBackgroundBox(): ReaderBackgroundBox? {
+internal fun CssStyle.readerBackgroundBox(containingWidth: Float? = null): ReaderBackgroundBox? {
     val layers = backgroundLayers
     val colorClip = layers.lastOrNull()?.clip ?: backgroundClip
     val decoration = components.decoration.box?.takeIf { it.visible }
     if (decoration == null && !hasBorderRadius && colorClip == CssBackgroundClip.BorderBox && layers.isEmpty()) return null
-    return ReaderBackgroundBox(border, padding, colorClip, borderRadiusClip, decoration = decoration)
+    return ReaderBackgroundBox(border, padding, colorClip, borderRadiusClip, decoration = decoration,
+        containingWidth = containingWidth)
 }
 
 internal const val DEFAULT_BACKGROUND_TILE_LIMIT = 4096
@@ -165,36 +165,6 @@ internal object BackgroundTileDiagnostics {
     }
 }
 
-/** 画布承接 html 或 body 的背景，定位仍用根元素的盒。自动高度包含收尾时的折叠段距。 */
-internal class ReaderCanvasBackground(
-    private val style: CssStyle, layoutWidth: Float, extent: Float, private val first: Boolean, private val last: Boolean,
-) {
-    val box = ReaderBackgroundBox(style.border, style.padding, CssBackgroundClip.BorderBox, null)
-
-    private val measuredHeight: Float
-
-    init {
-        // 从版心流高还原内容高。根盒的百分比内边距在绘制时再按实际纸宽计算。
-        val top = if (first) style.margin.top.resolve(layoutWidth) else 0f
-        val bottom = if (last) style.margin.bottom.resolve(layoutWidth) else 0f
-        val insets = if (first && last) BoxInsets(style, layoutWidth) else null
-        val edges = if (insets != null) insets.top + insets.bottom else 0f
-        measuredHeight = (extent - top - bottom - edges).coerceAtLeast(0f)
-    }
-
-    fun borderBox(canvas: Rect): Rect {
-        val insets = BoxInsets(style, canvas.width)
-        val width = style.resolveBoxWidth(canvas.width) + insets.left + insets.right
-        val margin = style.resolveBlockMargins(canvas.width, width, replaced = false)
-        val x = canvas.left + margin.left.resolve(canvas.width)
-        val y = canvas.top + if (first) margin.top.resolve(canvas.width) else 0f
-        val height = if (first && last) {
-            style.resolveBoxHeight(canvas.width, measuredHeight, canvas.height) + insets.top + insets.bottom
-        } else measuredHeight
-        return Rect(x, y, x + width, y + height)
-    }
-}
-
 internal fun DrawScope.drawAuthorPageBackground(
     page: ReaderPage, bounds: Rect = Rect(Offset.Zero, size), fixedViewport: Rect? = null,
 ) {
@@ -203,9 +173,9 @@ internal fun DrawScope.drawAuthorPageBackground(
     if (opacity < 1f) drawIntoCanvas { it.saveLayer(bounds, Paint().apply { alpha = opacity }) }
     try {
         page.authorPageBackground?.let { drawRect(it, bounds.topLeft, bounds.size) }
-        val root = page.canvasBackground
         if (page.authorPageBackgroundImage != null || page.authorPageGradient != null) {
-            val area = BackgroundArea(root?.borderBox(bounds) ?: bounds, root?.box, bounds, fixedViewport ?: bounds)
+            // html 和传播到根的 body 按整张纸定位，不受正文高度、边距或空段落影响。
+            val area = BackgroundArea(bounds, null, bounds, fixedViewport ?: bounds)
             drawBackgroundLayers(area, page.authorPageBackgroundImage, page.authorPageGradient)
         }
     } finally {
@@ -219,7 +189,7 @@ internal class BackgroundArea(
 ) {
     fun origin(spec: CssBackgroundLayer?): Rect = when {
         spec?.attachment == CssBackgroundAttachment.Fixed && viewport != null -> viewport
-        box != null && spec != null -> box.origin(rect, spec.origin, painting?.width ?: rect.width)
+        box != null && spec != null -> box.origin(rect, spec.origin)
         else -> rect
     }
 
@@ -243,7 +213,7 @@ internal fun DrawScope.drawBackgroundLayers(
 private fun DrawScope.drawBackgroundLayer(layer: ReaderBackgroundLayer, area: BackgroundArea) {
     val origin = area.origin(layer.spec)
     val painting = area.clip(layer.spec)
-    // 空根盒仍可定位有固有尺寸的图片，例如只有背景的空文档。
+    // 即使内容盒高度为零，图片仍可从该位置延伸到内边距盒。
     if (painting.isEmpty) return
     when (layer) {
         is ReaderBackgroundImage -> drawReaderBackgroundImage(layer, origin, painting)
