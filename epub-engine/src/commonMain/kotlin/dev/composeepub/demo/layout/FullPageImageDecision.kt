@@ -30,9 +30,9 @@ internal data class FullPageImageDecision(
 )
 
 internal enum class FullPageImageDecisionMode {
-    FixedLayout, ExplicitOpfFlag, CssFullPage, FloatingCover, AutomaticVariant;
+    FixedLayout, ExplicitOpfFlag, CssFullPage, FloatingCover, FullscreenCover, AutomaticVariant;
 
-    val standalone get() = this == CssFullPage || this == FloatingCover || this == AutomaticVariant
+    val standalone get() = this == CssFullPage || this == FloatingCover || this == FullscreenCover || this == AutomaticVariant
 }
 
 internal enum class FullPageImageAlignment { Center, Left, Right }
@@ -72,6 +72,12 @@ internal fun decideFullPageImage(
 
     if (fixedLayout && analysis.hasText) return null
     if (properties.interactiveFullScreen && (analysis.hasText || analysis.hasGallery)) return null
+    if (layout == EpubLayoutType.Reflow && properties.fullScreen && !properties.fitWindow &&
+        !properties.interactiveFullScreen && !properties.spreadLeft && !properties.spreadRight &&
+        !analysis.hasText && !analysis.hasGallery && image.matchesDeclaredCover(chapter)
+    ) {
+        return FullPageImageDecision(image, false, FullPageImageAlignment.Center, FullPageImageDecisionMode.FullscreenCover)
+    }
     val contain = properties.fitWindow || !properties.fullScreen
     val alignment = if (contain || properties.spreadLeft == properties.spreadRight) {
         FullPageImageAlignment.Center

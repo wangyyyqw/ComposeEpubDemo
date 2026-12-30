@@ -138,7 +138,8 @@ class FullscreenVariantResourceSessionTest {
             val image = page.images.single()
             assertEquals("OPS/cover.png", image.resourcePath)
             assertTrue(assertNotNull(image.fullPagePaint).contain)
-            assertEquals(100f, image.rect.width, .01f)
+            assertTrue(page.isStandaloneImage && !page.isCssFullPageImage)
+            assertEquals(85f, image.rect.width, .01f)
             assertEquals(0xff386641.toInt(), paint(page).getRGB(50, 100))
         }
     }

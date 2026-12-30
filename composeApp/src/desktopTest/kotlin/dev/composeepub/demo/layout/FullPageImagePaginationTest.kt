@@ -37,6 +37,61 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
+    fun 多看全屏声明封面按整纸保留比例决定悬浮且普通插图不变() {
+        val path = "OPS/plate.jpeg"
+        val flags = EpubSpineProperties(listOf("duokan-page-fullscreen"))
+        val paper = Rect(-20f, -50f, 380f, 750f)
+        fun page(size: IntSize, declared: Boolean = true): ReaderPage {
+            val paths = EpubResourcePaths(listOf(path), declaredCoverPath = path.takeIf { declared })
+            val book = svgTitlePage().copy(spineProperties = flags, resourcePaths = paths)
+            return paginateChapterWithImageMetadata(book, styleChapter(book), 360, 700, measurer,
+                checkCancellation = {}, paperBounds = paper, imageMetadataFor = { EpubImageMetadata(it, true, true, size) },
+                imageFor = { ImageBitmap(50, 100) }).single()
+        }
+        val floating = page(IntSize(561, 799))
+        assertTrue(floating.isStandaloneImage && !floating.isCssFullPageImage)
+        val rect = floating.images.single().bitmapDestination(ImageBitmap(50, 100), paper)
+        assertEquals(340f, rect.width, .01f)
+        assertEquals(340f * 799 / 561, rect.height, .01f)
+        assertEquals(paper.center, rect.center)
+        assertTrue(page(IntSize(50, 92)).isCssFullPageImage)
+        assertTrue(page(IntSize(46, 100)).isCssFullPageImage)
+        assertFalse(page(IntSize(50, 91)).isCssFullPageImage)
+        assertFalse(page(IntSize(45, 100)).isCssFullPageImage)
+        val illustration = page(IntSize(561, 799), declared = false)
+        assertTrue(illustration.fullPageArtwork && !illustration.isStandaloneImage)
+    }
+
+    @Test
+    fun 多看全屏封面优先窄版并在解码失败后重新判断原图() {
+        val original = "OPS/plate.jpeg"
+        val slim = "OPS/plate~slim.png"
+        val paths = EpubResourcePaths(listOf(original, slim), declaredCoverPath = original)
+        val book = svgTitlePage().copy(resourcePaths = paths,
+            spineProperties = EpubSpineProperties(listOf("duokan-page-fullscreen")))
+        val root = styleChapter(book)
+        val decision = assertNotNull(decideFullPageImage(book, root))
+        val paper = Rect(0f, 0f, 400f, 800f)
+        val variant = assertNotNull(fullscreenImageVariant(book, decision, original, IntSize(360, 700), paper))
+        val narrow = ImageBitmap(45, 100)
+        fun page(size: IntSize, decoded: ImageBitmap?) = paginateChapterWithImageMetadata(
+            book, root, 360, 700, measurer, checkCancellation = {}, paperBounds = paper,
+            fullscreenVariant = variant, imageMetadataFor = {
+                EpubImageMetadata(it, true, true, if (it == slim) IntSize(45, 100) else size)
+            }, imageFor = { if (it == slim) decoded else ImageBitmap(50, 100) },
+        ).single()
+        val chosen = page(IntSize(50, 100), narrow)
+        assertTrue(chosen.isCssFullPageImage)
+        val image = chosen.images.single()
+        assertEquals(slim, image.resourcePath)
+        assertEquals(400f / .45f, image.bitmapDestination(narrow, paper).height, .01f)
+        val fallback = page(IntSize(561, 799), null)
+        assertEquals(original, fallback.images.single().resourcePath)
+        assertTrue(fallback.isStandaloneImage && !fallback.isCssFullPageImage)
+        assertTrue(page(IntSize(50, 92), null).isCssFullPageImage)
+    }
+
+    @Test
     fun 章节文件名封面仅忽略阅读器注入的纯图段距() {
         val row = EpubElement("div", emptyMap(), listOf(img("900", src = "art.jpg")))
         val portrait = ImageBitmap(600, 900)

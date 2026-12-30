@@ -22,7 +22,7 @@ internal data class FullscreenImageVariant(
             val size = intrinsicSizeOf(path) ?: continue
             val ratio = size.width.toDouble() / size.height
             // 封面优先选择等比覆盖后保留画面最多的窄版，同分时保留原扩展名优先级。
-            val delta = if (declaredCover) 1.0 - minOf(ratio / targetAspectRatio, targetAspectRatio / ratio)
+            val delta = if (declaredCover) 1.0 - retainedFraction(ratio, targetAspectRatio)
                 else abs(ratio - targetAspectRatio)
             if (delta < distance) {
                 best = path
@@ -34,6 +34,13 @@ internal data class FullscreenImageVariant(
         return if (distance < abs(original.width.toDouble() / original.height - targetAspectRatio)) best else originalPath
     }
 }
+
+private fun retainedFraction(imageAspect: Double, pageAspect: Double): Double =
+    minOf(imageAspect / pageAspect, pageAspect / imageAspect)
+
+/** 多看全屏封面没有可用窄版时，原图至少保留 92% 才允许居中覆盖整纸。 */
+internal fun IntSize.canCoverPaper(pageAspect: Double): Boolean =
+    retainedFraction(width.toDouble() / height, pageAspect) >= 0.92
 
 internal fun IntSize.pageAspect(paper: Rect?) = if (paper != null && !paper.isEmpty) {
     paper.width.toDouble() / paper.height

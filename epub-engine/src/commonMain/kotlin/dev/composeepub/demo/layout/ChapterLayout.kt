@@ -208,19 +208,24 @@ internal suspend fun paginateChapterCooperatively(
                 null -> bitmap == null
             })
         val slimSelected = fullPageDecision.mode.standalone && variant != null && primary != null && preferred != variant.originalPath
-        val floating = fullPageDecision.mode == FullPageImageDecisionMode.FloatingCover && !slimSelected
         val standaloneSize = if (fullPageDecision.mode.standalone && bitmap != null) {
             val facts = if (slimSelected) imageMetadataFor(checkNotNull(resourcePath)) else originalFacts
             facts?.intrinsicSize ?: IntSize(bitmap.width, bitmap.height)
         } else null
         val accepted = !fullPageDecision.mode.standalone || standaloneSize != null &&
             (fullPageDecision.mode != FullPageImageDecisionMode.AutomaticVariant || slimSelected) &&
-            (!floating || fullPageDecision.acceptsCoverSize(standaloneSize, chapter))
+            (slimSelected || fullPageDecision.mode != FullPageImageDecisionMode.FloatingCover ||
+                fullPageDecision.acceptsCoverSize(standaloneSize, chapter))
         if (!fixedImageMissing && accepted) {
             val flags = chapter.spineProperties
             val display = when {
                 // 窄版按整纸居中等比覆盖，不沿用悬浮缩放，也不拉伸为纸面比例。
                 slimSelected -> fullPageDecision.copy(contain = false)
+                fullPageDecision.mode == FullPageImageDecisionMode.FullscreenCover -> {
+                    val aspect = IntSize(viewportWidth, viewportHeight).pageAspect(paperBounds)
+                    if (checkNotNull(standaloneSize).canCoverPaper(aspect)) fullPageDecision
+                    else fullPageDecision.copy(contain = true, mode = FullPageImageDecisionMode.FloatingCover)
+                }
                 fallback != null -> fullPageDecision.copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center)
                 variant != null && resourcePath != variant.originalPath &&
                     !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen -> fullPageDecision.copy(fill = true)
@@ -236,7 +241,8 @@ internal suspend fun paginateChapterCooperatively(
                 anchorOffset = 0, domPath = sourcePath, cfi = imageCfi, resourcePath = resourcePath,
                 rect = geometry.rect, bitmap = bitmap, drawRect = geometry.drawRect, drawMissingPlaceholder = false,
                 fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill,
-                    floating = floating, standaloneSize = standaloneSize),
+                    floating = display.mode == FullPageImageDecisionMode.FloatingCover && display.contain,
+                    standaloneSize = standaloneSize),
             )
             val page = chapter.artworkPage(styledRoot, IntSize(viewportWidth, viewportHeight), image)
             checkCancellation()
