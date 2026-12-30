@@ -304,13 +304,23 @@ internal class CssStyleComputer(
     private val inherited = parent.style
     private var backgroundLists: MutableMap<CssProperty, List<*>>? = null
     // 同一条字号声明分别沿父级的文字和容器字号继承，固定值在两条链上相同。
-    private val fontSize = resolveFontSize(baseFontSize, inherited.fontSize, chapterRootFont ?: baseFontSize)
     private val authorFont = parent.authorFont?.let { font ->
         val size = resolveFontSize(font.base, font.size, font.root)
         val root = if (chapterRootFont == null) size else font.root
         if (size == font.size && root == font.root) font else CssAuthorFont(font.base, root, size)
     }
+    // 单字宽的相对字号列用作者字号同时解析字形、em 列宽与行高，避免阅读字号放大整列。
+    private val fontSize = authorFont?.size?.takeIf { usesNarrowCellFont() }
+        ?: resolveFontSize(baseFontSize, inherited.fontSize, chapterRootFont ?: baseFontSize)
     private val rootFont = chapterRootFont ?: fontSize
+
+    private fun usesNarrowCellFont(): Boolean {
+        if (cascade.winner(Display)?.value != CssDisplay.TableCell) return false
+        val width = cascade.winner(Width)?.value as? CssMeasure ?: return false
+        if (width.unit != CssUnit.Em || width.value <= 0f || width.value > 1f) return false
+        val size = cascade.winner(FontSize)?.value as? CssMeasure ?: return false
+        return size.unit == CssUnit.Em || size.unit == CssUnit.Percent
+    }
 
     private fun CssMeasure.elementLength(): CssLength = length(fontSize, rootFont)
     private val direction = computed(Direction, inherited.direction, CssDirection.Ltr)

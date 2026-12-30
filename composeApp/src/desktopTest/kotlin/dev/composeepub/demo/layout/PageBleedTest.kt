@@ -50,6 +50,33 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 宽空格占位段落不挤下边框且保留显式换行和正文空格() {
+        val reader = CssReaderStyle(fontSize = 20f, paragraphSpacing = 10f)
+        val css = "div{width:80px;height:280px;border:1px solid;margin:8% auto 0}p{line-height:150%}"
+        fun top(prefix: String) = pages("$prefix<div><br/></div>", css, reader = reader).first().borders.single().rect.top
+        val spacer = "\u2003".repeat(8)
+        assertEquals(top(""), top("<p>$spacer</p>"), .01f)
+        assertTrue(top("<p><br/></p>") > top(""))
+        assertTrue(top("<p style='white-space:pre'>$spacer</p>") > top(""))
+        val text = "前\u2003后"
+        assertEquals(text, pages("<p>$text</p>", css, reader = reader).single().sourceText)
+    }
+
+    @Test
+    fun 窄列相对字号与列宽和行高沿用作者基准() {
+        val css = "table{margin:0 auto}td{font-size:.5em;width:1em;line-height:100%;padding:0}"
+        val body = "<table cellspacing='10'><tr><td>甲乙<br/><br/>丙</td></tr></table>"
+        for (size in listOf(16f, 20f, 24f)) {
+            val reader = CssReaderStyle(fontSize = size)
+            val page = pages(body, css, reader = reader).single()
+            assertEquals(4, page.tableLines.size)
+            for (line in page.tableLines) assertEquals(8f, line.rect.height, .01f)
+            val wider = pages(body, "$css td{width:5em}", reader = reader).single()
+            assertEquals(size / 2, wider.tableLines.first().rect.height, .01f)
+        }
+    }
+
+    @Test
     fun 强制分页后标题只延伸背景且保留空行和正文坐标() {
         val css = "div,h1,p{font-size:16px;line-height:24px}h1{margin:-40px auto 12px;width:32px;padding:32px 0 8px}"
         val title = "<h1>标题</h1><p>后文</p>"

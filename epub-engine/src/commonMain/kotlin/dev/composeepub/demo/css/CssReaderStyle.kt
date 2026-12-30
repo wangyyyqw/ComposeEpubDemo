@@ -32,7 +32,10 @@ internal class CssReaderScope(
 ) {
     private val css = authored.style
     private val imageRow = reader.paragraphSpacing != null && element.isImageRow()
-    private val spacing = reader.paragraphSpacing?.takeIf { css.display == CssDisplay.Block && (element.tag == "p" || imageRow) }
+    val wideSpaceOnly = element.isWideSpaceParagraph()
+    private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
+        css.display == CssDisplay.Block && (element.tag == "p" || imageRow)
+    }
     private val textWidth = if (css.display == CssDisplay.Block && css.width != null && authored.authorFont != null &&
         css.writingMode == CssWritingMode.HorizontalTb
     ) {
@@ -180,6 +183,21 @@ private fun StyledElement.isImageRow(): Boolean {
             if (child.style.display == CssDisplay.None) continue
             if (child.tag != "img" || child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None) return false
             found = true
+        }
+    }
+    return found
+}
+
+/** 只折叠整段的宽空格，保留正文间隔、不换行空格、显式换行和预排版文本。 */
+private fun StyledElement.isWideSpaceParagraph(): Boolean {
+    if (tag != "p" || style.display != CssDisplay.Block ||
+        style.whiteSpace != CssWhiteSpace.Normal && style.whiteSpace != CssWhiteSpace.NoWrap) return false
+    var found = false
+    for (child in children) {
+        if (child !is StyledText) return false
+        for (ch in child.text) when (ch) {
+            '\u2002', '\u2003', '\u3000' -> found = true
+            !in CSS_SPACE -> return false
         }
     }
     return found

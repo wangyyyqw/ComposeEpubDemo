@@ -647,7 +647,7 @@ private class ChapterStyler(
             !footnote && path in hiddenNotes -> text.style.copy(display = CssDisplay.None)
             else -> text.style
         }
-        return node.copy(style = style, children = children).resolveInlineFlex()
+        return node.copy(style = style, children = if (scope?.wideSpaceOnly == true) emptyList() else children).resolveInlineFlex()
     }
 
     private fun resolveReaderLineHeight(

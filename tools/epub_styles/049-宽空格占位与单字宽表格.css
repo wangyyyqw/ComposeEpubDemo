@@ -1,0 +1,78 @@
+/* 原书的 js 为内嵌字体。样书使用自制字体，保留作者的回退顺序。 */
+@font-face { font-family: "js"; src: url("Fonts/probe.ttf"); }
+
+body {
+  padding: 0%;
+  margin-top: 0%;
+  margin-bottom: 0%;
+  margin-left: 1%;
+  margin-right: 1%;
+  line-height: 150%;
+  text-align: justify;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+p {
+  text-align: justify;
+  text-indent: 2em;
+  text-justify: inter-ideograph;
+  line-height: 150%;
+  margin-right: 1%;
+  margin-left: 1%;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+div {
+  margin: 0px;
+  padding: 0px;
+  line-height: 130%;
+  text-align: center;
+  font-family: "zw";
+}
+
+p.id1 {
+  font-family: "js", "DK-SERIF", "serif", sans-serif;
+  text-align: center;
+  font-size: 1.0em;
+  text-indent: 0em;
+  duokan-text-indent: 0em;
+  margin: 0 auto 0.7em auto;
+}
+
+p.id2 {
+  font-family: "js", "DK-SONGTI", "宋体", "zw", sans-serif;
+  text-align: center;
+  font-size: 1.7em;
+  text-indent: 0em;
+  duokan-text-indent: 0em;
+  margin: 0 auto;
+}
+
+table {
+  font-family: "js", "宋体", "zw", sans-serif;
+  text-align: center;
+  margin: 0em auto;
+  border: 0;
+}
+
+td {
+  vertical-align: text-top;
+  width: 1em;
+  padding: 0px;
+  line-height: 100%;
+  font-size: 0.5em;
+}
+
+div.id1 {
+  background-color: #fff;
+  margin: -225px auto 0 auto;
+  padding: 0 0 1em 0;
+}
+
+div.id2 {
+  border: 1px solid #000;
+  width: 80px;
+  height: 280px;
+  margin: 8% auto 0 auto;
+  text-align: center;
+}
