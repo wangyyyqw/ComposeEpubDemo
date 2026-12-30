@@ -1,0 +1,14 @@
+/* 原书使用 images/cover~slim.png，样书复用 005 的同宽高比自制图。 */
+.cover {
+  background-image: url("../005/Images/cover~slim.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: white;
+  text-align: center;
+}

@@ -92,7 +92,7 @@ class StyleBookTest(unittest.TestCase):
             self.assertIn(href, archive.read(NAV).decode())
 
     def test_only_explicit_spine_properties(self):
-        self.assertEqual(47, build(self.book))
+        self.assertEqual(48, build(self.book))
         with ZipFile(self.book) as archive:
             opf = ElementTree.fromstring(archive.read(OPF))
             flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")

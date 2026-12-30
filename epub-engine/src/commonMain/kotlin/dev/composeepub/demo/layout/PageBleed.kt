@@ -13,6 +13,11 @@ internal val noBleed = defaultBleed
 internal val allEdges = CssBleed(left = true, right = true, top = true, bottom = true)
 internal val bannerEdges = CssBleed(left = true, right = true, top = true)
 
+/** 仅扩大完整背景的绘制区域，正文、命中和边框继续使用原始盒。 */
+internal fun PageBand.fillsViewport(rect: Rect, width: Int, height: Int): Boolean =
+    backgroundImage != null && margin.left.resolve(width.toFloat()) == 0f && margin.right.resolve(width.toFloat()) == 0f &&
+        abs(rect.left) < .01f && abs(rect.top) < .01f && abs(rect.right - width) < .01f && abs(rect.bottom - height) < .01f
+
 private val PageBand.hasPlainBackdrop: Boolean
     get() = color?.alpha == 1f && gradient == null && backgroundImage == null && backgroundBox == null &&
         borderImage == null && (border == null || border.horizontal + border.vertical == 0f) &&

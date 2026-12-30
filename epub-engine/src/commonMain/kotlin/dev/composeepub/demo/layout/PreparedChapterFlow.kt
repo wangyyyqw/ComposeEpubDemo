@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.TextLayoutResult
+import dev.composeepub.demo.css.CssBackgroundSize
 import dev.composeepub.demo.css.CssBoxDecorationBreak
 import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDirection
@@ -264,6 +265,8 @@ internal class PreparedChapterFlow(
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     strictHeight: Boolean = false,
 ) {
+    private val soleBodyChild = root.documentBody()?.children?.asSequence()
+        ?.filterNot { it is StyledText && it.text.isBlank() }?.singleOrNull() as? StyledElement
     private val verticalBody = layoutContract == ChapterLayoutContract.FrozenPublication &&
         root.documentBody()?.style?.writingMode == CssWritingMode.VerticalRl
     private val preflight = inspectFlow(root, checkCancellation)
@@ -318,9 +321,26 @@ internal class PreparedChapterFlow(
         }
         if (capture) {
             val events = captures.removeAt(captures.lastIndex)
+            if (box.node === soleBodyChild) box.band.pageBackgroundCandidate = isPageBackground(box, events)
             markDeclaredParagraph(box, events)
             emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid,
                 box.node.tag == "figure"))
+        }
+    }
+
+    /** 独立背景必须只有一个排版块，实际是否占满版心由分页后的边框盒决定。 */
+    private fun isPageBackground(box: PreparedBox, events: List<PreparedEvent>): Boolean {
+        val style = box.node.style
+        if (style.height == null || style.backgroundImageUrl == null || style.backgroundSize != CssBackgroundSize.Cover ||
+            style.float != CssFloat.None || style.position == CssPosition.Absolute || style.position == CssPosition.Fixed ||
+            style.hasBorderRadius || style.transforms.isNotEmpty() || style.clipPath != null || style.hasDeclaredBleed ||
+            box.marginTop != 0f || box.marginBottom != 0f || box.hasBlockChild
+        ) return false
+        if (events.size != 5 || events[1] !is PreparedBegin || events[3] !is PreparedEnd) return false
+        return when (events[2]) {
+            is PreparedParagraph -> true
+            is PreparedTable -> style.display == CssDisplay.Flex
+            else -> false
         }
     }
 

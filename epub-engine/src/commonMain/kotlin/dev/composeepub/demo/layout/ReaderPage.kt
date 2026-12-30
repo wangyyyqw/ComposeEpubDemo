@@ -103,6 +103,8 @@ class ReaderPage internal constructor(
     val fullPageArtwork = images.any { it.fullPagePaint != null }
     /** 独立单图和悬浮封面共用整张纸，普通页及显式窗口适配保留阅读器边距。 */
     val isStandaloneImage: Boolean get() = images.singleOrNull()?.fullPagePaint?.standaloneSize != null
+    /** 单个背景盒铺满纸面时沿用正文布局，隐藏阅读器角标。 */
+    val isStandaloneBackground = backgrounds.any { it.standalone }
     val isCssFullPageImage: Boolean get() = isStandaloneImage && images.single().fullPagePaint?.floating != true
 
     internal var excludedPointerPaths: Set<List<Int>> = emptySet()
@@ -490,6 +492,7 @@ internal data class ReaderBackground(
     val inlineMetrics: InlineBackgroundMetrics? = null,
     /** 行内背景所属文字行的绘制序；前景阶段按它插在本行文字之前。 */
     val inlineOrder: Int? = null,
+    val standalone: Boolean = false,
 )
 
 internal fun CssMixBlendMode.toPaintBlendMode(): BlendMode = when (this) {

@@ -884,20 +884,28 @@ class PageBleedTest {
     }
 
     @Test
-    fun 普通容器背景不因独占页面而出血() {
+    fun 独立整页背景覆盖纸面但普通容器保留版心裁剪() {
         val content = "<div><h1>TEXT</h1></div>"
-        val cover = "div{display:flex;align-items:center;justify-content:center;height:100vh;" +
+        val cover = "div{display:flex;align-items:center;justify-content:center;height:100vh;color:white;" +
             "background:url(banner.png) center/cover no-repeat}"
         val page = pages(content, cover).single()
-        assertFalse(page.hasBleed)
-        assertFalse(pages(content, "$cover div{margin:0 auto}").single().hasBleed)
+        assertEquals(allEdges, page.backgrounds.single().bleed)
+        assertEquals(page.contentBounds, page.backgrounds.single().rect)
+        assertTrue(page.isStandaloneBackground)
         assertFalse(page.fullPageArtwork)
         val line = page.tableLines.single()
         assertNotNull(page.hitTest(line.rect.center, index))
+        assertEquals(page.contentBounds.center.x, line.rect.center.x, .5f)
+        assertEquals(page.contentBounds.center.y, line.rect.center.y, .5f)
         pixels(page) { color ->
-            for (x in listOf(1, 238)) for (y in listOf(1, 398)) assertEquals(Color.White, color(x, y))
+            assertTrue((170..240).any { y -> (60..180).any { x -> color(x, y) == Color.White } })
+            for (x in listOf(1, 238)) for (y in listOf(1, 398)) assertEquals(Color.Green, color(x, y))
         }
-        for (extra in listOf("width:80%", "height:120px", "border-radius:12px", "height:200vh")) {
+        assertTrue(pages(content, "$cover div{margin:0 auto}").single().isStandaloneBackground)
+        assertFalse(pages("$content<p>后文</p>", cover).first().hasBleed)
+        assertFalse(pages("<section>$content</section>", cover).first().hasBleed)
+        for (extra in listOf("width:80%", "height:120px", "border-radius:12px", "height:200vh",
+            "background-size:contain", "transform:translateX(1px)", "margin:1px", "clip-path:inset(5%)")) {
             val cards = pages(content, "$cover div{$extra}")
             assertTrue(cards.none { it.hasBleed }, extra)
         }

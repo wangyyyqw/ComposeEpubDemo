@@ -65,8 +65,8 @@ internal class PageBand(
     val zIndex: Int = 0,
     val overflow: CssOverflow = CssOverflow.Visible,
     val relativeOffset: Offset = Offset.Zero,
-    /** 仅约束背景绘制；正文盒铺满视口时背景覆盖整纸，边框和图片仍沿用 [bleed]。 */
 ) {
+    var pageBackgroundCandidate = false
     val clipOverflow get() = overflow != CssOverflow.Visible
     var container: RetainedContainer? = null
     var stretchBorders: List<CssStyle> = emptyList()
@@ -2386,6 +2386,8 @@ internal class PageComposer(
                 val base = band.rect(range)
                 val shift = relative.of(band.ownerGroupId)
                 val clone = band.container?.clone == true
+                val standalone = band.pageBackgroundCandidate && range.starts && range.ends &&
+                    fixed.isEmpty() && draft.positioned.isEmpty() && band.fillsViewport(base.translate(shift), width, height)
                 val bleed = range.bannerBleed?.takeIf { range.starts && range.ends } ?: band.decorationBleed(base, width)
                 ReaderBackground(
                     band.color, base.translate(shift),
@@ -2393,7 +2395,12 @@ internal class PageComposer(
                     band.ownerGroupId, range.order, band.mixBlendMode,
                     scrollRects[band]?.translate(shift),
                     backgroundBox = band.backgroundBox?.slice(range.starts || clone, range.ends || clone),
-                    bleed = if (range.starts && band === draft.headingBackdrop) bleed.copy(top = true) else bleed,
+                    standalone = standalone,
+                    bleed = when {
+                        standalone -> allEdges
+                        range.starts && band === draft.headingBackdrop -> bleed.copy(top = true)
+                        else -> bleed
+                    },
                     marginEdges = band.marginEdges(base, width),
                 )
             }
