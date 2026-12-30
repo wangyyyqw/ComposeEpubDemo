@@ -116,7 +116,7 @@ internal fun StyledElement.matchesDeclaredCover(chapter: EpubChapter): Boolean =
 
 /** 只沿唯一可见内容向下查找，遇到混排、生成内容或交互元素立即保留原文流。 */
 private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: Int): FullPageImageDecision? {
-    val fileCover = chapter.path.substringAfterLast('/').substringBeforeLast('.').isCoverLabel()
+    var coverHint = chapter.path.substringAfterLast('/').substringBeforeLast('.').isCoverLabel()
     var node = this
     var heading: StyledElement? = null
     var simple = true
@@ -128,8 +128,11 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: I
             whiteCanvas = true
             node = node.copy(style = node.style.copy(backgroundColor = null))
         }
+        val child = node.onlyVisibleChild() ?: return null
+        // 首章封面语义来自图片本身，需在检查外层纯图行的阅读段距前确认。
+        if (child.tag == "img" && child.isFirstCover(chapter.spineIndex)) coverHint = true
         val authoredMargin = node.style.authoredImageRowMargin
-        if (fileCover && authoredMargin != null) node = node.copy(style = node.style.copy(margin = authoredMargin))
+        if (coverHint && authoredMargin != null) node = node.copy(style = node.style.copy(margin = authoredMargin))
         if (!node.isPlainImageContainer()) return null
         if (node.tag in HEADINGS) {
             if (heading != null) return null
@@ -138,15 +141,15 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: I
         marked = marked || node.isMarkedCover()
         simple = simple && node.tag in coverContainers && node.style.position == CssPosition.Static &&
             node.style.writingMode == CssWritingMode.HorizontalTb
-        node = node.onlyVisibleChild() ?: return null
+        node = child
     }
     val bounded = node.style.maxWidth == fullSize && node.style.maxHeight == fullSize
-    if (whiteCanvas && !bounded && !fileCover) return null
-    val boundedCover = bounded && (fileCover || marked || node.isMarkedCover() || node.attributes["alt"].isCoverLabel() ||
+    if (whiteCanvas && !bounded && !coverHint) return null
+    val boundedCover = bounded && (coverHint || marked || node.isMarkedCover() || node.attributes["alt"].isCoverLabel() ||
         node.matchesDeclaredCover(chapter))
     if (node.style.position != CssPosition.Static || !node.allowsFullPageImage(boundedCover)) return null
-    val headingCover = heading != null && (node.isFirstCover(chapter.spineIndex) || heading.isMarkedCover())
-    val cover = simple && (fileCover || boundedCover || headingCover) && node.allowsCoverSize(viewportWidth)
+    val headingCover = heading?.isMarkedCover() == true
+    val cover = simple && (coverHint || boundedCover || headingCover) && node.allowsCoverSize(viewportWidth)
     return node.standaloneHtmlImage(chapter, heading, cover, allowVariant = simple && !boundedCover)
 }
 

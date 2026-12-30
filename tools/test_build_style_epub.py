@@ -109,8 +109,20 @@ class StyleBookTest(unittest.TestCase):
             image = root.find(".//{*}svg/{*}img")
             self.assertEqual(f"../{cover}", image.get("src"))
 
+    def test_first_spine_cover_uses_alt_and_independent_image(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            self.assertEqual("ch054", opf.find(".//{*}itemref").get("idref"))
+            href = opf.find(".//{*}item[@id='ch054']").get("href")
+            root = ElementTree.fromstring(archive.read(f"EPUB/{href}"))
+            image = root.find(".//{*}img")
+            self.assertEqual("封面", image.get("alt"))
+            self.assertEqual("../016/Images/sunrise.png", image.get("src"))
+            self.assertIn("EPUB/016/Images/sunrise.png", archive.namelist())
+
     def test_only_explicit_spine_properties(self):
-        self.assertEqual(53, build(self.book))
+        self.assertEqual(54, build(self.book))
         with ZipFile(self.book) as archive:
             opf = ElementTree.fromstring(archive.read(OPF))
             flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")

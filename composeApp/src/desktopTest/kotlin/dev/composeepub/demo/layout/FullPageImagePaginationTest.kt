@@ -37,6 +37,38 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
+    fun 首章封面替代文字允许普通块和Flex包裹低分辨率竖图() {
+        val portrait = ImageBitmap(428, 571)
+        val paper = Rect(-10f, -83f, 710f, 1517f)
+        val paths = EpubResourcePaths(listOf("OPS/reader.jpg", "OPS/shelf.jpg"), declaredCoverPath = "OPS/shelf.jpg")
+        val reader = CssReaderStyle(fontSize = 20f, paragraphSpacing = 10f)
+        fun page(display: String, alt: String = "封面", index: Int = 0, extra: String = ""): ReaderPage {
+            val art = EpubElement("img", mapOf("src" to "reader.jpg", "alt" to alt), emptyList())
+            val row = EpubElement("div", emptyMap(), listOf(art))
+            val section = EpubElement("section", emptyMap(), listOf(row))
+            val script = EpubElement("script", mapOf("src" to "common.js"), emptyList())
+            val css = "img { display:inline } div { display:$display; justify-content:center } $extra"
+            val book = chapter(listOf(section, script), stylesheet = css).copy(spineIndex = index, resourcePaths = paths)
+            val root = prepareChapterStyles(book, readerStyle = reader).root
+            return paginateChapter(book, root, 364, 713, measurer, imageFor = { portrait }).first()
+        }
+        for (display in listOf("block", "flex")) {
+            val cover = page(display)
+            assertTrue(cover.isStandaloneImage && !cover.isCssFullPageImage, display)
+            val image = cover.images.single()
+            assertEquals("OPS/reader.jpg", image.resourcePath)
+            val rect = image.bitmapDestination(portrait, paper)
+            assertEquals(paper.center, rect.center)
+            assertEquals(612f, rect.width, .01f)
+            assertEquals(612f * 571 / 428, rect.height, .01f)
+            assertFalse(page(display, alt = "插图").fullPageArtwork)
+            assertFalse(page(display, index = 1).fullPageArtwork)
+            assertFalse(page(display, extra = "div { margin-top:10px }").fullPageArtwork)
+            assertFalse(page(display, extra = "img { width:40% }").fullPageArtwork)
+        }
+    }
+
+    @Test
     fun 多看全屏声明封面按整纸保留比例决定悬浮且普通插图不变() {
         val path = "OPS/plate.jpeg"
         val flags = EpubSpineProperties(listOf("duokan-page-fullscreen"))

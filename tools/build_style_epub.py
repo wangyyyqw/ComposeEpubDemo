@@ -33,7 +33,8 @@ def chapters(directory):
     if GUIDE not in names:
         raise ValueError(f"{directory} 缺少 {GUIDE}")
     seen = set()
-    for name in sorted(names):
+    # 首章替代文字样例只有放在书脊首位才能验证，其他章节仍按编号排序。
+    for name in sorted(names, key=lambda item: (item != "054-首章独立图片封面", item)):
         if not re.fullmatch(r"[0-9]{3}-.+", name):
             raise ValueError(f"{name} 应使用三位编号和标题，如 001-标题")
         number = name[:3]

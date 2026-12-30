@@ -1,0 +1,9 @@
+body {
+  line-height: 1.8;
+  font-size: 16px;
+}
+
+.custom-cover {
+  display: flex;
+  justify-content: center;
+}
