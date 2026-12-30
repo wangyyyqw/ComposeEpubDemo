@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.glyphColor
 import dev.composeepub.demo.css.glyphFill
+import dev.composeepub.demo.css.CSS_SPACE
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
@@ -1634,7 +1635,8 @@ internal fun TextLayoutResult.lineRect(
     usePlaceholders: Boolean,
 ): Rect {
     var start = getLineStart(index)
-    var end = getLineEnd(index, visibleEnd = true)
+    // 居中测量只折叠 CSS 空白，保留行内盒两侧的不换行空格和全角空格。
+    var end = getLineEnd(index, visibleEnd = !trimWhitespace)
     if (usePlaceholders) {
         // 纯占位行或行尾占位对象可能落在 visibleEnd 之外，但仍是该行的真实内容宽度。
         val limit = if (index + 1 < lineCount) getLineStart(index + 1) else layoutInput.text.length
@@ -1642,11 +1644,11 @@ internal fun TextLayoutResult.lineRect(
             if (placeholder.start >= start && placeholder.start < limit) end = maxOf(end, placeholder.end)
         }
     }
-    while (trimWhitespace && start < end && layoutInput.text[start].isWhitespace()) {
+    while (trimWhitespace && start < end && layoutInput.text[start] in CSS_SPACE) {
         checkCancellation()
         start++
     }
-    while (trimWhitespace && end > start && layoutInput.text[end - 1].isWhitespace()) {
+    while (trimWhitespace && end > start && layoutInput.text[end - 1] in CSS_SPACE) {
         checkCancellation()
         end--
     }

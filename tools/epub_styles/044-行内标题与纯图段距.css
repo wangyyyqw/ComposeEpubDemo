@@ -1,0 +1,70 @@
+/* 原书 cc 引用 ../Fonts/cc.ttf，背景为 ../024/Images/lake.png。样书复用自制字体、湖景及图框。 */
+@font-face { font-family: "cc"; src: url("Fonts/probe.ttf"); }
+
+body {
+    padding: 0%;
+    margin-top: 0%;
+    margin-bottom: 0%;
+    margin-left: 1%;
+    margin-right: 1%;
+    line-height: 130%;
+    text-align: justify;
+    font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+div {
+    margin: 0px;
+    padding: 0px;
+    line-height: 130%;
+    text-align: center;
+    font-family: "zw";
+}
+
+body.bookcoverA1 {
+    background: #fff no-repeat center;
+    background-size: cover;
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+    background-position: bottom center;
+    background-image: url(../024/Images/lake.png);
+}
+
+div.bookcoverdA1 {
+    font-family: "cc","黑体", sans-serif;
+    font-size: 105%;
+    text-indent: 0em;
+    text-align: center;
+    color: #fff;
+    margin: 1em auto 0 auto;
+    padding-bottom: 5px;
+    border-bottom: 1px solid #000000;
+    width: 10em;
+}
+
+div.bookcoverdA1 b {
+    background-color: #f47920;
+    padding: 3px 3px 1px 3px;
+    font-weight: bold;
+}
+
+div.bookcoverdA2 {
+    font-family: "cc","黑体", sans-serif;
+    text-indent: 1em;
+    text-align: center;
+    font-size: 0.80em;
+    color: #000000;
+}
+
+div.bookcoverdA3 {
+    text-indent: 0em;
+    text-align: center;
+}
+
+div.bookcoverdA4 {
+    text-align: center;
+}
+
+img.bookcoveriA1 {
+    width: 40%;
+    margin: 3px;
+}

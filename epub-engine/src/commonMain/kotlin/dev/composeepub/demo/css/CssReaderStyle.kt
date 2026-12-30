@@ -31,7 +31,14 @@ internal class CssReaderScope(
     private val reader: CssReaderStyle,
 ) {
     private val css = authored.style
-    private val spacing = reader.paragraphSpacing?.takeIf { element.tag == "p" && css.display == CssDisplay.Block }
+    private val imageRow = reader.paragraphSpacing != null && element.isImageRow()
+    private val spacing = reader.paragraphSpacing?.takeIf { css.display == CssDisplay.Block && (element.tag == "p" || imageRow) }
+    private val textWidth = if (css.display == CssDisplay.Block && css.width != null && authored.authorFont != null &&
+        css.writingMode == CssWritingMode.HorizontalTb
+    ) {
+        val width = cascade.unscaledWinner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure
+        width?.takeIf { it.unit == CssUnit.Em && element.hasInlineTextOnly() }
+    } else null
     private val marginFont = authored.authorFont?.takeIf { element.isEmptyTextBlock() }
     private val lineDeclaration = cascade.unscaledWinner(CssProperty.LineHeight)
     private val localLineHeight = authored.localReaderLineHeight(lineDeclaration)
@@ -72,7 +79,8 @@ internal class CssReaderScope(
         val margin = readerMargins()
         val size = readingSize ?: css.fontSize
         val indent = if (size == css.fontSize) css.textIndentLength else readerIndent(size)
-        val resolved = css.copy(margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
+        val resolved = css.copy(width = textWidth?.length(size, 0f) ?: css.width,
+            margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
             fontSize = size, textIndentLength = indent, textIndent = if (indent.unit == CssLengthUnit.Px) indent.value else 0f,
             relativeFontSizePx = relativeSizePx.takeIf { size == css.fontSize },
             scaledVerticalMargins = if (margin == css.margin) verticalMargins() else null,
@@ -95,8 +103,12 @@ internal class CssReaderScope(
         fun side(index: Int, current: CssLength): CssLength {
             val physical = READER_PHYSICAL_MARGINS[index]
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
-            if (spacing != null && (index == 0 || index == 2) && !cascade.hasAuthorWinner(physical, logical)) {
-                return CssLength(spacing)
+            if (spacing != null && (index == 0 || index == 2)) {
+                // 纯图行允许阅读段距覆盖通用清零，局部声明和重要声明仍逐侧生效。
+                val reset = imageRow && current == CssLength(0f) &&
+                    !cascade.hasScopedWinner(physical) && !cascade.hasScopedWinner(logical) &&
+                    cascade.unscaledWinner(physical, logical)?.important != true
+                if (reset || !cascade.hasAuthorWinner(physical, logical)) return CssLength(spacing)
             }
             // 空文本块只占用原书的盒间距。百分比仍留给包含块，auto 和继承值沿用级联结果。
             val font = marginFont ?: return current
@@ -141,6 +153,37 @@ internal fun CssStyle.isSmallRelativeTo(parent: CssStyle): Boolean = fontSize < 
 
 private val PROSE_BASES = setOf("html", "body", "p")
 private val NON_PROSE_CONTAINERS = setOf("pre", "code", "nav", "figure", "figcaption", "header", "footer", "aside")
+
+/** 文字块的 em 宽度跟随实际字号，包裹块级内容和插图的外框沿用书内尺寸。 */
+private fun StyledElement.hasInlineTextOnly(): Boolean {
+    var text = false
+    for (child in children) when (child) {
+        is StyledText -> if (child.text.isNotBlank()) text = true
+        is StyledElement -> {
+            if (child.style.display == CssDisplay.None) continue
+            if (child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None) return false
+            if (child.tag == "br") continue
+            if (!child.hasInlineTextOnly()) return false
+            text = true
+        }
+    }
+    return text
+}
+
+private fun StyledElement.isImageRow(): Boolean {
+    if (tag != "div" && tag != "p" || style.display != CssDisplay.Block ||
+        style.float != CssFloat.None || style.whiteSpace != CssWhiteSpace.Normal) return false
+    var found = false
+    for (child in children) when (child) {
+        is StyledText -> if (child.text.any { it !in CSS_SPACE }) return false
+        is StyledElement -> {
+            if (child.style.display == CssDisplay.None) continue
+            if (child.tag != "img" || child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None) return false
+            found = true
+        }
+    }
+    return found
+}
 
 /** 只覆盖普通文本块，外层容器、居中标题和纯图片段落不参与正文排版。 */
 private fun StyledElement.isProseBlock(): Boolean {
