@@ -1,0 +1,20 @@
+h1.post {
+    font-family: "DK-HEITI","ht","黑体","zw",sans-serif;
+    font-size: 1em;
+    width: 1.1em;
+    text-align: center;
+    margin: -5.5em auto 2em auto;
+    padding: 5em 0.1em 4em 0.1em;
+    color: #fff;
+    background-color: #000;
+}
+
+.ps {
+
+    font-family: "DK-FANGSONG",仿宋,"fs","fangsong",sans-serif;
+    text-align: justify;
+    text-indent: 2em;
+    line-height: 130%;
+    margin-right: 1%;
+    margin-left: 1%;
+}

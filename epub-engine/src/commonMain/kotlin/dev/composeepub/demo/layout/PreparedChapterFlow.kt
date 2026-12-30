@@ -163,7 +163,7 @@ private class PreparedMargin(val value: Float) : PreparedEvent {
 }
 
 private class PreparedBreak : PreparedEvent {
-    override fun consume(pages: PageComposer) = pages.breakPage()
+    override fun consume(pages: PageComposer) = pages.breakPage(forced = true)
 }
 
 private class PreparedClear(val clear: CssClear) : PreparedEvent {

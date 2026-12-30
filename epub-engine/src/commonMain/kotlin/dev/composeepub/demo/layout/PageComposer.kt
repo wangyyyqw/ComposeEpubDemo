@@ -242,6 +242,7 @@ internal class PageComposer(
     fun beginBlock(box: PreparedBox) {
         checkCancellation()
         check(fitPolicy != ChapterFitPolicy.Pending)
+        if (draft.forcedStart && extendsPastPageSpacer(box)) draft.headingBackdrop = box.band
         val startLeading = leading + pendingMargin
         if (!publicationSpecialAxis && box.insetTop > 0f) {
             leading += pendingMargin + box.insetTop
@@ -256,6 +257,19 @@ internal class PageComposer(
         box.band.ownerGroupId = box.band.effectGroupId ?: parentGroup
         val start = if (publicationSpecialAxis) position + publicationPendingTop() + box.insetTop else position
         activeBands += ActiveBand(box, start, startLeading, pendingTop = publicationSpecialAxis)
+    }
+
+    /** 强制分页后的空行照常占位。标题负外边距同时覆盖空行和上内边距时，仅延伸首片底色。 */
+    private fun extendsPastPageSpacer(box: PreparedBox): Boolean {
+        if (box.marginTop >= 0f || box.node.tag !in HEADINGS || (box.band.color?.alpha ?: 0f) == 0f) return false
+        val style = box.node.style
+        if (style.float != CssFloat.None || style.position == CssPosition.Absolute || style.position == CssPosition.Fixed ||
+            draft.images.isNotEmpty() || draft.hasFloats || draft.tableLines.isNotEmpty() || draft.galleries.isNotEmpty()
+        ) return false
+        val line = draft.lines.singleOrNull() ?: return false
+        if (!line.hardBreak || draft.sourceText.isNotBlank()) return false
+        val padding = box.insetTop - style.border.top.effectiveWidth
+        return padding > 0f && -box.marginTop >= padding && -box.marginTop >= used + leading + positiveMargin
     }
 
     private fun stickyTopInset(box: PreparedBox): Float? {
@@ -1970,9 +1984,10 @@ internal class PageComposer(
         }
     }
 
-    fun breakPage() {
+    fun breakPage(forced: Boolean = false) {
         checkCancellation()
         if (draft.hasContent || draft.positioned.isNotEmpty()) writePage()
+        draft.forcedStart = forced
         clearMargin()
         publishStable()
     }
@@ -2371,14 +2386,14 @@ internal class PageComposer(
                 val base = band.rect(range)
                 val shift = relative.of(band.ownerGroupId)
                 val clone = band.container?.clone == true
+                val bleed = range.bannerBleed?.takeIf { range.starts && range.ends } ?: band.decorationBleed(base, width)
                 ReaderBackground(
                     band.color, base.translate(shift),
                     band.gradient, band.backgroundImage,
                     band.ownerGroupId, range.order, band.mixBlendMode,
                     scrollRects[band]?.translate(shift),
                     backgroundBox = band.backgroundBox?.slice(range.starts || clone, range.ends || clone),
-                    bleed = range.bannerBleed?.takeIf { range.starts && range.ends }
-                        ?: band.decorationBleed(base, width),
+                    bleed = if (range.starts && band === draft.headingBackdrop) bleed.copy(top = true) else bleed,
                     marginEdges = band.marginEdges(base, width),
                 )
             }
@@ -2511,6 +2526,8 @@ private class PageDraft(val firstOffset: Int) {
         (continuations.lastOrNull()?.deferred ?: sourceText).append(text)
     }
 
+    var forcedStart = false
+    var headingBackdrop: PageBand? = null
     var keepOpeningMargin = false
     var trimBaseline: LinePaintBaseline? = null
     val sourceText = StringBuilder()
@@ -2568,6 +2585,8 @@ private class PageDraft(val firstOffset: Int) {
 
     fun copy() = PageDraft(firstOffset).also { result ->
         result.continuations = continuations.map { it.snapshot() }
+        result.forcedStart = forcedStart
+        result.headingBackdrop = headingBackdrop
         result.keepOpeningMargin = keepOpeningMargin
         result.verticalWidth = verticalWidth
         result.positioned.addAll(positioned)

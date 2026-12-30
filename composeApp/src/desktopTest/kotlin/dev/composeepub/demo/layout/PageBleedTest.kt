@@ -50,6 +50,33 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 强制分页后标题只延伸背景且保留空行和正文坐标() {
+        val css = "div,h1,p{font-size:16px;line-height:24px}h1{margin:-40px auto 12px;width:32px;padding:32px 0 8px}"
+        val title = "<h1>标题</h1><p>后文</p>"
+        val spacer = "<div><br/></div>"
+        val body = "<p style='page-break-after:always'>前文</p>$spacer$title"
+        val black = "$css h1{background:black}"
+        val control = pages(body, css)
+        val result = pages(body, black)
+        assertEquals(2, result.size)
+        assertEquals(control.map { it.flowExtent }, result.map { it.flowExtent })
+        val page = result.last()
+        assertEquals(control.last().lines.map { it.rect }, page.lines.map { it.rect })
+        assertEquals(24f, page.lines.first().rect.height, .01f)
+        assertTrue(page.backgrounds.single().bleed.top)
+        pixels(page) { color ->
+            assertEquals(Color.Black, color(120, 0))
+            assertEquals(Color.White, color(90, 0))
+        }
+        val before = "<p>前文</p><div style='break-before:page'><br/></div>"
+        assertTrue(pages(before + title, black).last().backgrounds.single().bleed.top)
+        assertFalse(pages(spacer + title, black).first().backgrounds.single().bleed.top)
+        assertFalse(pages(body.replace("<br/>", "文字"), black).last().backgrounds.single().bleed.top)
+        assertFalse(pages(body, "$black h1{margin-top:-30px}").last().backgrounds.single().bleed.top)
+        assertFalse(pages(body, "$black h1{padding-top:0}").last().backgrounds.single().bleed.top)
+    }
+
+    @Test
     fun 章首透明出血图带出纯色底且引文仍在版心() {
         val body = """<section><div style="background-color:#D0CAE9">
             <p class="bleed-pic"><img src="banner.png" alt=""
