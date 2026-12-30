@@ -276,6 +276,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 059 | 宽空格装饰与短文本外框 · [CSS](tools/epub_styles/059-宽空格装饰与短文本外框.css) · [HTML](tools/epub_styles/059-宽空格装饰与短文本外框.html) | 364×713 版心、20px 字号和 1.6 倍行高下，红色圆角块高 37.8px，与白色标题重叠。黑白条目内容宽 320px，左内距 14px，含边框宽 340px。第一页 9 条，下一页 1 条，星空背景等比覆盖。 |
 | 060 | 左全屏分卷封面 · [CSS](tools/epub_styles/060-左全屏分卷封面.css) · [HTML](tools/epub_styles/060-左全屏分卷封面.html) · [书脊](tools/epub_styles/060-左全屏分卷封面.properties) | 原书 nm001.html 的独立图片带有 alt="cover"，未匹配 OPF 主封面。样书复用 006 的自制图，无窄版，360×800 纸面显示 85% 悬浮封面，隐藏阅读状态栏。 |
 | 061 | 右全屏分卷封面与窄版 · [CSS](tools/epub_styles/061-右全屏分卷封面与窄版.css) · [HTML](tools/epub_styles/061-右全屏分卷封面与窄版.html) · [书脊](tools/epub_styles/061-右全屏分卷封面与窄版.properties) | 右侧全屏对照。复用 042 的自制原图及同名窄版，优先用窄版等比居中覆盖，隐藏阅读状态栏。 |
+| 062 | 多行标题与行内装饰 · [CSS](tools/epub_styles/062-多行标题与行内装饰.css) · [HTML](tools/epub_styles/062-多行标题与行内装饰.html) | 原书 fm001.xhtml。标题继承 130% 行高，字号 150%，换行后的红底带 2px 上下内边距。按相邻自然字框、内边距及边框的重叠量补足行距，首行基线不随第二行装饰移动。保留外框 30% 上边距、25% 左边距、右侧出血与圆角，固定背景等比覆盖。样书复用 059 星空图和自制测试字体。 |
 
 ### 回归与对照采集
 

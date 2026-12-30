@@ -1053,6 +1053,10 @@ internal class CssStyleComputer(
         val measure = declaration?.value as? CssMeasure ?: return null
         return when (property) {
             TextIndent, VerticalAlign, TextUnderlineOffset -> measure.elementLength()
+            // 普通标题外框的纵向留白按作者字号解算，标题文字仍使用阅读字号。
+            PaddingTop, PaddingBottom -> if (cascade.role == CssBoxRole.HeadingFrame && !axes.vertical &&
+                display == CssDisplay.Block && authorFont != null && computed(FloatFlow, CssFloat.None, CssFloat.None) == CssFloat.None
+            ) measure.length(authorFont.size, authorFont.root) else measure.length(boxFont, boxRoot)
             else -> measure.length(boxFont, boxRoot)
         }
     }

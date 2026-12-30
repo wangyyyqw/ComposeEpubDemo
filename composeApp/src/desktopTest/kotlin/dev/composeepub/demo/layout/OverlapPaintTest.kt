@@ -76,7 +76,36 @@ class OverlapPaintTest {
     }
 
     @Test
-    fun `后一行行内红底按文档序覆盖前一行文字底部`() {
+    fun `阅读字号覆盖后标题外框保留作者纵向内边距与百分比外边距`() {
+        val page = pages("<div><h1>甲</h1></div>",
+            "div{margin:25% 0 0;padding:1em 0;background:blue}h1{font-size:150%;line-height:36px}",
+            CssReaderStyle(fontSize = 20f)).single()
+        val frame = page.backgrounds.single().rect
+        assertEquals(54f, frame.top, .01f)
+        assertEquals(16f, page.lines.single().rect.top - frame.top, .01f)
+        assertEquals(30f, page.lines.single().textLayout.layoutInput.style.fontSize.value)
+    }
+
+    @Test
+    fun `装饰标题按相邻自然字框补足间距且首行基线不变`() {
+        val body = "第一卷<br/><span>无光之海</span>"
+        val css = "h1,p{font-size:30px;line-height:26px}span{font-weight:400;padding:2px 4px;border-radius:5px}"
+        val red = css + "span{background:red}"
+        val plain = pages("<h1>$body</h1>", css).single()
+        val title = pages("<h1>$body</h1>", red).single()
+        val (first, next) = title.lines
+        val background = title.backgrounds.single { it.inlineMetrics != null }.rect
+        assertEquals(plain.lines.first().baseline, first.baseline)
+        assertTrue(next.baseline - first.baseline > 26f)
+        assertTrue(background.top >= first.baseline + first.textLayout.getCursorRect(0).bottom -
+            first.textLayout.firstBaseline - 1f)
+        assertEquals(26f, pages("<p>$body</p>", red).single().lines.first().rect.height, .01f)
+        val loose = pages("<h1>$body</h1>", red + "h1{line-height:70px}").single()
+        assertEquals(70f, loose.lines.first().rect.height, .01f)
+    }
+
+    @Test
+    fun `后一行行内红底保留文档绘制顺序`() {
         val page = pages("<h1>甲<br/><span>乙</span></h1>", """
             h1{font-size:30px;line-height:26px;text-align:center;color:black;margin:0}
             span{background:#ff0000;color:white;padding:0}

@@ -1031,7 +1031,40 @@ internal class ParagraphLayout(
             else retractWrappedAutospace(measured, prepared, measured.paragraphStart, measured.paragraphEnd,
                 css.alignmentFraction(css.direction == CssDirection.Rtl))
         }
-        return lines to metrics
+        val heading = input.isHeading && css.float == CssFloat.None && !css.outOfFlowPosition &&
+            (css.display == CssDisplay.Block || css.display == CssDisplay.ListItem) &&
+            css.writingMode == CssWritingMode.HorizontalTb && input.rubies.isEmpty() &&
+            input.images.isEmpty() && input.boxes.isEmpty()
+        return (if (heading) separateHeadingLines(lines, box.width) else lines) to metrics
+    }
+
+    /** 相邻行至少一行带装饰时，只把自然字框相交的高度加在前行下沿，保留首行基线。 */
+    private fun separateHeadingLines(lines: List<MeasuredLine>, width: Float): List<MeasuredLine> {
+        if (lines.size < 2 || lines.none { it.inlineBackgrounds.isNotEmpty() }) return lines
+        return lines.mapIndexed { index, current ->
+            val next = lines.getOrNull(index + 1) ?: return@mapIndexed current
+            if ((!current.hasHeadingDecoration() && !next.hasHeadingDecoration()) ||
+                current.sourceText.isBlank() || next.sourceText.isBlank()) return@mapIndexed current
+            val bottom = current.box.ascent + current.headingExtents(width).descent
+            val top = next.box.ascent - next.headingExtents(width).ascent
+            val gap = bottom - current.box.height - top
+            if (gap <= 0f) current else current.copy(box = current.box.copy(height = current.box.height + gap))
+        }
+    }
+
+    private fun MeasuredLine.hasHeadingDecoration() =
+        inlineBackgrounds.any { it.style.visibility == dev.composeepub.demo.css.CssVisibility.Visible }
+
+    private fun MeasuredLine.headingExtents(width: Float): FontExtents {
+        var extents = FontExtents(box.contentAscent, box.contentDescent)
+        for (run in inlineBackgrounds) {
+            val style = run.style
+            if (style.visibility != dev.composeepub.demo.css.CssVisibility.Visible) continue
+            val above = run.ascent + style.padding.top.resolve(width) + style.border.top.effectiveWidth
+            val below = run.descent + style.padding.bottom.resolve(width) + style.border.bottom.effectiveWidth
+            extents = extents.merge(FontExtents(above, below).shifted(run.offset))
+        }
+        return extents
     }
 
     /** 混合字号、行高或行内标签会改变相邻基线间距，平移整段再裁剪会带出邻行笔画。
