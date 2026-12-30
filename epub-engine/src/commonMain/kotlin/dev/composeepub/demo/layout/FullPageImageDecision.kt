@@ -74,8 +74,9 @@ internal fun decideFullPageImage(
     if (fixedLayout && analysis.hasText) return null
     if (properties.interactiveFullScreen && (analysis.hasText || analysis.hasGallery)) return null
     if (layout == EpubLayoutType.Reflow && properties.fullScreen && !properties.fitWindow &&
-        !properties.interactiveFullScreen && !properties.spreadLeft && !properties.spreadRight &&
-        !analysis.hasText && !analysis.hasGallery && image.matchesDeclaredCover(chapter)
+        !properties.interactiveFullScreen && !analysis.hasText && !analysis.hasGallery &&
+        (image.matchesDeclaredCover(chapter) ||
+            (properties.spreadLeft || properties.spreadRight) && styledRoot.hasSpreadCoverLabel(chapter, image))
     ) {
         return FullPageImageDecision(image, false, FullPageImageAlignment.Center, FullPageImageDecisionMode.FullscreenCover)
     }
@@ -103,6 +104,19 @@ private val coverLabel = Regex(
 
 private fun String?.isCoverLabel() = this != null && coverLabel.matches(replace(coverSeparators, ""))
 
+private fun EpubChapter.hasCoverFileName() = path.substringAfterLast('/').substringBeforeLast('.').isCoverLabel()
+
+/** 多看左右全屏页中的独立卷封允许位于任意书脊位置。类名与图片文件名不作为依据。 */
+private fun StyledElement.hasSpreadCoverLabel(chapter: EpubChapter, image: StyledElement): Boolean {
+    if (chapter.hasCoverFileName() || image.attributes["alt"].isCoverLabel() || image.isMarkedCover()) return true
+    var node = this
+    while (node !== image) {
+        if (node.isMarkedCover()) return true
+        node = node.onlyVisibleChild() ?: return false
+    }
+    return false
+}
+
 private fun StyledElement.isFirstCover(index: Int) = index == 0 && attributes["alt"].isCoverLabel()
 
 private fun StyledElement.isMarkedCover() = attributes["title"].isCoverLabel() ||
@@ -118,7 +132,7 @@ internal fun StyledElement.matchesDeclaredCover(chapter: EpubChapter): Boolean =
 
 /** 只沿唯一可见内容向下查找，遇到混排、生成内容或交互元素立即保留原文流。 */
 private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: Int): FullPageImageDecision? {
-    var coverHint = chapter.path.substringAfterLast('/').substringBeforeLast('.').isCoverLabel()
+    var coverHint = chapter.hasCoverFileName()
     var node = this
     var heading: StyledElement? = null
     var simple = true

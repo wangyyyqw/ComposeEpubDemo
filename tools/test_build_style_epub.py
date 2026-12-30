@@ -122,13 +122,15 @@ class StyleBookTest(unittest.TestCase):
             self.assertIn("EPUB/016/Images/sunrise.png", archive.namelist())
 
     def test_only_explicit_spine_properties(self):
-        self.assertEqual(59, build(self.book))
+        self.assertEqual(61, build(self.book))
         with ZipFile(self.book) as archive:
             opf = ElementTree.fromstring(archive.read(OPF))
             flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")
                      if item.get("properties")}
             self.assertEqual({"ch027": "duokan-page-fullscreen", "ch028": "rendition:layout-pre-paginated",
-                              "ch053": "duokan-page-fullscreen"}, flags)
+                              "ch053": "duokan-page-fullscreen",
+                              "ch060": "duokan-page-fullscreen-spread-left",
+                              "ch061": "duokan-page-fullscreen-spread-right"}, flags)
 
     def test_font_case_mismatch_survives_packaging(self):
         build(self.book)

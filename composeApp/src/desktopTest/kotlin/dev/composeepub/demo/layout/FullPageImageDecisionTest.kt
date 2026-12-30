@@ -224,6 +224,25 @@ class FullPageImageDecisionTest {
     }
 
     @Test
+    fun 多看卷封依赖明确语义且不接管普通插图和混排() {
+        val flag = "duokan-page-fullscreen-spread-right"
+        val book = chapter(EpubLayoutType.Reflow, listOf(flag)).copy(spineIndex = 7)
+        val art = image("art.jpg")
+        fun wrapped(name: String, value: String) = root(element("div", listOf(art), attributes = mapOf(name to value)))
+        val cover = wrapped("epub:type", "cover")
+        val mode = FullPageImageDecisionMode.FullscreenCover
+        assertEquals(mode, decision(book, cover)?.mode)
+        assertEquals(mode, decision(book, wrapped("role", "doc-cover"))?.mode)
+        assertEquals(mode, decision(book.copy(path = "EPUB/volume-cover2.xhtml"), root(art))?.mode)
+        assertEquals(FullPageImageAlignment.Right, decision(book, wrapped("class", "cover"))?.horizontalAlignment)
+        assertEquals(FullPageImageAlignment.Right, decision(book, root(cover, StyledText("题注")))?.horizontalAlignment)
+        for (flag2 in listOf("duokan-page-fitwindow", "duokan-page-fullscreen-interactive")) {
+            val special = chapter(EpubLayoutType.Reflow, listOf(flag, flag2))
+            assertEquals(FullPageImageDecisionMode.ExplicitOpfFlag, decision(special, cover)?.mode)
+        }
+    }
+
+    @Test
     fun `fitwindow单独标记contain且全屏spread分别决定裁切对齐`() {
         val fitWindow = decision(
             chapter(layout = EpubLayoutType.Reflow, properties = listOf("duokan-page-fitwindow")),

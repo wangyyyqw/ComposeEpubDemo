@@ -11,7 +11,7 @@ internal data class FullscreenImageVariant(
     val slimPath: String,
     val targetAspectRatio: Double,
     val alternatives: List<String> = emptyList(),
-    val declaredCover: Boolean = false,
+    val preferSlim: Boolean = false,
 ) {
     val candidates get() = listOf(slimPath) + alternatives
 
@@ -22,14 +22,14 @@ internal data class FullscreenImageVariant(
             val size = intrinsicSizeOf(path) ?: continue
             val ratio = size.width.toDouble() / size.height
             // 封面优先选择等比覆盖后保留画面最多的窄版，同分时保留原扩展名优先级。
-            val delta = if (declaredCover) 1.0 - retainedFraction(ratio, targetAspectRatio)
+            val delta = if (preferSlim) 1.0 - retainedFraction(ratio, targetAspectRatio)
                 else abs(ratio - targetAspectRatio)
             if (delta < distance) {
                 best = path
                 distance = delta
             }
         }
-        if (declaredCover || best == originalPath) return best
+        if (preferSlim || best == originalPath) return best
         val original = intrinsicSizeOf(originalPath) ?: return best
         return if (distance < abs(original.width.toDouble() / original.height - targetAspectRatio)) best else originalPath
     }
@@ -55,7 +55,8 @@ internal fun fullscreenImageVariant(
 ): FullscreenImageVariant? {
     val properties = chapter.spineProperties
     if (properties.fitWindow) return null
-    val cover = decision.mode.standalone && decision.image.matchesDeclaredCover(chapter)
+    val cover = decision.mode == FullPageImageDecisionMode.FullscreenCover ||
+        decision.mode.standalone && decision.image.matchesDeclaredCover(chapter)
     if (!decision.mode.standalone && !properties.fullScreen) return null
     val dot = originalPath.lastIndexOf('.')
     if (dot <= originalPath.lastIndexOf('/') || originalPath.substring(0, dot).endsWith("~slim", true)) return null
@@ -70,6 +71,6 @@ internal fun fullscreenImageVariant(
         siblings.firstOrNull() ?: originalPath.substring(0, dot) + "~slim" + originalPath.substring(dot),
         target ?: viewport.pageAspect(paper),
         siblings.drop(1),
-        declaredCover = cover,
+        preferSlim = cover,
     )
 }
