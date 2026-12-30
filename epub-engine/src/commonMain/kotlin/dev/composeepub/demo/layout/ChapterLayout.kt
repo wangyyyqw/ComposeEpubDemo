@@ -836,18 +836,20 @@ private class ChapterFlow(
         node.children.forEach { content.visit(it, node, null) }
         val paragraph = content.takeParagraph()
 
-        val intrinsic = paragraph?.let { paragraphs.intrinsicWidths(it, style) } ?: IntrinsicWidths(0f, 0f)
         val marginLeft = style.margin.left.resolve(parent.width)
         val marginRight = style.margin.right.resolve(parent.width)
         val marginTop = style.margin.top.resolve(parent.width)
         val marginBottom = style.margin.bottom.resolve(parent.width)
-        if (marginLeft < 0f || marginRight < 0f || marginTop < 0f || marginBottom < 0f) return false
         val horizontalExtras = marginLeft + marginRight + style.padding.left.resolve(parent.width) +
             style.padding.right.resolve(parent.width) + style.border.horizontal
-        val availableWidth = minOf(parent.width, intrinsic.maximum + horizontalExtras)
+        // 只有自动宽度才按文字固有宽度收缩。作者指定的窄列允许在标点附近紧急换行。
+        val intrinsic = if (style.width == null) {
+            paragraph?.let { paragraphs.intrinsicWidths(it, style) } ?: IntrinsicWidths(0f, 0f)
+        } else null
+        val availableWidth = intrinsic?.let { minOf(parent.width, it.maximum + horizontalExtras) } ?: parent.width
         val contentWidth = style.resolveBoxWidth(parent.width, availableWidth)
         if (contentWidth < 0f || contentWidth + horizontalExtras > parent.width + 0.01f ||
-            intrinsic.minimum > contentWidth + 0.5f
+            intrinsic != null && intrinsic.minimum > contentWidth + 0.5f
         ) return false
 
         val box = BlockBox(node, parent, null, node === backgroundRoot, contentWidth)
@@ -855,8 +857,8 @@ private class ChapterFlow(
         val contentHeight = style.resolveBoxHeight(
             parent.width, lines.sumOf { it.box.height.toDouble() }.toFloat(), parent.definiteHeight,
         )
-        val outerHeight = marginTop + box.insetTop + contentHeight + box.insetBottom + marginBottom
-        if (outerHeight > viewportHeight + 0.01f) return prepareBlockFloat(node, parent)
+        val paintedHeight = marginTop + box.insetTop + contentHeight + box.insetBottom + maxOf(0f, marginBottom)
+        if (paintedHeight > viewportHeight + 0.01f) return prepareBlockFloat(node, parent)
 
         val measured = paragraph?.let {
             PreparedParagraph(it, style, box.content, lines) { start, width ->

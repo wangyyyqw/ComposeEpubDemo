@@ -1,0 +1,66 @@
+/* 原书 ss、cc 分别引用 ../Fonts/ss.ttf 和 ../Fonts/cc.ttf。样书复用自制字体和 024 的湖景。 */
+@font-face { font-family: "ss"; src: url("Fonts/probe.ttf"); }
+@font-face { font-family: "cc"; src: url("Fonts/upper-probe.ttf"); }
+
+body {
+    padding: 0%;
+    margin-top: 0%;
+    margin-bottom: 0%;
+    margin-left: 1%;
+    margin-right: 1%;
+    line-height: 130%;
+    text-align: justify;
+    font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+div {
+    margin: 0px;
+    padding: 0px;
+    line-height: 130%;
+    text-align: center;
+    font-family: "zw";
+}
+
+p {
+    text-align: justify;
+    text-indent: 2em;
+    line-height: 130%;
+    margin-right: 1%;
+    margin-left: 1%;
+    font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+body.fm13 {
+    background-color: white;
+    background-size: cover;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+    background-position: bottom center;
+    background-image: url(../024/Images/lake.png);
+}
+
+h1.fmhN1 {
+    margin: 0em -1em 0.25em 0.725em;
+    font-family: "ss";
+    font-size: 1em;
+    font-weight:normal;
+    duokan-text-indent: 0em;
+    text-indent: 0em;
+    width: 1em;
+    line-height: 1.2em;
+    float: right;
+    color: #ac3b0e;
+    padding: 1.5px 15px;
+}
+
+div.fmdN1 p {
+    margin: 4em .3em 0 0;
+    line-height: 1.1em;
+    font-family: "cc";
+    duokan-text-indent: 0em;
+    text-indent: 0em;
+    font-size: 0.6em;
+    font-weight:normal;
+    width: 1em;
+    float: right;
+}

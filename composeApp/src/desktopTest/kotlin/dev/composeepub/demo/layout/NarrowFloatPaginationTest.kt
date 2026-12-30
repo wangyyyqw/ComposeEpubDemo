@@ -23,6 +23,30 @@ class NarrowFloatPaginationTest {
         ".left {float:left;background:red} .right {float:right;background:blue}"
 
     @Test
+    fun 负右边距标题与十二个单字宽浮动并排且清除后恢复正文() {
+        val columns = List(12) { if (it == 4) "春江水暖。" else "花开。" }
+        val body = "<div class='title'>山水</div><div>" +
+            columns.joinToString("") { "<p>$it</p>" } + "<div style='clear:both'></div></div><div>末</div>"
+        val css = ".title {float:right;width:20px;padding:0 15px;margin:0 -20px 0 10px;font-size:20px} " +
+            "p {float:right;width:1em;font-size:12px;line-height:14px;margin:48px 4px 0 0}"
+        withChapter(body, css) { chapter ->
+            val pages = paginate(chapter, 300, 150)
+            val lines = pages.single().lines
+            assertEquals(285f, lines.first().rect.left, .5f)
+            var offset = 2
+            columns.forEachIndexed { index, text ->
+                val line = lines.first { it.firstOffset == offset }
+                assertEquals(244f - index * 16f, line.rect.left, .5f)
+                assertEquals(48f, line.rect.top, .5f)
+                offset += text.length
+            }
+            assertEquals(0f, lines.last().rect.left, .5f)
+            assertEquals(118f, lines.last().rect.top, .5f)
+            assertSource(chapter, pages, "山水" + columns.joinToString("") + "末")
+        }
+    }
+
+    @Test
     fun `正式calc双浮动结构在盒底恢复首行宽度和原文区间`() {
         val text = "这段正文绕过左右两个装饰浮动，核对背景、边框与透明度。".repeat(6)
         val body = "<h1>长度与浮动验收</h1><div class='frame'><div class='left'>左侧浮动😀</div>" +
