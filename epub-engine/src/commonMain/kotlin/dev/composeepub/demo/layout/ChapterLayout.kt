@@ -215,7 +215,7 @@ internal suspend fun paginateChapterCooperatively(
         } else null
         val accepted = !fullPageDecision.mode.standalone || standaloneSize != null &&
             (fullPageDecision.mode != FullPageImageDecisionMode.AutomaticVariant || slimSelected) &&
-            (!floating || fullPageDecision.acceptsCoverSize(standaloneSize, chapter.spineIndex))
+            (!floating || fullPageDecision.acceptsCoverSize(standaloneSize, chapter))
         if (!fixedImageMissing && accepted) {
             val flags = chapter.spineProperties
             val display = when {

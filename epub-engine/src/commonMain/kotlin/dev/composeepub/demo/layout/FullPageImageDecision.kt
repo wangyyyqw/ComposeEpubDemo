@@ -101,8 +101,12 @@ private fun StyledElement.isMarkedCover() = attributes["title"].isCoverLabel() |
     attributes["epub:type"].isCoverLabel() || attributes["role"].hasCssToken("doc-cover")
 
 /** OPF 封面和首章标注的封面允许低分辨率原图，其他卷封须为大图。 */
-internal fun FullPageImageDecision.acceptsCoverSize(size: IntSize, index: Int): Boolean =
-    size.width <= size.height * .9 && (image.tag == "image" || image.isFirstCover(index) || minOf(size.width, size.height) >= 600)
+internal fun FullPageImageDecision.acceptsCoverSize(size: IntSize, chapter: EpubChapter): Boolean =
+    size.width <= size.height * .9 && (size.width >= 600 || image.isFirstCover(chapter.spineIndex) ||
+        image.matchesDeclaredCover(chapter))
+
+internal fun StyledElement.matchesDeclaredCover(chapter: EpubChapter): Boolean =
+    chapter.resourcePaths?.matchesDeclaredCover(chapter.path, imageSource()) == true
 
 /** 只沿唯一可见内容向下查找，遇到混排、生成内容或交互元素立即保留原文流。 */
 private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: Int): FullPageImageDecision? {
@@ -133,7 +137,7 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: I
     val bounded = node.style.maxWidth == fullSize && node.style.maxHeight == fullSize
     if (whiteCanvas && !bounded && !fileCover) return null
     val boundedCover = bounded && (fileCover || marked || node.isMarkedCover() || node.attributes["alt"].isCoverLabel() ||
-        chapter.resourcePaths?.matchesDeclaredCover(chapter.path, node.imageSource()) == true)
+        node.matchesDeclaredCover(chapter))
     if (node.style.position != CssPosition.Static || !node.allowsFullPageImage(boundedCover)) return null
     val headingCover = heading != null && (node.isFirstCover(chapter.spineIndex) || heading.isMarkedCover())
     val cover = simple && (fileCover || boundedCover || headingCover) && node.allowsCoverSize(viewportWidth)
@@ -176,7 +180,8 @@ private fun StyledElement.allowsAutomaticVariant(): Boolean {
 
 /** 只有单图占满整个视框时才可去掉 SVG 包装。局部插图、叠图和裁切仍由原文流排版。 */
 private fun StyledElement.standaloneSvgImage(chapter: EpubChapter): FullPageImageDecision? {
-    val image = onlyVisibleChild()?.takeIf { it.tag == "image" } ?: return null
+    val image = onlyVisibleChild() ?: return null
+    if (image.tag != "image" && (image.tag != "img" || image.attributes["src"].isNullOrBlank())) return null
     if (style.width != fullSize || style.height != null && style.height != fullSize) return null
     if (!isPlainSvgLayer() || !image.isPlainSvgLayer()) return null
     val box = svgViewBox() ?: return null
@@ -184,9 +189,8 @@ private fun StyledElement.standaloneSvgImage(chapter: EpubChapter): FullPageImag
     if (image.style.width?.resolveOrNull(box.width) != box.width ||
         image.style.height?.resolveOrNull(box.height) != box.height) return null
     val mode = when {
-        chapter.resourcePaths?.matchesDeclaredCover(chapter.path, image.imageSource()) == true ->
-            FullPageImageDecisionMode.FloatingCover
-        box.height >= box.width && image.hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
+        image.matchesDeclaredCover(chapter) -> FullPageImageDecisionMode.FloatingCover
+        image.tag == "image" && box.height >= box.width && image.hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
         else -> return null
     }
     return FullPageImageDecision(image, true, FullPageImageAlignment.Center, mode)

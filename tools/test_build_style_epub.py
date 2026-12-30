@@ -99,8 +99,18 @@ class StyleBookTest(unittest.TestCase):
             root = ElementTree.fromstring(archive.read(f"EPUB/{href}"))
             self.assertEqual("900", root.find(".//{*}img").get("width"))
 
+    def test_svg_img_uses_declared_cover(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            opf = ElementTree.fromstring(archive.read(OPF))
+            href = opf.find(".//{*}item[@id='ch052']").get("href")
+            cover = opf.find(".//{*}item[@properties='cover-image']").get("href")
+            root = ElementTree.fromstring(archive.read(f"EPUB/{href}"))
+            image = root.find(".//{*}svg/{*}img")
+            self.assertEqual(f"../{cover}", image.get("src"))
+
     def test_only_explicit_spine_properties(self):
-        self.assertEqual(51, build(self.book))
+        self.assertEqual(52, build(self.book))
         with ZipFile(self.book) as archive:
             opf = ElementTree.fromstring(archive.read(OPF))
             flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")

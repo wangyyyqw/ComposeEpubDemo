@@ -204,6 +204,32 @@ class FullPageImagePaginationTest {
     }
 
     @Test
+    fun 声明封面允许SVG内两种图片标签使用小尺寸竖图() {
+        val paths = EpubResourcePaths(listOf("OPS/art.jpg", "OPS/other/art.jpg"), declaredCoverPath = "OPS/art.jpg")
+        val portrait = ImageBitmap(518, 751)
+        val paper = Rect(-10f, -83f, 710f, 1517f)
+        for ((tag, key) in listOf("img" to "src", "image" to "href", "image" to "xlink:href")) {
+            fun book(src: String, width: String = "518"): EpubChapter {
+                val art = EpubElement(tag, mapOf(key to src, "width" to width, "height" to "751"), emptyList())
+                val frame = EpubElement("svg", mapOf("width" to "100%", "height" to "100%",
+                    "viewBox" to "0 0 518 751", "preserveAspectRatio" to "none"), listOf(art))
+                return chapter(listOf(frame), stylesheet = "img { display:inline }").copy(resourcePaths = paths)
+            }
+            val chapter = book("art.jpg")
+            val page = paginate(chapter) { portrait }.single()
+            assertTrue(page.isStandaloneImage && !page.isCssFullPageImage, key)
+            val rect = page.images.single().bitmapDestination(portrait, paper)
+            assertEquals(612f, rect.width, .001f)
+            assertEquals(612f * 751 / 518, rect.height, .001f)
+            assertEquals(paper.center, rect.center)
+            assertFalse(paginate(chapter) { ImageBitmap(751, 518) }.first().fullPageArtwork)
+            for (ordinary in listOf(book("other/art.jpg"), book("art.jpg", "400"), chapter.copy(resourcePaths = null))) {
+                assertNull(decideFullPageImage(ordinary, styleChapter(ordinary)), key)
+            }
+        }
+    }
+
+    @Test
     fun 只有占满视框且指向声明资源的SVG单图才作为封面() {
         val paths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/other/plate.jpeg"), declaredCoverPath = "OPS/plate.jpeg")
         val portrait = ImageBitmap(600, 800)

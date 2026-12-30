@@ -48,8 +48,7 @@ internal fun fullscreenImageVariant(
 ): FullscreenImageVariant? {
     val properties = chapter.spineProperties
     if (properties.fitWindow) return null
-    val cover = decision.mode.standalone &&
-        chapter.resourcePaths?.matchesDeclaredCover(chapter.path, decision.image.imageSource()) == true
+    val cover = decision.mode.standalone && decision.image.matchesDeclaredCover(chapter)
     if (!decision.mode.standalone && !properties.fullScreen) return null
     val dot = originalPath.lastIndexOf('.')
     if (dot <= originalPath.lastIndexOf('/') || originalPath.substring(0, dot).endsWith("~slim", true)) return null

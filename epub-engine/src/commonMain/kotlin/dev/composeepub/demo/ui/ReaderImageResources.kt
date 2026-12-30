@@ -587,7 +587,7 @@ internal class ReaderImageResources(
         if (original.entryExists == null ||
             target.decision.mode == FullPageImageDecisionMode.FixedLayout && original.entryExists != true) return null
         if (target.decision.mode == FullPageImageDecisionMode.FloatingCover &&
-            original.intrinsicSize?.let { target.decision.acceptsCoverSize(it, chapter.spineIndex) } == false
+            original.intrinsicSize?.let { target.decision.acceptsCoverSize(it, chapter) } == false
         ) return null
         if (target.decision.mode == FullPageImageDecisionMode.AutomaticVariant) {
             val size = original.intrinsicSize ?: return null
