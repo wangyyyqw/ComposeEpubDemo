@@ -270,6 +270,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 055 | 水平自动外边距封面 · [CSS](tools/epub_styles/055-水平自动外边距封面.css) · [HTML](tools/epub_styles/055-水平自动外边距封面.html) | 标题指定左、上、右出血，图片宽 100%、高度自动、外边距为 `0 auto`。360×800 纸面上 006 自制竖图约 306×416，等比居中，模糊背景铺满，隐藏阅读状态栏。 |
 | 056 | 三边出血与负外边距 · [CSS](tools/epub_styles/056-三边出血与负外边距.css) · [HTML](tools/epub_styles/056-三边出血与负外边距.html) | 章首无水平缩进的 `duokan-bleed: lefttopright` 容器内，100% 宽单图按纸宽等比占位。360 像素纸宽对应 250 像素图高，透明区域透出固定云纹，后文保留正文顶部内距。负外边距 `-1em` 的首字可伸出版心，普通图片按包含块计算。 |
 | 057 | 负外边距链接图片 · [CSS](tools/epub_styles/057-负外边距链接图片.css) · [HTML](tools/epub_styles/057-负外边距链接图片.html) | 链接外层使用 `margin: 5% -5%`，图片没有类名。第一张图按扩宽后的包含块等比缩放，越出版心的部分可显示并点击，最远到纸边。第二张图受普通版心限制，两图均保持 10∶1。 |
+| 058 | 负外边距正文与纯图间距 · [CSS](tools/epub_styles/058-负外边距正文与纯图间距.css) · [HTML](tools/epub_styles/058-负外边距正文与纯图间距.html) | 阅读字号 20px、行高 1.6 时，纯图容器顶部 1em 按书内 16px 计算，图片宽 50% 并保留透明留白。正文两侧为 -2em，仅在字行越过纸边时收回版心，首行缩进 40px，行高 32px。居中署名沿用作者行高。 |
 
 ### 回归与对照采集
 

@@ -621,6 +621,32 @@ class PageBleedTest {
     }
 
     @Test
+    fun 负外边距正文仅在字行越过纸边时收回且保留缩进与背景() {
+        val body = "<blockquote><p class='body'>${"阅读文字".repeat(10)}</p></blockquote>"
+        val css = "blockquote{margin:0 20px}.body{margin:0 -2em;text-indent:2em;line-height:1.8em;background:red}"
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f, justifyUnspecifiedProse = false)
+        val page = pages(body, css, reader = reader).single()
+        assertEquals(40f, page.lines.first().rect.left, .01f)
+        assertEquals(0f, page.lines[1].rect.left, .01f)
+        assertTrue(page.lines.all { it.rect.right <= 216.1f })
+        assertEquals(32f, page.lines[1].baseline - page.lines[0].baseline, .5f)
+        pixels(page) { color -> assertEquals(Color.Red, color(6, 48)) }
+        val short = pages("<p class='body'>A</p>", css, reader = reader).single()
+        assertEquals(0f, short.lines.single().rect.left, .01f)
+    }
+
+    @Test
+    fun 纯图段顶部使用作者字号且保留等比宽度和署名行高() {
+        val css = "div{margin:1em auto;text-align:center}img{width:50%;height:auto}p{text-align:center;font-size:.75em;line-height:1.8em}"
+        for (size in listOf(20f, 24f)) {
+            val reader = CssReaderStyle(fontSize = size, lineHeightMultiplier = 1.6f)
+            val page = pages("$banner<p>A</p>", css, reader = reader).single()
+            assertEquals(Rect(54f, 16f, 162f, 70f), page.images.single().contentRect)
+            assertEquals(size * .75f * 1.8f, page.lines.single().rect.height, .1f)
+        }
+    }
+
+    @Test
     fun 图片负外边距允许链接图延伸至纸面但不触发多看出血() {
         val body = "<div><a href='#target'><img src='banner.png'/></a></div><p id='target'>A</p>"
         val page = pages(body, "body{background:#fff}div{text-align:center;margin:5% -5%}").single()

@@ -31,7 +31,7 @@ internal class CssReaderScope(
     private val reader: CssReaderStyle,
 ) {
     private val css = authored.style
-    private val imageRow = reader.paragraphSpacing != null && element.isImageRow()
+    private val imageRow = element.isImageRow()
     val wideSpaceOnly = element.isWideSpaceParagraph()
     private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
         css.display == CssDisplay.Block && (element.tag == "p" || imageRow)
@@ -45,9 +45,10 @@ internal class CssReaderScope(
     private val marginFont = authored.authorFont?.takeIf { element.isEmptyTextBlock() }
     private val lineDeclaration = cascade.unscaledWinner(CssProperty.LineHeight)
     private val localLineHeight = authored.localReaderLineHeight(lineDeclaration)
+    private val lineUnit = (lineDeclaration?.value as? CssMeasure)?.unit
     private val keepLineHeight: Boolean = if (localLineHeight == null) parent?.keepLineHeight == true
-        else lineDeclaration?.important == true || (lineDeclaration?.value as? CssMeasure)?.unit == CssUnit.Px ||
-            cascade.hasScopedWinner(CssProperty.LineHeight)
+        else lineDeclaration?.important == true || lineUnit == CssUnit.Px ||
+            (lineUnit != CssUnit.Em && cascade.hasScopedWinner(CssProperty.LineHeight))
     private val hasLineHeight: Boolean = parent?.hasLineHeight == true || localLineHeight != null
     private val sizeDeclaration = cascade.unscaledWinner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
@@ -102,7 +103,9 @@ internal class CssReaderScope(
 
     private fun readerMargins(): CssInsets {
         val margin = css.margin
-        if (spacing == null && marginFont == null) return margin
+        // 纯图行的顶部 em 来自作者字号，阅读段距仍只补未指定的间距。
+        val imageFont = authored.authorFont?.takeIf { imageRow }
+        if (spacing == null && marginFont == null && imageFont == null) return margin
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int, current: CssLength): CssLength {
             val physical = READER_PHYSICAL_MARGINS[index]
@@ -115,8 +118,9 @@ internal class CssReaderScope(
                 if (reset || !cascade.hasAuthorWinner(physical, logical)) return CssLength(spacing)
             }
             // 空文本块只占用原书的盒间距。百分比仍留给包含块，auto 和继承值沿用级联结果。
-            val font = marginFont ?: return current
+            val font = marginFont ?: imageFont?.takeIf { index == 0 } ?: return current
             val measure = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure ?: return current
+            if (marginFont == null && measure.unit != CssUnit.Em) return current
             return measure.length(font.size, font.root)
         }
         return CssInsets(side(0, margin.top), side(1, margin.right), side(2, margin.bottom), side(3, margin.left))
@@ -205,7 +209,7 @@ private fun StyledElement.isWideSpaceParagraph(): Boolean {
 }
 
 /** 只覆盖普通文本块，外层容器、居中标题和纯图片段落不参与正文排版。 */
-private fun StyledElement.isProseBlock(): Boolean {
+internal fun StyledElement.isProseBlock(): Boolean {
     if (tag != "p" && tag != "div" || style.whiteSpace != CssWhiteSpace.Normal ||
         style.textAlign == CssTextAlign.Center || style.textAlign == CssTextAlign.Right ||
         style.border.horizontal > 0f || style.padding.left.value > 0f || style.padding.right.value > 0f

@@ -1,0 +1,55 @@
+/* 原书 FZGWKTGBK 指向 OEBPS/Fonts/font00095.ttf，样书使用自制测试字体及系统回退。 */
+@font-face {
+  font-family: "FZGWKTGBK";
+  src: url(Fonts/probe.ttf);
+}
+
+.c {
+  color: #3A5367;
+  display: block;
+  duokan-text-indent: 0;
+  font-family: "FZGWKTGBK", "DK-KAITI", 楷体, "kt", serif;
+  font-size: 0.75em;
+  line-height: 1.8em;
+  text-align: center;
+  text-indent: 0;
+  text-justify: inter-ideograph;
+  margin: 1.5em -2em 1em;
+}
+
+.calibre {
+  display: block;
+  font-size: 1em;
+  text-align: justify;
+  margin: 0 5pt;
+  padding: 0;
+}
+
+.calibre5 {
+  height: auto;
+  width: 50%;
+}
+
+.calibre6 {
+  display: block;
+  margin: 1em;
+}
+
+.fb {
+  display: block;
+  line-height: 130%;
+  text-align: center;
+  margin: 1em auto;
+  padding: 0;
+}
+
+.kt {
+  color: #343;
+  display: block;
+  font-family: "FZGWKTGBK", "DK-KAITI", 楷体, "kt", serif;
+  line-height: 1.8em;
+  text-align: justify;
+  text-indent: 2em;
+  text-justify: inter-ideograph;
+  margin: 1em -2em;
+}

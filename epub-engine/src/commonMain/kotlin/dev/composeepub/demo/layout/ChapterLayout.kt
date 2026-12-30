@@ -33,6 +33,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.authorPageBackgroundRoot
+import dev.composeepub.demo.css.isProseBlock
 import dev.composeepub.demo.css.isRubyAnnotation
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.resolveBlockMargins
@@ -1040,12 +1041,36 @@ private class ChapterFlow(
                 val css = if (marker != null && block.style.listStylePosition == dev.composeepub.demo.css.CssListStylePosition.Inside) {
                     block.style.copy(textIndent = marker.insideIndent, textIndentLength = dev.composeepub.demo.css.CssLength(marker.insideIndent))
                 } else block.style
-                val lines = paragraphs.measure(paragraph, css, box).withListMarker(marker)
+                val original = paragraphs.measure(paragraph, css, box)
+                val flow = if (marker == null) readableProseBox(css, paragraph, original) else box
+                val lines = if (flow === box) original.withListMarker(marker) else paragraphs.measure(paragraph, css, flow)
                 checkCancellation()
-                prepared.paragraph(paragraph, css, box, lines, checkpoint) { start, width ->
-                    paragraphs.measureFrom(paragraph, css, box.copy(width = width), start).withListMarker(marker.takeIf { start == 0 })
+                prepared.paragraph(paragraph, css, flow, lines, checkpoint) { start, width ->
+                    paragraphs.measureFrom(paragraph, css, flow.copy(width = width), start).withListMarker(marker.takeIf { start == 0 })
                 }
             }
+        }
+
+        /** 先按原盒测量。只有文字越过纸边才收回版心，装饰和未越界的短行保留原位。 */
+        private fun readableProseBox(css: CssStyle, paragraph: InlineParagraph, lines: List<MeasuredLine>): FlowBox {
+            val right = box.left + box.width
+            if (box.left >= paper.left && right <= paper.right) return box
+            if (!css.usesReaderStyle || css.authoredProseCompact == true || atomicOffset != null ||
+                css.width != null || css.float != CssFloat.None || css.position != CssPosition.Static ||
+                css.transforms.isNotEmpty() || paragraph.boxes.isNotEmpty() ||
+                paragraph.images.isNotEmpty() || css.overflow.clipsX || !block.isProseBlock()
+            ) return box
+            val leftOverflow = box.left < paper.left && css.margin.left.resolve(box.width) < 0f
+            val rightOverflow = right > paper.right && css.margin.right.resolve(box.width) < 0f
+            val clipped = lines.any {
+                val rect = it.line.rect
+                rect.width > 0f && (leftOverflow && box.left + rect.left < paper.left ||
+                    rightOverflow && box.left + rect.right > paper.right)
+            }
+            if (!clipped) return box
+            val start = if (leftOverflow) 0f else box.left
+            val end = if (rightOverflow) viewportWidth.toFloat() else right
+            return box.copy(left = start, width = (end - start).coerceAtLeast(1f))
         }
 
         fun takeParagraph(): InlineParagraph? {
