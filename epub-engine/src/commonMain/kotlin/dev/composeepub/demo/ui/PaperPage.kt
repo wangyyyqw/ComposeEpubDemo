@@ -29,6 +29,10 @@ internal fun DrawScope.drawPaperContent(
         (bounds.right - inset.x) / density, (bounds.bottom - inset.y) / density,
     )
     val fixedPaperViewport = paint.fixedBackgroundViewport?.translate(-fullPageBounds.left, -fullPageBounds.top)
+    // 横向负外边距以纸面为限，保留上下安全区和背景定位区域。
+    val contentClip = if (page.hasImageMarginOverflow && paint.paperBounds != null)
+        fullPageBounds.copy(left = -inset.x / density, right = (size.width - inset.x) / density)
+    else fullPageBounds
     translate(bounds.left, bounds.top) {
         scale(density, pivot = Offset.Zero) {
             drawAuthorPageBackground(page, authorBounds, fixedPaperViewport)
@@ -37,7 +41,7 @@ internal fun DrawScope.drawPaperContent(
     translate(inset.x, inset.y) {
         // 分页使用密度 1 的逻辑像素；出血按方向放开，普通内容和高亮保留视口裁剪。
         scale(density, pivot = Offset.Zero) {
-            drawReaderPage(page, paint, paintAuthorBackground = false, fullPageBounds = fullPageBounds)
+            drawReaderPage(page, paint, paintAuthorBackground = false, fullPageBounds = contentClip)
             clipRect(right = page.viewportWidth.toFloat(), bottom = page.viewportHeight.toFloat()) {
                 for (rect in highlights) drawRect(highlightColor, rect.topLeft, rect.size)
             }

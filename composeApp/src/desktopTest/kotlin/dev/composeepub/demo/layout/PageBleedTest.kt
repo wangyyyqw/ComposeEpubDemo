@@ -621,6 +621,53 @@ class PageBleedTest {
     }
 
     @Test
+    fun 图片负外边距允许链接图延伸至纸面但不触发多看出血() {
+        val body = "<div><a href='#target'><img src='banner.png'/></a></div><p id='target'>A</p>"
+        val page = pages(body, "body{background:#fff}div{text-align:center;margin:5% -5%}").single()
+        val image = page.images.single()
+        assertEquals(-10.8f, image.contentRect.left, .01f)
+        assertEquals(237.6f, image.contentRect.width, .01f)
+        assertEquals(118.8f, image.contentRect.height, .01f)
+        for (x in listOf(-8f, 224f)) {
+            assertEquals(image.cfi, assertNotNull(page.hitTest(Offset(x, 48f), index)).cfi)
+        }
+        assertFalse(page.hasBleed)
+        pixels(page) { color ->
+            assertEquals(Color.Green, color(3, 80))
+            assertEquals(Color.Green, color(236, 80))
+            assertEquals(Color.White, color(0, 80))
+        }
+    }
+
+    @Test
+    fun 图片负外边距到达纸边且尊重祖先的溢出裁剪() {
+        for (overflow in listOf("visible", "hidden")) {
+            val page = pages("<section>$banner</section>",
+                "section{overflow:$overflow}div{margin:0 -10%}").single()
+            pixels(page) { color ->
+                val expected = if (overflow == "visible") Color.Green else Color.White
+                assertEquals(expected, color(0, 80))
+                assertEquals(expected, color(239, 80))
+                assertEquals(Color.Green, color(120, 80))
+            }
+        }
+    }
+
+    @Test
+    fun 图片负外边距只放开越界侧且普通图片仍按包含块缩放() {
+        for (margin in listOf("0 0 0 -8px", "0 -8px 0 0", "0")) {
+            val page = pages(banner, "div{margin:$margin}").single()
+            val left = margin.endsWith("-8px")
+            val right = margin.startsWith("0 -8px")
+            assertEquals(if (left || right) 224f else 216f, page.images.single().contentRect.width, .01f)
+            pixels(page) { color ->
+                assertEquals(if (left) Color.Green else Color.White, color(7, 80))
+                assertEquals(if (right) Color.Green else Color.White, color(232, 80))
+            }
+        }
+    }
+
+    @Test
     fun 负外边距文字保留版心外字形() {
         val page = pages("<p>MMMM</p>", "p{margin-left:-10px;text-indent:0;font-size:20px}").single()
         pixels(page) { color ->

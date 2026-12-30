@@ -94,7 +94,9 @@ class ReaderPage internal constructor(
             blockImageClips.values.any { edge(it.bleed) }
 
     internal val hasBleed = extendsTo { it.any }
-    internal val hasMarginOverflow = textSlices.any { it.marginEdges.any } ||
+    internal val hasImageMarginOverflow = blockImageClips.values.any { it.marginEdges.any }
+    internal val hasMarginOverflow = hasImageMarginOverflow ||
+        textSlices.any { it.marginEdges.any } ||
         backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
         rubies.any { it.marginEdges.any } || galleries.any { it.hasOuterShadow } || paintGroups.any { it.fixedToPaper }
     private val hasFixedBlockBackground = backgrounds.any { it.hasFixedAttachment }
@@ -457,12 +459,15 @@ internal fun ResolvedImage.readerImageFit(): ReaderImageFit? {
     return ReaderImageFit(objectFit, objectPosition, intrinsicSize, icon)
 }
 
-/** 记录相对图像内容盒的纵向距离，随滚动和浮动平移共用。 */
+/** 负外边距只影响绘制和命中边界，不参与多看出血判定。 */
 internal data class ReaderBlockImageClip(
     val leading: Float, val insetTop: Float, val insetBottom: Float,
     val bleed: CssBleed = noBleed, val paper: Rect = Rect.Zero,
     val roundedBox: ReaderBackgroundBox? = null,
-)
+    val marginEdges: CssBleed = noBleed,
+) {
+    val clipEdges = bleed.withMargins(marginEdges)
+}
 
 internal data class ReaderFullPageImagePaint(
     val contain: Boolean,
@@ -882,7 +887,7 @@ private fun DrawScope.drawReaderGroupContent(
             is ReaderPaintStep.Ruby -> step.ruby.marginEdges
             is ReaderPaintStep.Group -> allEdges
             is ReaderPaintStep.Gallery -> if (step.gallery.hasOuterShadow) allEdges else noBleed
-            is ReaderPaintStep.Image -> page.blockImageClips[step.order]?.bleed
+            is ReaderPaintStep.Image -> page.blockImageClips[step.order]?.clipEdges
             else -> null
         }
         page.clipContent(this, paint?.bleedBounds, if (group?.fixedToPaper == true) allEdges else edges ?: noBleed) {
@@ -1394,7 +1399,7 @@ private fun DrawScope.drawImageContent(image: ReaderImage, paint: ReaderPagePain
         if (clipped) clipRect(rect.left, rect.top, rect.right, rect.bottom) { draw() } else draw()
     }
     if (clip == null || preview) return tile(FilterQuality.Low)
-    if (clip.bleed.any) return tile(FilterQuality.Medium)
+    if (clip.clipEdges.any) return tile(FilterQuality.Medium)
     // 普通块图按无重复背景绘制，分片、背景层和内容盒的边缘覆盖分别参与合成。
     val bottom = rect.bottom + clip.insetBottom
     clipRect(top = rect.top - clip.leading, bottom = bottom) {

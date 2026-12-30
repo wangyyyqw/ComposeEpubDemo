@@ -82,7 +82,7 @@ private class PageHitTest(
         for (image in page.images.asReversed()) {
             val path = image.domPath ?: continue
             val clip = page.blockImageClips[image.paintOrder]
-            val area = if (clip?.bleed?.any == true) viewport.expandedTo(clip.paper, clip.bleed) else viewport
+            val area = if (clip?.clipEdges?.any == true) viewport.expandedTo(clip.paper, clip.clipEdges) else viewport
             if (!area.contains(position) || !image.contentRect.contains(page.localPoint(position, image.paintGroupId))) continue
             if (path in excluded || !above(image.paintGroupId, image.paintOrder)) continue
             val rect = page.visualBounds(image.contentRect, image.paintGroupId).intersect(area)

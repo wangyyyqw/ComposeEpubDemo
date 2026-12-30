@@ -1,0 +1,11 @@
+/* 原书将类名写在 div 上，图片不匹配 img.huan02。 */
+div.huan02 {
+  text-align: center;
+  text-indent: 0;
+  margin: 5% -5%;
+}
+
+img.huan02 {
+  width: 100%;
+  height: auto;
+}

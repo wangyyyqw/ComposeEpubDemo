@@ -1178,6 +1178,14 @@ internal class PageComposer(
         ) false else abs(box.insetTop + box.resolveHeight(0f) + box.insetBottom - height) <= .5f
     }
 
+    // 链接和图片本身可能都没有外边距，实际越界来自外层块。只放开越界的水平方向。
+    private fun imageMarginEdges(rect: Rect): CssBleed {
+        if (rect.left >= 0f && rect.right <= width) return noBleed
+        val left = rect.left < 0f && activeBands.any { it.band.margin.left.resolve(width.toFloat()) < 0f }
+        val right = rect.right > width && activeBands.any { it.band.margin.right.resolve(width.toFloat()) < 0f }
+        return if (left || right) CssBleed(left = left, right = right) else noBleed
+    }
+
     fun image(node: StyledElement, image: ResolvedImage, box: FlowBox, layoutWidth: Float, endings: List<PreparedBox>) {
         checkCancellation()
         if (image.size.width <= 0f || image.size.height <= 0f) return
@@ -1203,12 +1211,14 @@ internal class PageComposer(
         if (first && edges == bannerEdges) bleedBannerBackdrop(contentRect)
         val layoutRect = Rect(x, top, x + layoutWidth, top + image.size.height)
         val order = draft.nextOrder()
-        if (block != null && (node.style.transforms.isEmpty() || edges.any)) {
+        val margins = imageMarginEdges(contentRect)
+        if (block != null && (node.style.transforms.isEmpty() || edges.any || margins.any)) {
             val before = if (draft === previousDraft) previousBottom else 0f
             draft.blockImageClips[order] = ReaderBlockImageClip(
                 maxOf(top - before, block.insetTop), block.insetTop, block.insetBottom,
                 edges, block.band.paper,
                 block.band.backgroundBox?.takeIf { block.node === node && it.radius != null },
+                marginEdges = margins,
             )
         }
         val created = ReaderImage(
