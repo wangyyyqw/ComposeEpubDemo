@@ -37,6 +37,36 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
+    fun 双上限独立图片按声明资源或首章封面语义悬浮() {
+        val css = "body { background:#fff; text-align:center } img { max-width:100%; max-height:100% }"
+        val paths = EpubResourcePaths(listOf("OPS/a.jpg", "OPS/other/a.jpg"), declaredCoverPath = "OPS/a.jpg")
+        val marked = EpubElement("img", mapOf("src" to "a.jpg", "alt" to "Cover Image"), emptyList())
+        val cover = ImageBitmap(600, 800)
+        val paper = Rect(-10f, -83f, 710f, 1517f)
+        for (book in listOf(
+            chapter(listOf(img(src = "a.jpg")), stylesheet = css).copy(resourcePaths = paths),
+            chapter(listOf(marked), stylesheet = css),
+        )) {
+            val page = paginate(book) { cover }.single()
+            assertTrue(page.isStandaloneImage && !page.isCssFullPageImage)
+            val rect = page.images.single().bitmapDestination(cover, paper)
+            assertEquals(612f, rect.width, .001f)
+            assertEquals(816f, rect.height, .001f)
+            assertEquals(paper.center, rect.center)
+        }
+        for (book in listOf(
+            chapter(listOf(img(src = "other/a.jpg")), stylesheet = css),
+            chapter(listOf(img(src = "other/a.jpg")), stylesheet = css.substringAfter("}")),
+            chapter(listOf(marked, EpubText("图注")), stylesheet = css),
+            chapter(listOf(marked), stylesheet = css + "img { max-height:90% }"),
+            chapter(listOf(marked), stylesheet = css + "img { border:1px solid red }"),
+        )) {
+            val ordinary = book.copy(resourcePaths = paths)
+            assertNull(decideFullPageImage(ordinary, styleChapter(ordinary)))
+        }
+    }
+
+    @Test
     fun 首章标题包裹的独立封面保留原图比例并按整纸缩放居中() {
         val art = EpubElement("img", mapOf("src" to "art.jpg", "alt" to "封面"), emptyList())
         val heading = EpubElement("h1", emptyMap(), listOf(art))

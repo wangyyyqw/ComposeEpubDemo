@@ -96,7 +96,7 @@ private fun String?.isCoverLabel() = this != null && coverLabel.matches(replace(
 
 private fun StyledElement.isFirstCover(index: Int) = index == 0 && attributes["alt"].isCoverLabel()
 
-private fun StyledElement.isMarkedCoverHeading() = attributes["title"].isCoverLabel() ||
+private fun StyledElement.isMarkedCover() = attributes["title"].isCoverLabel() ||
     attributes["epub:type"].isCoverLabel() || attributes["role"].hasCssToken("doc-cover")
 
 /** OPF 封面和首章标注的封面允许低分辨率原图，其他卷封须为大图。 */
@@ -108,31 +108,46 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter): FullPageImageDe
     var node = this
     var heading: StyledElement? = null
     var simple = true
+    var whiteCanvas = false
+    var marked = false
     while (node.tag != "img") {
-        if (node.tag == "svg") return if (simple) node.standaloneSvgImage(chapter) else null
+        if (node.tag == "svg") return if (simple && !whiteCanvas) node.standaloneSvgImage(chapter) else null
+        if ((node.tag == "html" || node.tag == "body") && node.style.backgroundColor == 0xffffffffu) {
+            whiteCanvas = true
+            node = node.copy(style = node.style.copy(backgroundColor = null))
+        }
         if (!node.isPlainImageContainer()) return null
         if (node.tag in HEADINGS) {
             if (heading != null) return null
             heading = node
         }
+        marked = marked || node.isMarkedCover()
         simple = simple && node.tag in coverContainers && node.style.position == CssPosition.Static &&
             node.style.writingMode == CssWritingMode.HorizontalTb
         node = node.onlyVisibleChild() ?: return null
     }
-    return node.standaloneHtmlImage(chapter, heading, simple)
+    // 双上限只约束图片大小，必须另有封面依据才能接管白色画布和阅读边距。
+    val bounded = node.style.maxWidth == fullSize && node.style.maxHeight == fullSize
+    if (whiteCanvas && !bounded) return null
+    val boundedCover = bounded && (marked || node.isMarkedCover() || node.attributes["alt"].isCoverLabel() ||
+        chapter.resourcePaths?.matchesDeclaredCover(chapter.path, node.imageSource()) == true)
+    return node.standaloneHtmlImage(chapter, heading, simple, boundedCover)
 }
 
-private fun StyledElement.standaloneHtmlImage(chapter: EpubChapter, heading: StyledElement?, simple: Boolean): FullPageImageDecision? {
+private fun StyledElement.standaloneHtmlImage(
+    chapter: EpubChapter, heading: StyledElement?, simple: Boolean, boundedCover: Boolean,
+): FullPageImageDecision? {
     if (attributes["src"].isNullOrBlank() || isZhangyueNote()) return null
-    if (style.position != CssPosition.Static || !allowsFullPageImage()) return null
+    if (style.position != CssPosition.Static || !allowsFullPageImage(boundedCover)) return null
+    val headingCover = heading != null && (isFirstCover(chapter.spineIndex) || heading.isMarkedCover())
     val sized = "width" in attributes || "height" in attributes
     val mode = when {
         !sized && style.width == fullSize && style.height == fullSize && (heading == null || heading.style.margin == zeroInsets) ->
             FullPageImageDecisionMode.CssFullPage
-        !sized && simple && heading != null && (isFirstCover(chapter.spineIndex) || heading.isMarkedCoverHeading()) &&
+        !sized && simple && (boundedCover || headingCover) &&
             (style.width == null || style.width == fullSize) && (style.height == null || style.height == fullSize) &&
             style.objectFit != CssObjectFit.Cover -> FullPageImageDecisionMode.FloatingCover
-        simple && allowsAutomaticVariant() && hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
+        !boundedCover && simple && allowsAutomaticVariant() && hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
         else -> return null
     }
     return FullPageImageDecision(this, true, FullPageImageAlignment.Center, mode)
@@ -204,17 +219,18 @@ private fun StyledElement.isPlainImageContainer(): Boolean {
         (style.height == null || style.height == fullSize) && allowsFullPageImage()
 }
 
-private fun StyledElement.allowsFullPageImage(): Boolean {
+private fun StyledElement.allowsFullPageImage(boundedCover: Boolean = false): Boolean {
     if (style.display == CssDisplay.None || style.visibility != CssVisibility.Visible || style.float != CssFloat.None) return false
     if ("onclick" in attributes || "usemap" in attributes || "data-duokan-track" in attributes) return false
     // 标题的默认上下外边距不限制封面宽度，普通图片及容器仍保留四边约束。
     val margin = style.margin
     if (margin != zeroInsets && (tag !in HEADINGS || margin.left != zeroInsets.left || margin.right != zeroInsets.right)) return false
+    if (style.maxHeight != null && !boundedCover) return false
     return !style.constrainsPageImage() && !style.hasImageDecoration()
 }
 
 private fun CssStyle.constrainsPageImage(): Boolean =
-    minWidth != null || minHeight != null || maxHeight != null || maxWidth != null && maxWidth != fullSize ||
+    minWidth != null || minHeight != null || maxWidth != null && maxWidth != fullSize ||
         padding != zeroInsets || border.horizontal > 0f || border.vertical > 0f
 
 private fun CssStyle.hasImageDecoration(): Boolean =
