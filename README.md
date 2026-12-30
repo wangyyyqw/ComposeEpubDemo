@@ -268,6 +268,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 053 | 多看全屏封面裁切比例 · [CSS](tools/epub_styles/053-多看全屏封面裁切比例.css) · [HTML](tools/epub_styles/053-多看全屏封面裁切比例.html) · [书脊](tools/epub_styles/053-多看全屏封面裁切比例.properties) | 360×800 纸面优先显示 005 的橙色窄版。移除窄版后，700×960 原图在 360×800 纸面上悬浮居中，在 360×500 纸面上等比覆盖。两种模式均隐藏阅读状态栏。 |
 | 054 | 首章独立图片封面 · [CSS](tools/epub_styles/054-首章独立图片封面.css) · [HTML](tools/epub_styles/054-首章独立图片封面.html) | 样书将本项放在使用说明之前，验证首章语义。Flex 包裹的 428×616 竖图与 OPF 封面不同，360×800 纸面上约 306×440，居中且背景模糊铺满，隐藏阅读状态栏。对照非首章 012。 |
 | 055 | 水平自动外边距封面 · [CSS](tools/epub_styles/055-水平自动外边距封面.css) · [HTML](tools/epub_styles/055-水平自动外边距封面.html) | 标题指定左、上、右出血，图片宽 100%、高度自动、外边距为 `0 auto`。360×800 纸面上 006 自制竖图约 306×416，等比居中，模糊背景铺满，隐藏阅读状态栏。 |
+| 056 | 三边出血与负外边距 · [CSS](tools/epub_styles/056-三边出血与负外边距.css) · [HTML](tools/epub_styles/056-三边出血与负外边距.html) | 章首无水平缩进的 `duokan-bleed: lefttopright` 容器内，100% 宽单图按纸宽等比占位。360 像素纸宽对应 250 像素图高，透明区域透出固定云纹，后文保留正文顶部内距。负外边距 `-1em` 的首字可伸出版心，普通图片按包含块计算。 |
 
 ### 回归与对照采集
 

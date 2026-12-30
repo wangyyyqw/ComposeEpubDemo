@@ -94,7 +94,8 @@ class ReaderPage internal constructor(
             blockImageClips.values.any { edge(it.bleed) }
 
     internal val hasBleed = extendsTo { it.any }
-    internal val hasMarginOverflow = backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
+    internal val hasMarginOverflow = textSlices.any { it.marginEdges.any } ||
+        backgrounds.any { it.marginEdges.any } || borders.any { it.marginEdges.any } ||
         rubies.any { it.marginEdges.any } || galleries.any { it.hasOuterShadow } || paintGroups.any { it.fixedToPaper }
     private val hasFixedBlockBackground = backgrounds.any { it.hasFixedAttachment }
     internal val hasFixedBackground = hasFixedBlockBackground ||
@@ -519,6 +520,7 @@ internal data class ReaderTextSlice(
     val sourceLayout: TextLayoutResult? = null,
     val paintBaseline: LinePaintBaseline? = null,
     val trimBaseline: LinePaintBaseline? = null,
+    val marginEdges: CssBleed = noBleed,
 ) {
     fun paintShiftYAt(density: Float): Float =
         if (paintBaseline == null) paintShiftY else paintShiftY + paintBaseline.shiftPx(density, trimBaseline) / density
@@ -876,6 +878,7 @@ private fun DrawScope.drawReaderGroupContent(
             is ReaderPaintStep.Background -> step.item.bleed.withMargins(step.item.marginEdges)
             is ReaderPaintStep.Outline -> step.item.bleed.withMargins(step.item.marginEdges)
             is ReaderPaintStep.Border -> step.item.bleed.withMargins(step.item.marginEdges)
+            is ReaderPaintStep.Text -> step.slice.marginEdges
             is ReaderPaintStep.Ruby -> step.ruby.marginEdges
             is ReaderPaintStep.Group -> allEdges
             is ReaderPaintStep.Gallery -> if (step.gallery.hasOuterShadow) allEdges else noBleed
@@ -997,9 +1000,9 @@ private fun DrawScope.drawReaderTextSlice(
         val clipBandOnly = step.clip == ReaderPaintStep.TextClip.Band
         // 旋转超大裁剪矩形会丢失行带精度。横向覆盖布局和视口，并为移回页内的墨迹留出余量。
         clipRect(
-            left = if (clipBandOnly) minOf(0f, slice.origin.x) - viewportWidth else 0f,
+            left = if (clipBandOnly || slice.marginEdges.left) minOf(0f, slice.origin.x) - viewportWidth else 0f,
             top = slice.top,
-            right = if (clipBandOnly) maxOf(viewportWidth.toFloat(), slice.origin.x + slice.layout.size.width) + viewportWidth
+            right = if (clipBandOnly || slice.marginEdges.right) maxOf(viewportWidth.toFloat(), slice.origin.x + slice.layout.size.width) + viewportWidth
                 else viewportWidth.toFloat(),
             bottom = slice.bottom,
         ) {

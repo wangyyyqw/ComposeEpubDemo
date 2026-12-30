@@ -790,7 +790,10 @@ internal class PageComposer(
             rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
         )
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
-        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, measured)
+        val margins = if (rect.left < 0f || rect.right > width)
+            activeBands.lastOrNull()?.band?.marginEdges(rect, width)?.copy(top = false) ?: noBleed
+        else noBleed
+        addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, measured, margins)
         draft.appendSource(measured.sourceText)
         draft.recordAnchors(line.firstCfi, line.endCfi)
         offset = line.endOffset
@@ -1143,7 +1146,13 @@ internal class PageComposer(
         if (first && edges.top) {
             // 章首图抵消祖先间距，仅保留图片自己的上边距。作者盒的自然高度仍由原始流计算。
             val top = block.band.paper.top + block.marginTop + block.insetTop
-            if (!edges.bottom) used += top - placed
+            if (!edges.bottom) {
+                // 三边出血只移动头图，正文仍保留 body 的顶部内距。
+                val inset = if (edges.left && edges.right)
+                    activeBands.firstOrNull { it.box.node.tag == "body" }?.box?.insetTop ?: 0f
+                else 0f
+                used += top - placed + inset
+            }
             return top
         }
         return if (edges.bottom) block.band.paper.bottom - height else placed
@@ -2256,7 +2265,10 @@ internal class PageComposer(
         }
     }
 
-    private fun addTextSlice(line: ReaderLine, origin: Offset, dy: Float, measured: MeasuredLine) {
+    private fun addTextSlice(
+        line: ReaderLine, origin: Offset, dy: Float, measured: MeasuredLine,
+        marginEdges: CssBleed = noBleed,
+    ) {
         val baseline = measured.box.paintBaseline.takeIf { layoutContract == ChapterLayoutContract.FrozenPublication }
         val shift = textPaintShift(measured)
         if (measured.inlineBackgrounds.isNotEmpty()) {
@@ -2278,12 +2290,14 @@ internal class PageComposer(
             val clipTop = if (natural) minOf(top, point.y + local.getLineTop(0)) else top
             val clipBottom = if (natural) maxOf(bottom, point.y + local.getLineBottom(0)) else bottom
             draft.slices += ReaderTextSlice(local, point, clipTop, clipBottom, line.paintGroupId, line.paintOrder,
-                paintShiftY = shift, sourceLayout = line.textLayout, paintBaseline = baseline, trimBaseline = draft.trimBaseline)
+                paintShiftY = shift, sourceLayout = line.textLayout, paintBaseline = baseline,
+                trimBaseline = draft.trimBaseline, marginEdges = marginEdges)
             return
         }
         val last = draft.slices.lastOrNull()
         // 合并会沿用前一行的绘制序。本行有背景或底边时，文字必须排在这些装饰之后。
         if (measured.inlineBackgrounds.isEmpty() && last?.layout === line.textLayout &&
+            last.marginEdges == marginEdges &&
             last.paintGroupId == line.paintGroupId && last.origin.x == origin.x && last.paintBaseline == baseline &&
             abs(last.paintShiftY - shift) < 0.01f &&
             abs(last.origin.y - origin.y) < 0.01f && abs(last.bottom - top) < 0.01f
@@ -2292,7 +2306,7 @@ internal class PageComposer(
         } else {
             draft.slices += ReaderTextSlice(
                 line.textLayout, origin, top, bottom, line.paintGroupId, line.paintOrder, paintShiftY = shift,
-                paintBaseline = baseline, trimBaseline = draft.trimBaseline,
+                paintBaseline = baseline, trimBaseline = draft.trimBaseline, marginEdges = marginEdges,
             )
         }
     }

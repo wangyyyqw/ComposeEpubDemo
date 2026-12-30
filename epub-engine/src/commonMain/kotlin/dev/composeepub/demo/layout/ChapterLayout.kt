@@ -618,7 +618,8 @@ private class ChapterFlow(
         val margin = style.margin
         val aligned = margin.left == autoMargin && margin.right.resolve(box.width) > 0f ||
             margin.right == autoMargin && margin.left.resolve(box.width) > 0f
-        if (!aligned) return box
+        val flush = margin.left.resolve(box.width) == 0f && margin.right.resolve(box.width) == 0f
+        if (!aligned && !flush) return box
         val image = node.onlyFlowImage(checkCancellation) ?: return box
         if (node.children.none { it === image } || image.imageBleed(bleed) != bleed ||
             image.style.width != CssLength(100f, CssLengthUnit.Percent) || image.style.float != CssFloat.None

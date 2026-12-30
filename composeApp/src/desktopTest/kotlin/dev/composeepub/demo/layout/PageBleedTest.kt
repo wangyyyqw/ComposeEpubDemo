@@ -608,6 +608,27 @@ class PageBleedTest {
     }
 
     @Test
+    fun 三边出血跨过正文内距并按纸宽等比占位() {
+        val style = "body{margin:3% auto 0;padding:3%}img{width:100%}"
+        val body = "$banner<p>TEXT</p>"
+        val page = pages(body, "$style $css").single()
+        assertEquals(Rect(-12f, -32f, 228f, 88f), page.images.single().contentRect)
+        assertEquals(6.48f, page.lines.first().rect.left, .01f)
+        assertEquals(94.48f, page.lines.first().rect.top, .01f)
+        val normal = pages(body, style).single().images.single().contentRect
+        assertEquals(6.48f, normal.left, .01f)
+        assertEquals(203.04f, normal.width, .01f)
+    }
+
+    @Test
+    fun 负外边距文字保留版心外字形() {
+        val page = pages("<p>MMMM</p>", "p{margin-left:-10px;text-indent:0;font-size:20px}").single()
+        pixels(page) { color ->
+            assertTrue((4..11).any { x -> (32..70).any { y -> color(x, y) != Color.White } })
+        }
+    }
+
+    @Test
     fun 整宽头图跨过正文外边距但局部缩进仍限制出血() {
         val style = "$css body{margin:0 1%}"
         val page = pages("$banner<p>TEXT</p>", style).single()
