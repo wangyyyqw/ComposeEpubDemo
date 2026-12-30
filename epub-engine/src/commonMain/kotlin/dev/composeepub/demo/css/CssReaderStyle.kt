@@ -32,7 +32,7 @@ internal class CssReaderScope(
 ) {
     private val css = authored.style
     private val imageRow = element.isImageRow()
-    val wideSpaceOnly = element.isWideSpaceParagraph()
+    val wideSpaceOnly = element.isWideSpaceParagraph() && !css.needsSpaceLineBox()
     private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
         css.display == CssDisplay.Block && (element.tag == "p" || imageRow)
     }
@@ -59,6 +59,8 @@ internal class CssReaderScope(
     private val tight: Boolean = parent?.tight == true || css.hasTightLineHeight
     private val compact = parent?.tight == true && css.isSmallRelativeTo(parent.css)
     private val prose = ordinary && !compact && element.isProseBlock()
+    // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
+    private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
     private val scopedSize: Boolean = parent?.scopedSize == true || css.hasExplicitFontSize &&
         (element.tag !in PROSE_BASES || cascade.hasScopedWinner(CssProperty.FontSize))
     private val readingSize: Float? = when {
@@ -92,7 +94,7 @@ internal class CssReaderScope(
             authoredProseCompact = compact, authoredProseStructured = false)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
-        val height = reader.overrideHeight.takeIf { prose && !keepLineHeight }
+        val height = reader.overrideHeight.takeIf { (prose || breakRow) && !keepLineHeight }
         return CssReaderTextStyle(resolved, localLineHeight, natural, height)
     }
 
@@ -192,6 +194,25 @@ private fun StyledElement.isImageRow(): Boolean {
     }
     return found
 }
+
+private fun StyledElement.isBreakRow(): Boolean {
+    if (tag != "p" || style.whiteSpace != CssWhiteSpace.Normal || style.hasDeclaredBleed) return false
+    var found = false
+    for (child in children) when (child) {
+        is StyledText -> if (child.text.any { it !in CSS_SPACE }) return false
+        is StyledElement -> {
+            if (child.tag != "br" || child.style.display == CssDisplay.None) return false
+            found = true
+        }
+    }
+    return found
+}
+
+/** 有装饰或尺寸约束时，宽空格的行高参与背景、边框和后续负外边距的定位。 */
+private fun CssStyle.needsSpaceLineBox(): Boolean =
+    (backgroundColor?.shr(24) ?: 0u) != 0u || backgroundImageUrl != null || backgroundGradient != null ||
+        border.horizontal > 0f || border.vertical > 0f || borderImage != null ||
+        width != null || height != null || minWidth != null || minHeight != null
 
 /** 只折叠整段的宽空格，保留正文间隔、不换行空格、显式换行和预排版文本。 */
 private fun StyledElement.isWideSpaceParagraph(): Boolean {

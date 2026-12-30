@@ -652,6 +652,11 @@ internal class CssStyleComputer(
         if (cascade.role == CssBoxRole.Text || display != CssDisplay.Block || inherited.display == CssDisplay.Flex ||
             inherited.isInlineFlex ||
             computed(FloatFlow, CssFloat.None, CssFloat.None) != CssFloat.None) return false
+        // 单条短文本的局部 em 宽度和内外边距共用阅读字号。自定字号或自动居中仍用作者盒。
+        if (cascade.role == CssBoxRole.ShortEntry && !axes.vertical && cascade.winner(FontSize) == null &&
+            cascade.winner(MarginLeft, MARGINS.logical[axes.logicalAtPhysical(3)])?.value != CssKeyword.Auto &&
+            cascade.hasScopedWinner(Width) && (cascade.winner(Width, InlineSize)?.value as? CssMeasure)?.unit == CssUnit.Em
+        ) return false
         // 仅单侧自动外边距的标题列与标题共用文字基准，居中的普通容器仍按作者尺寸。
         if (cascade.role == CssBoxRole.HeadingFrame &&
             (cascade.winner(MarginLeft, MARGINS.logical[axes.logicalAtPhysical(3)])?.value == CssKeyword.Auto) !=

@@ -50,6 +50,41 @@ class PageBleedTest {
     private lateinit var index: ChapterCfiIndex
 
     @Test
+    fun 装饰宽空格保留行盒并与负外边距标题重叠() {
+        val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
+        val css = """p{line-height:130%}
+            .mark{font-size:1.3em;padding:2px;margin:0 auto -2.3em 4em;width:3em;
+                border-radius:20px;background:red;text-align:center}
+            .title{font-size:1.3em;margin:-1.2em auto 0 2em;padding:3px 2px 1px;width:3em;background:white}"""
+        val body = "<p><br/></p><p class='mark'>　</p><p class='title'>AB</p>"
+        val page = pages(body, css, reader = reader).single()
+        val mark = page.backgrounds.first().rect
+        assertEquals(32f, mark.top, .1f)
+        assertEquals(37.8f, mark.height, .1f)
+        assertEquals(mark.bottom - 59.8f, page.backgrounds.last().rect.top, .1f)
+        pixels(page) { color ->
+            assertEquals(Color.Red, color(160, 82))
+            assertEquals(Color.White, color(193, 65))
+        }
+    }
+
+    @Test
+    fun 短文本外框按阅读字号计算宽度和内距且不影响作者盒() {
+        val reader = CssReaderStyle(fontSize = 20f)
+        val css = ".entry{width:8em;padding-left:.7em;border:3px solid}"
+        val short = "<p><a href='#a'><b>A</b></a></p>"
+        fun frame(text: String, extra: String = "") =
+            pages("<div class='entry'>$text</div>", "$css .entry{$extra}", reader = reader).single()
+        val page = frame(short)
+        assertEquals(180f, page.borders.single().rect.width, .01f)
+        assertEquals(17f, page.lines.single().rect.left, .01f)
+        assertEquals(145.2f, frame(short, "margin:0 auto").borders.single().rect.width, .01f)
+        assertEquals(145.2f, frame(short, "font-size:1em").borders.single().rect.width, .01f)
+        assertEquals(145.2f, frame(short + short).borders.single().rect.width, .01f)
+        assertEquals(145.2f, frame("<p>${"A".repeat(41)}</p>").borders.single().rect.width, .01f)
+    }
+
+    @Test
     fun 宽空格占位段落不挤下边框且保留显式换行和正文空格() {
         val reader = CssReaderStyle(fontSize = 20f, paragraphSpacing = 10f)
         val css = "div{width:80px;height:280px;border:1px solid;margin:8% auto 0}p{line-height:150%}"

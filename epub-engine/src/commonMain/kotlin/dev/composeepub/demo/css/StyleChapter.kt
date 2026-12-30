@@ -899,13 +899,45 @@ internal fun StyledElement.isEmptyTextBlock(): Boolean {
     }
 }
 
-internal enum class CssBoxRole { Text, Container, HeadingFrame }
+internal enum class CssBoxRole { Text, Container, HeadingFrame, ShortEntry }
 
 private fun CssElementContext.boxRole(): CssBoxRole {
     if (tag in TEXT_BLOCKS || parent?.tag in HEADING_TAGS) return CssBoxRole.Text
     val first = element.children.firstOrNull { checkCancellation(); it is EpubElement } as? EpubElement
-    return if (first?.tag in HEADING_TAGS) CssBoxRole.HeadingFrame else CssBoxRole.Container
+    if (first?.tag in HEADING_TAGS) return CssBoxRole.HeadingFrame
+    return if (first != null && hasSingleShortEntry()) CssBoxRole.ShortEntry else CssBoxRole.Container
 }
+
+/** 墨屿 RC-02 只缩放单条短文本的外框，忽略源码缩进，保留行内链接和强调。 */
+private fun CssElementContext.hasSingleShortEntry(): Boolean {
+    var length = 0
+    fun collect(parent: EpubElement): Boolean {
+        var block = false
+        for (child in parent.children) {
+            checkCancellation()
+            when (child) {
+                is EpubText -> {
+                    val text = child.text.trim()
+                    if (block && text.isNotEmpty()) return false
+                    length += text.length
+                    if (length > 40) return false
+                }
+                is EpubElement -> {
+                    if (block || child.tag in ENTRY_EXCLUSIONS) return false
+                    if (child.tag in TEXT_BLOCKS || child.tag == "div" || child.tag == "section") {
+                        if (length != 0) return false
+                        block = true
+                    }
+                    if (!collect(child)) return false
+                }
+            }
+        }
+        return true
+    }
+    return collect(element) && length > 0
+}
+
+private val ENTRY_EXCLUSIONS = setOf("img", "svg", "br", "hr", "table", "video", "audio")
 
 private fun ComputedCss.canReuseStyle(): Boolean =
     content == null && counterReset == null && counterIncrement == null && style.components.text.fill?.scope == null
