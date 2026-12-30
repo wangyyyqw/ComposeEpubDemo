@@ -14,6 +14,7 @@ import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.hasCssToken
 import dev.composeepub.demo.css.objectFit
 import dev.composeepub.demo.css.positionOffsets
@@ -91,6 +92,7 @@ internal fun decideFullPageImage(
 
 private val fullSize = CssLength(100f, CssLengthUnit.Percent)
 private val zeroInsets = CssInsets()
+private val centeredMargins = CssInsets(left = autoMargin, right = autoMargin)
 private val coverContainers = setOf("html", "body", "section", "div", "p", "span", "figure") + HEADINGS
 private val coverSeparators = Regex("""[\s_.-]+""")
 private val coverLabel = Regex(
@@ -147,9 +149,9 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: I
     if (whiteCanvas && !bounded && !coverHint) return null
     val boundedCover = bounded && (coverHint || marked || node.isMarkedCover() || node.attributes["alt"].isCoverLabel() ||
         node.matchesDeclaredCover(chapter))
-    if (node.style.position != CssPosition.Static || !node.allowsFullPageImage(boundedCover)) return null
     val headingCover = heading?.isMarkedCover() == true
     val cover = simple && (coverHint || boundedCover || headingCover) && node.allowsCoverSize(viewportWidth)
+    if (node.style.position != CssPosition.Static || !node.allowsFullPageImage(boundedCover, cover)) return null
     return node.standaloneHtmlImage(chapter, heading, cover, allowVariant = simple && !boundedCover)
 }
 
@@ -243,12 +245,13 @@ private fun StyledElement.isPlainImageContainer(): Boolean {
         (style.height == null || style.height == fullSize) && allowsFullPageImage()
 }
 
-private fun StyledElement.allowsFullPageImage(boundedCover: Boolean = false): Boolean {
+private fun StyledElement.allowsFullPageImage(boundedCover: Boolean = false, cover: Boolean = false): Boolean {
     if (style.display == CssDisplay.None || style.visibility != CssVisibility.Visible || style.float != CssFloat.None) return false
     if ("onclick" in attributes || "usemap" in attributes || "data-duokan-track" in attributes) return false
-    // 标题的默认上下外边距不限制封面宽度，普通图片及容器仍保留四边约束。
+    // 标题允许默认上下间距，独立封面还允许左右自动居中。
     val margin = style.margin
-    if (margin != zeroInsets && (tag !in HEADINGS || margin.left != zeroInsets.left || margin.right != zeroInsets.right)) return false
+    val headingMargin = tag in HEADINGS && margin.left == zeroInsets.left && margin.right == zeroInsets.right
+    if (margin != zeroInsets && !headingMargin && !(cover && margin == centeredMargins)) return false
     if (style.maxHeight != null && !boundedCover) return false
     return !style.constrainsPageImage() && !style.hasImageDecoration()
 }

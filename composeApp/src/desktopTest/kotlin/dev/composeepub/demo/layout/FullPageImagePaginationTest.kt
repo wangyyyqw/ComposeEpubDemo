@@ -37,6 +37,29 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
+    fun 水平自动外边距只放行有封面语义的独立图片() {
+        val portrait = ImageBitmap(860, 1188)
+        val paper = Rect(-10f, -83f, 710f, 1517f)
+        fun book(margin: String, label: String = "封面"): EpubChapter {
+            val image = EpubElement("img", mapOf("src" to "a.jpg", "alt" to label), emptyList())
+            val heading = EpubElement("h1", mapOf("title" to label), listOf(image))
+            return chapter(listOf(heading), stylesheet = """
+                h1 { text-align:center; margin:0; padding:0; duokan-bleed:lefttopright }
+                img { display:block; width:100%; height:auto; max-width:100%; margin:$margin }
+            """.trimIndent())
+        }
+        val page = paginate(book("0 auto")) { portrait }.single()
+        assertTrue(page.isStandaloneImage && !page.isCssFullPageImage)
+        val rect = page.images.single().bitmapDestination(portrait, paper)
+        assertEquals(paper.center, rect.center)
+        assertEquals(612f, rect.width, .01f)
+        assertEquals(612f * 1188 / 860, rect.height, .01f)
+        for (ordinary in listOf(book("0 auto", "插图"), book("8px auto"), book("0 auto 0 0"), book("0 5%"))) {
+            assertNull(decideFullPageImage(ordinary, styleChapter(ordinary), 364))
+        }
+    }
+
+    @Test
     fun 首章封面替代文字允许普通块和Flex包裹低分辨率竖图() {
         val portrait = ImageBitmap(428, 571)
         val paper = Rect(-10f, -83f, 710f, 1517f)
