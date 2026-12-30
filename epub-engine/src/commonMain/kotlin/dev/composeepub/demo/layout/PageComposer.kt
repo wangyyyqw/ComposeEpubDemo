@@ -2247,9 +2247,15 @@ internal class PageComposer(
         if (measured.inlineBackgrounds.isNotEmpty()) {
             addInlineBackgrounds(line, Offset(origin.x, line.baseline + dy), measured.inlineBackgrounds, paintBaseline = baseline)
         }
-        // 在原生行坐标裁出当前行，逻辑行高变化后也不会重复绘制相邻行。
-        val top = line.rect.top + dy
-        val bottom = line.rect.bottom + dy
+        // 只有独绘的混排行才能扩展裁剪带，共用整段布局时必须隔开相邻行。
+        val box = measured.box
+        val isolated = measured.isolatedPaint != null || line.textLayout.lineCount == 1
+        val expand = isolated && box.mixedMetrics
+        val y = line.baseline + dy
+        val top = if (expand) minOf(line.rect.top + dy, y - box.ascent, y + shift - box.contentAscent)
+            else line.rect.top + dy
+        val bottom = if (expand) maxOf(line.rect.bottom + dy, y - box.ascent + box.height, y + shift + box.contentDescent)
+            else line.rect.bottom + dy
         measured.isolatedPaint?.let { local ->
             val point = origin + Offset(line.rect.left - line.layoutOrigin.x, line.baseline - local.firstBaseline)
             // 独绘布局只有本行文字，可保留超出原生行带的完整字形。

@@ -1041,10 +1041,10 @@ internal class ParagraphLayout(
         if (lines.size < 2 || paragraph.images.isNotEmpty() || paragraph.hasBidiControls ||
             lines.first().line.writingMode != CssWritingMode.HorizontalTb) return lines
         if (paragraph.boxes.isEmpty()) {
-            if (!paragraph.isHeading && lines.none { it.line.hardBreak }) return lines
             // 同字号也可能因排版行高小于实际字号而跨越行带。
+            val shortLineRisk = paragraph.isHeading || lines.any { it.line.hardBreak }
             val needsIsolation = lines.any {
-                it.box.mixedMetrics || it.box.height < it.line.textLayout.layoutInput.style.fontSize.value
+                it.box.mixedMetrics || (shortLineRisk && it.box.height < it.line.textLayout.layoutInput.style.fontSize.value)
             }
             if (!needsIsolation) return lines
         } else if (paragraph.boxes.any { it.content == null }) return lines

@@ -1,0 +1,66 @@
+/* 原书通过 fonts.css 引入字体，样书以自制字体验证 llf 的加载。 */
+@font-face { font-family: "llf"; src: url("Fonts/probe.ttf"); }
+
+body {
+    padding: 0%;
+    margin-top: 0%;
+    margin-bottom: 0%;
+    margin-left: 1%;
+    margin-right: 1%;
+    line-height: 130%;
+    text-align: justify;
+    font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+p {
+    text-align: justify;
+    text-indent: 2em;
+    line-height: 130%;
+    margin-right: 1%;
+    margin-left: 1%;
+    font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+div {
+    margin: 0px;
+    padding: 0px;
+    line-height: 130%;
+    text-align: center;
+    font-family: "zw";
+}
+
+div.textdA1 {
+    margin: 0em 0em 0em 0em;
+    text-align: left;
+    text-indent: 0em;
+    duokan-text-indent: 0em;
+    duokan-bleed: lefttopright;
+}
+
+img.textiA1 {
+    width: 100%;
+}
+
+h2.texthA1 {
+    font-family: "llf","黑体", sans-serif;
+    text-align: left;
+    font-weight: 900;
+    font-size: 0.8em;
+    margin: -1em 0em 3em 0em;
+    color: #413245;
+    line-height: 130%;
+}
+
+h2.texthA1 b {
+    font-family: "llf","黑体", sans-serif;
+    font-size: 0.9em;
+    font-weight: 900;
+    color: #c2181e;
+}
+
+span.up {
+    color: #aa2116;
+    font-size:2em;
+    font-weight:bold;
+    text-indent: 2em;
+}

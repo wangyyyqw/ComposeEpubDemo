@@ -185,6 +185,26 @@ class AutoMarginLayoutTest {
     }
 
     @Test
+    fun 放大首字的软换行正文按原基线独绘且不裁掉首行() {
+        val body = "<p><span>春</span>风穿过山谷来到河畔，屋檐下的燕子飞向远方。</p>"
+        for (align in listOf("justify", "left")) {
+            val css = "p{text-align:$align;text-indent:2em;line-height:1.6}span{font-size:2em;color:red}"
+            val page = layout(body, css, 320).first
+            assertTrue(page.lines.size > 1)
+            assertEquals(40f, page.lines.first().rect.left, .51f)
+            assertEquals(page.lines.size, page.textSlices.size)
+            assertEquals(page.sourceText, page.textSlices.joinToString("") { it.layout.layoutInput.text.text })
+            for ((line, slice) in page.lines.zip(page.textSlices)) {
+                assertEquals(1, slice.layout.lineCount)
+                assertEquals(line.baseline, slice.origin.y + slice.layout.firstBaseline, .01f)
+            }
+            val first = page.lines.first().rect
+            assertTrue(page.textSlices.first().top <= first.top + .01f)
+            assertTrue(page.textSlices.first().bottom >= first.bottom - .01f)
+        }
+    }
+
+    @Test
     fun 混合字号的分行标题不按对齐方式或行数裁切字形() {
         val css = "h2{font-size:1em;line-height:130%;font-weight:900}h2 b{font-size:1.2em;color:#8a1111}"
         for (align in listOf("left", "right", "center")) {
