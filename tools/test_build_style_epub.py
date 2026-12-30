@@ -91,8 +91,16 @@ class StyleBookTest(unittest.TestCase):
             self.assertEqual(["../006/Images/card.png", "../005/Images/cover.png"], sources)
             self.assertIn(href, archive.read(NAV).decode())
 
+    def test_volume_cover_preserves_filename_and_width(self):
+        build(self.book)
+        with ZipFile(self.book) as archive:
+            href = "051/x1cover.xhtml"
+            self.assertIn(href, archive.read(OPF).decode())
+            root = ElementTree.fromstring(archive.read(f"EPUB/{href}"))
+            self.assertEqual("900", root.find(".//{*}img").get("width"))
+
     def test_only_explicit_spine_properties(self):
-        self.assertEqual(50, build(self.book))
+        self.assertEqual(51, build(self.book))
         with ZipFile(self.book) as archive:
             opf = ElementTree.fromstring(archive.read(OPF))
             flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")

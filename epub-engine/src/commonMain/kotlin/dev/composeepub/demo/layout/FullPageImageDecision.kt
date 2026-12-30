@@ -51,6 +51,7 @@ internal data class FullPageImageAnalysis(
 internal fun decideFullPageImage(
     chapter: EpubChapter,
     styledRoot: StyledElement,
+    viewportWidth: Int = 0,
 ): FullPageImageDecision? {
     val layout = chapter.layoutExtension.layout
     val properties = chapter.spineProperties
@@ -60,7 +61,7 @@ internal fun decideFullPageImage(
     val mode = when {
         fixedLayout -> FullPageImageDecisionMode.FixedLayout
         properties.fullScreen || properties.fitWindow -> FullPageImageDecisionMode.ExplicitOpfFlag
-        layout == EpubLayoutType.Reflow -> return styledRoot.standaloneImage(chapter)
+        layout == EpubLayoutType.Reflow -> return styledRoot.standaloneImage(chapter, viewportWidth)
         else -> return null
     }
     val visibleOnly = fixedLayout || properties.interactiveFullScreen
@@ -104,7 +105,8 @@ internal fun FullPageImageDecision.acceptsCoverSize(size: IntSize, index: Int): 
     size.width <= size.height * .9 && (image.tag == "image" || image.isFirstCover(index) || minOf(size.width, size.height) >= 600)
 
 /** 只沿唯一可见内容向下查找，遇到混排、生成内容或交互元素立即保留原文流。 */
-private fun StyledElement.standaloneImage(chapter: EpubChapter): FullPageImageDecision? {
+private fun StyledElement.standaloneImage(chapter: EpubChapter, viewportWidth: Int): FullPageImageDecision? {
+    val fileCover = chapter.path.substringAfterLast('/').substringBeforeLast('.').isCoverLabel()
     var node = this
     var heading: StyledElement? = null
     var simple = true
@@ -116,6 +118,8 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter): FullPageImageDe
             whiteCanvas = true
             node = node.copy(style = node.style.copy(backgroundColor = null))
         }
+        val authoredMargin = node.style.authoredImageRowMargin
+        if (fileCover && authoredMargin != null) node = node.copy(style = node.style.copy(margin = authoredMargin))
         if (!node.isPlainImageContainer()) return null
         if (node.tag in HEADINGS) {
             if (heading != null) return null
@@ -126,28 +130,35 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter): FullPageImageDe
             node.style.writingMode == CssWritingMode.HorizontalTb
         node = node.onlyVisibleChild() ?: return null
     }
-    // 双上限只约束图片大小，必须另有封面依据才能接管白色画布和阅读边距。
     val bounded = node.style.maxWidth == fullSize && node.style.maxHeight == fullSize
-    if (whiteCanvas && !bounded) return null
-    val boundedCover = bounded && (marked || node.isMarkedCover() || node.attributes["alt"].isCoverLabel() ||
+    if (whiteCanvas && !bounded && !fileCover) return null
+    val boundedCover = bounded && (fileCover || marked || node.isMarkedCover() || node.attributes["alt"].isCoverLabel() ||
         chapter.resourcePaths?.matchesDeclaredCover(chapter.path, node.imageSource()) == true)
-    return node.standaloneHtmlImage(chapter, heading, simple, boundedCover)
+    if (node.style.position != CssPosition.Static || !node.allowsFullPageImage(boundedCover)) return null
+    val headingCover = heading != null && (node.isFirstCover(chapter.spineIndex) || heading.isMarkedCover())
+    val cover = simple && (fileCover || boundedCover || headingCover) && node.allowsCoverSize(viewportWidth)
+    return node.standaloneHtmlImage(chapter, heading, cover, allowVariant = simple && !boundedCover)
+}
+
+/** 固定宽度按实际版心判断，缩略图和显式限定高度的图片保留原文流。 */
+private fun StyledElement.allowsCoverSize(viewportWidth: Int): Boolean {
+    if ("height" in attributes || style.height != null && style.height != fullSize) return false
+    if (style.objectFit == CssObjectFit.Cover) return false
+    val width = style.width ?: return "width" !in attributes
+    if (width == fullSize) return true
+    return viewportWidth > 0 && width.resolve(viewportWidth.toFloat()) >= viewportWidth * .85f
 }
 
 private fun StyledElement.standaloneHtmlImage(
-    chapter: EpubChapter, heading: StyledElement?, simple: Boolean, boundedCover: Boolean,
+    chapter: EpubChapter, heading: StyledElement?, cover: Boolean, allowVariant: Boolean,
 ): FullPageImageDecision? {
     if (attributes["src"].isNullOrBlank() || isZhangyueNote()) return null
-    if (style.position != CssPosition.Static || !allowsFullPageImage(boundedCover)) return null
-    val headingCover = heading != null && (isFirstCover(chapter.spineIndex) || heading.isMarkedCover())
     val sized = "width" in attributes || "height" in attributes
     val mode = when {
         !sized && style.width == fullSize && style.height == fullSize && (heading == null || heading.style.margin == zeroInsets) ->
             FullPageImageDecisionMode.CssFullPage
-        !sized && simple && (boundedCover || headingCover) &&
-            (style.width == null || style.width == fullSize) && (style.height == null || style.height == fullSize) &&
-            style.objectFit != CssObjectFit.Cover -> FullPageImageDecisionMode.FloatingCover
-        !boundedCover && simple && allowsAutomaticVariant() && hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
+        cover -> FullPageImageDecisionMode.FloatingCover
+        allowVariant && allowsAutomaticVariant() && hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
         else -> return null
     }
     return FullPageImageDecision(this, true, FullPageImageAlignment.Center, mode)

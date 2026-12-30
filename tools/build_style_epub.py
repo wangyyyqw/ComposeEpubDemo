@@ -57,6 +57,9 @@ def chapters(directory):
         # 保持已有回归书中的纯图章节路径。
         pictures = body.find(".//{*}img") is not None and not "".join(body.itertext()).strip()
         href = f"{number}/pictures.xhtml" if pictures else f"{number}/chapter.xhtml"
+        # 此样例验证书脊文件名语义，必须保留原章文件名。
+        if name == "051-固定宽度分卷封面":
+            href = f"{number}/x1cover.xhtml"
         yield number, name, href, chapter, css, root.find(".//{http://www.w3.org/2000/svg}svg") is not None
 
 

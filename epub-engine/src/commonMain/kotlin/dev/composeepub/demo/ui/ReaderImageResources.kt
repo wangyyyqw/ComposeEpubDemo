@@ -245,7 +245,7 @@ internal class ReaderImageResources(
         chapter: EpubChapter, styled: StyledChapter, viewport: IntSize, devicePixelRatio: Float, paper: Rect?,
     ): FullPageTarget? {
         if (!sources.allowArchive) return null
-        val decision = decideFullPageImage(chapter, styled.root) ?: return null
+        val decision = decideFullPageImage(chapter, styled.root, viewport.width) ?: return null
         val attrs = decision.image.attributes
         val path = attrs["src"] ?: attrs["xlink:href"] ?: attrs["href"] ?: attrs["data"] ?: return null
         val archive = resolveEpubImageForDisplay(chapter.path, path, chapter.resourcePaths)
@@ -276,7 +276,7 @@ internal class ReaderImageResources(
             prepareWithMetadata(chapter, styled, viewport, devicePixelRatio, probeArchive, paper, readArchive))
         val ordinary = chapter.layoutExtension.layout == EpubLayoutType.Reflow &&
             !chapter.spineProperties.fullScreen && !chapter.spineProperties.fitWindow &&
-            decideFullPageImage(chapter, styled.root) == null
+            decideFullPageImage(chapter, styled.root, viewport.width) == null
         val usages = if (ordinary) displayBoxImageUsages(
             chapter.path, styled.root, context, styled.resourcePaths, sampleGalleries = owner != null && planImageDecode != null,
         )?.filter { allowed(it.reference) } else null

@@ -86,6 +86,7 @@ internal class CssReaderScope(
             margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
             fontSize = size, textIndentLength = indent, textIndent = if (indent.unit == CssLengthUnit.Px) indent.value else 0f,
             relativeFontSizePx = relativeSizePx.takeIf { size == css.fontSize },
+            authoredImageRowMargin = css.margin.takeIf { imageRow && margin != it },
             scaledVerticalMargins = if (margin == css.margin) verticalMargins() else null,
             authoredProseCompact = compact, authoredProseStructured = false)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。

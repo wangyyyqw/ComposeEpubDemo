@@ -165,7 +165,7 @@ internal suspend fun paginateChapterCooperatively(
     if (viewportWidth <= 0 || viewportHeight <= 0) return emptyList()
     val cfi = ChapterCfiIndex(chapter)
     checkCancellation()
-    val fullPageDecision = decideFullPageImage(chapter, styledRoot)
+    val fullPageDecision = decideFullPageImage(chapter, styledRoot, viewportWidth)
     if (resume != null && fullPageDecision != null) throw ChapterResumeRejected()
     val useIntrinsicImageSize = (fullPageDecision == null || fullPageDecision.mode.standalone) &&
         chapter.layoutExtension.layout == EpubLayoutType.Reflow &&

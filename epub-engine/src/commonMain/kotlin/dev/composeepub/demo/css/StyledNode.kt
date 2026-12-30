@@ -191,6 +191,8 @@ data class CssStyle(
     internal val unitlessLineHeight: Double? = null,
     /** 作者相对上下边距在阅读字号覆盖前后的双精度投影。 */
     internal val scaledVerticalMargins: Pair<Double?, Double?>? = null,
+    /** 纯图行被阅读段距覆盖前的外边距，用于判断原书是否限制独立图片。 */
+    internal val authoredImageRowMargin: CssInsets? = null,
     /** 仅本地 CSS 指定的方向。HTML dir 提示仍参与正式排版的 direction 计算。 */
     internal val declaredDirection: CssDirection? = null,
 ) {

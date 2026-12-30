@@ -37,6 +37,48 @@ class FullPageImagePaginationTest {
     private val smallBitmap = ImageBitmap(30, 10)
 
     @Test
+    fun 章节文件名封面仅忽略阅读器注入的纯图段距() {
+        val row = EpubElement("div", emptyMap(), listOf(img("900", src = "art.jpg")))
+        val portrait = ImageBitmap(600, 900)
+        fun page(file: String, css: String = ""): ReaderPage {
+            val book = chapter(listOf(row), stylesheet = "img { display:inline } $css")
+                .copy(path = "OPS/$file.xhtml", spineIndex = 1)
+            val reader = CssReaderStyle(paragraphSpacing = 10f)
+            val root = prepareChapterStyles(book, readerStyle = reader).root
+            return paginateChapter(book, root, 364, 713, measurer, imageFor = { portrait }).single()
+        }
+        assertTrue(page("x1cover").isStandaloneImage)
+        assertFalse(page("x1cover", "div { margin-top:10px }").fullPageArtwork)
+        val ordinary = page("art")
+        assertFalse(ordinary.fullPageArtwork)
+        assertEquals(10f, ordinary.images.single().contentRect.top, .01f)
+    }
+
+    @Test
+    fun 章节文件名标注的独立大竖图按版心宽度判断悬浮封面() {
+        fun book(file: String, width: String?, height: String? = null) =
+            chapter(listOf(EpubElement("div", emptyMap(), listOf(img(width, height, "art.jpg")))))
+                .copy(path = "OPS/$file.xhtml", spineIndex = 1)
+        val portrait = ImageBitmap(600, 900)
+        val paper = Rect(0f, 0f, 720f, 1600f)
+        for (item in listOf(book("x1cover", "900"), book("Vol-2-Cover", "170"), book("内封", null))) {
+            val page = paginate(item) { portrait }.single()
+            assertTrue(page.isStandaloneImage && !page.isCssFullPageImage)
+            val rect = page.images.single().bitmapDestination(portrait, paper)
+            assertEquals(612f, rect.width, .001f)
+            assertEquals(918f, rect.height, .001f)
+            assertEquals(paper.center, rect.center)
+        }
+        for (item in listOf(book("discover", "900"), book("illustration", "900"),
+            book("x1cover", "169"), book("x1cover", "900", "120"))) {
+            assertFalse(paginate(item) { portrait }.first().fullPageArtwork)
+        }
+        val cover = book("x1cover", "900")
+        assertFalse(paginate(cover) { ImageBitmap(900, 600) }.first().fullPageArtwork)
+        assertFalse(paginate(cover) { ImageBitmap(300, 450) }.first().fullPageArtwork)
+    }
+
+    @Test
     fun 双上限独立图片按声明资源或首章封面语义悬浮() {
         val css = "body { background:#fff; text-align:center } img { max-width:100%; max-height:100% }"
         val paths = EpubResourcePaths(listOf("OPS/a.jpg", "OPS/other/a.jpg"), declaredCoverPath = "OPS/a.jpg")
