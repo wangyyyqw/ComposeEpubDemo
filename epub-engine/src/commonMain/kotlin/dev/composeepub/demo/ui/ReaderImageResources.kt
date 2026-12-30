@@ -589,6 +589,10 @@ internal class ReaderImageResources(
         if (target.decision.mode == FullPageImageDecisionMode.FloatingCover &&
             original.intrinsicSize?.let { target.decision.acceptsCoverSize(it, chapter.spineIndex) } == false
         ) return null
+        if (target.decision.mode == FullPageImageDecisionMode.AutomaticVariant) {
+            val size = original.intrinsicSize ?: return null
+            if (size.width > size.height) return null
+        }
         val originalKey = if (original.entryExists == true) original.sourceKey else target.key
         return fullscreenImageVariant(chapter, target.decision, originalKey, viewport, paper)
     }

@@ -92,7 +92,7 @@ class StyleBookTest(unittest.TestCase):
             self.assertIn(href, archive.read(NAV).decode())
 
     def test_only_explicit_spine_properties(self):
-        self.assertEqual(41, build(self.book))
+        self.assertEqual(42, build(self.book))
         with ZipFile(self.book) as archive:
             opf = ElementTree.fromstring(archive.read(OPF))
             flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")
@@ -147,6 +147,12 @@ class StyleBookTest(unittest.TestCase):
             image = cover.find(".//{*}image")
             self.assertEqual("../005/Images/cover.png", image.get("{http://www.w3.org/1999/xlink}href"))
             self.assertIsNone(opf.find(".//{*}itemref[@idref='ch041']").get("properties"))
+            plate = ElementTree.fromstring(archive.read("EPUB/042/chapter.xhtml"))
+            self.assertEqual("Images/art.png", plate.find(".//{*}image").get("{http://www.w3.org/1999/xlink}href"))
+            self.assertIsNone(opf.find(".//{*}itemref[@idref='ch042']").get("properties"))
+            for path in ("042/Images/art.png", "042/Images/art~slim.png"):
+                self.assertIn(path, paths)
+                self.assertIn(f"EPUB/{path}", archive.namelist())
 
     def test_invalid_records_do_not_leave_a_partial_book(self):
         html = self.root / "001-正文.html"

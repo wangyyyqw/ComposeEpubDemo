@@ -185,6 +185,45 @@ class FullPageImagePaginationTest {
     }
 
     @Test
+    fun 独立单图只在窄版匹配且可解码时整页等比绘制() {
+        val original = "OPS/plate.jpeg"
+        val slim = "OPS/plate~slim.png"
+        val paths = EpubResourcePaths(listOf(original, slim))
+        val source = ImageBitmap(75, 100)
+        val narrow = ImageBitmap(45, 100)
+        val viewport = IntSize(360, 720)
+        val paper = Rect(-20f, -40f, 380f, 760f)
+        val html = chapter(listOf(EpubElement("img", mapOf("src" to "plate.jpeg"), emptyList())))
+        val wide = chapter(listOf(EpubElement("img", mapOf("src" to "plate.jpeg", "width" to "85%"), emptyList())))
+        for (book in listOf(svgTitlePage(), html, wide).map { it.copy(resourcePaths = paths) }) {
+            val root = styleChapter(book)
+            val decision = assertNotNull(decideFullPageImage(book, root))
+            val variant = assertNotNull(fullscreenImageVariant(book, decision, original, viewport, paper))
+            assertEquals(original, variant.copy(targetAspectRatio = .8).select {
+                if (it == slim) IntSize(45, 100) else IntSize(75, 100)
+            })
+            fun page(decoded: ImageBitmap?) = paginateChapterWithImageMetadata(
+                book, root, viewport.width, viewport.height, measurer, checkCancellation = {}, paperBounds = paper,
+                layoutContract = ChapterLayoutContract.FrozenPublication, fullscreenVariant = variant,
+                imageMetadataFor = { EpubImageMetadata(it, true, true, IntSize(if (it == slim) 450 else 750, 1000)) },
+                imageFor = { if (it == slim) decoded else source },
+            ).single()
+            val full = page(narrow)
+            assertTrue(full.fullPageArtwork)
+            val image = full.images.single()
+            assertEquals(slim, image.resourcePath)
+            val rect = image.bitmapDestination(narrow, paper)
+            assertEquals(400f, rect.width, .01f)
+            assertEquals(400f / .45f, rect.height, .01f)
+            val fallback = page(null)
+            assertFalse(fallback.fullPageArtwork)
+            assertEquals(original, fallback.images.single().resourcePath)
+        }
+        val captioned = svgTitlePage(caption = "说明").copy(resourcePaths = paths)
+        assertNull(decideFullPageImage(captioned, styleChapter(captioned)))
+    }
+
+    @Test
     fun SVG局部插图偏移裁切图注不进入独立扉页() {
         val portrait = ImageBitmap(1000, 1443)
         val paths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/other/plate.jpeg"), declaredCoverPath = "OPS/plate.jpeg")

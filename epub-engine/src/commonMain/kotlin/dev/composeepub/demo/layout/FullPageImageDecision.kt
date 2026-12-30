@@ -19,6 +19,7 @@ import dev.composeepub.demo.css.objectFit
 import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubLayoutType
+import dev.composeepub.demo.epub.resolveEpubPath
 
 internal data class FullPageImageDecision(
     val image: StyledElement,
@@ -29,9 +30,9 @@ internal data class FullPageImageDecision(
 )
 
 internal enum class FullPageImageDecisionMode {
-    FixedLayout, ExplicitOpfFlag, CssFullPage, FloatingCover;
+    FixedLayout, ExplicitOpfFlag, CssFullPage, FloatingCover, AutomaticVariant;
 
-    val standalone get() = this == CssFullPage || this == FloatingCover
+    val standalone get() = this == CssFullPage || this == FloatingCover || this == AutomaticVariant
 }
 
 internal enum class FullPageImageAlignment { Center, Left, Right }
@@ -108,7 +109,7 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter): FullPageImageDe
     var heading: StyledElement? = null
     var simple = true
     while (node.tag != "img") {
-        if (node.tag == "svg") return if (simple) node.declaredSvgCover(chapter) else null
+        if (node.tag == "svg") return if (simple) node.standaloneSvgImage(chapter) else null
         if (!node.isPlainImageContainer()) return null
         if (node.tag in HEADINGS) {
             if (heading != null) return null
@@ -118,34 +119,57 @@ private fun StyledElement.standaloneImage(chapter: EpubChapter): FullPageImageDe
             node.style.writingMode == CssWritingMode.HorizontalTb
         node = node.onlyVisibleChild() ?: return null
     }
-    return node.standaloneHtmlImage(chapter.spineIndex, heading, simple)
+    return node.standaloneHtmlImage(chapter, heading, simple)
 }
 
-private fun StyledElement.standaloneHtmlImage(index: Int, heading: StyledElement?, simple: Boolean): FullPageImageDecision? {
-    if (attributes["src"].isNullOrBlank() || "width" in attributes || "height" in attributes || isZhangyueNote()) return null
+private fun StyledElement.standaloneHtmlImage(chapter: EpubChapter, heading: StyledElement?, simple: Boolean): FullPageImageDecision? {
+    if (attributes["src"].isNullOrBlank() || isZhangyueNote()) return null
     if (style.position != CssPosition.Static || !allowsFullPageImage()) return null
+    val sized = "width" in attributes || "height" in attributes
     val mode = when {
-        style.width == fullSize && style.height == fullSize && (heading == null || heading.style.margin == zeroInsets) ->
+        !sized && style.width == fullSize && style.height == fullSize && (heading == null || heading.style.margin == zeroInsets) ->
             FullPageImageDecisionMode.CssFullPage
-        simple && heading != null && (isFirstCover(index) || heading.isMarkedCoverHeading()) &&
+        !sized && simple && heading != null && (isFirstCover(chapter.spineIndex) || heading.isMarkedCoverHeading()) &&
             (style.width == null || style.width == fullSize) && (style.height == null || style.height == fullSize) &&
             style.objectFit != CssObjectFit.Cover -> FullPageImageDecisionMode.FloatingCover
+        simple && allowsAutomaticVariant() && hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
         else -> return null
     }
     return FullPageImageDecision(this, true, FullPageImageAlignment.Center, mode)
 }
 
+/** 墨屿允许占版心至少 85% 的独立图片尝试窄版，保留明确受限的缩略图布局。 */
+private fun StyledElement.allowsAutomaticVariant(): Boolean {
+    if (style.objectFit == CssObjectFit.Cover || style.height != null && style.height != fullSize) return false
+    if (attributes["height"]?.trim()?.lowercase() !in setOf(null, "auto", "100%")) return false
+    val width = style.width
+    if (width != null) return width.unit == CssLengthUnit.Percent && width.value in 85f..100f
+    val attr = attributes["width"]?.trim() ?: return true
+    return attr.endsWith('%') && attr.dropLast(1).toFloatOrNull()?.let { it in 85f..100f } == true
+}
+
 /** 只有单图占满整个视框时才可去掉 SVG 包装。局部插图、叠图和裁切仍由原文流排版。 */
-private fun StyledElement.declaredSvgCover(chapter: EpubChapter): FullPageImageDecision? {
+private fun StyledElement.standaloneSvgImage(chapter: EpubChapter): FullPageImageDecision? {
     val image = onlyVisibleChild()?.takeIf { it.tag == "image" } ?: return null
-    if (chapter.resourcePaths?.matchesDeclaredCover(chapter.path, image.imageSource()) != true) return null
     if (style.width != fullSize || style.height != null && style.height != fullSize) return null
     if (!isPlainSvgLayer() || !image.isPlainSvgLayer()) return null
     val box = svgViewBox() ?: return null
     if (box.left != 0f || box.top != 0f) return null
     if (image.style.width?.resolveOrNull(box.width) != box.width ||
         image.style.height?.resolveOrNull(box.height) != box.height) return null
-    return FullPageImageDecision(image, true, FullPageImageAlignment.Center, FullPageImageDecisionMode.FloatingCover)
+    val mode = when {
+        chapter.resourcePaths?.matchesDeclaredCover(chapter.path, image.imageSource()) == true ->
+            FullPageImageDecisionMode.FloatingCover
+        box.height >= box.width && image.hasSlimSibling(chapter) -> FullPageImageDecisionMode.AutomaticVariant
+        else -> return null
+    }
+    return FullPageImageDecision(image, true, FullPageImageAlignment.Center, mode)
+}
+
+private fun StyledElement.hasSlimSibling(chapter: EpubChapter): Boolean {
+    val paths = chapter.resourcePaths ?: return false
+    val key = resolveEpubPath(chapter.path, imageSource()) ?: return false
+    return paths.containsExact(key) && paths.slimSiblings(key).isNotEmpty()
 }
 
 private fun StyledElement.isPlainSvgLayer(): Boolean {

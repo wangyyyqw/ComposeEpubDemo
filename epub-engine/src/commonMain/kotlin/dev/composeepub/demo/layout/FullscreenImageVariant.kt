@@ -50,11 +50,11 @@ internal fun fullscreenImageVariant(
     if (properties.fitWindow) return null
     val cover = decision.mode.standalone &&
         chapter.resourcePaths?.matchesDeclaredCover(chapter.path, decision.image.imageSource()) == true
-    if (!cover && !properties.fullScreen) return null
+    if (!decision.mode.standalone && !properties.fullScreen) return null
     val dot = originalPath.lastIndexOf('.')
     if (dot <= originalPath.lastIndexOf('/') || originalPath.substring(0, dot).endsWith("~slim", true)) return null
     val siblings = chapter.resourcePaths?.slimSiblings(originalPath).orEmpty()
-    if (cover && siblings.isEmpty()) return null
+    if (decision.mode.standalone && siblings.isEmpty()) return null
     val target = when {
         decision.mode == FullPageImageDecisionMode.FixedLayout -> chapter.layoutExtension.aspectRatio
         else -> null
