@@ -252,6 +252,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 043 | 单字宽文字浮动与清除 · [CSS](tools/epub_styles/043-单字宽文字浮动与清除.css) · [HTML](tools/epub_styles/043-单字宽文字浮动与清除.html) | 364×713 版心、20px 基准字号下，标题右外边距为 −1em，12 段 1em 宽的文字从右向左并排。正文行高 1.1em，末尾清除浮动后全章 1 页，背景等比覆盖整纸。 |
 | 044 | 行内标题与纯图段距 · [CSS](tools/epub_styles/044-行内标题与纯图段距.css) · [HTML](tools/epub_styles/044-行内标题与纯图段距.html) | 364px 版心、阅读字号 20px 时，105% 字号的标题宽 10em（210px），六个橙色色块一行居中，保留五个空格。图片每行两张，宽度各占 40%。段距从 0 调为 10px 后，相邻图片行的起点间距增加 10px。 |
 | 045 | 混合字号首行与绘制裁剪 · [CSS](tools/epub_styles/045-混合字号首行与绘制裁剪.css) · [HTML](tools/epub_styles/045-混合字号首行与绘制裁剪.html) | 题图上、左、右出血。正文缩进 2em，红色粗体首字放大至 2em，与正文共用基线。缩窄版心触发软换行时，首行无白线，续行无重复笔画。混排段落在断行和对齐后按行独绘，裁剪范围包含行盒和字形上下沿，选区与分页沿用原布局。 |
+| 046 | 标题对齐拼写纠错 · [CSS](tools/epub_styles/046-标题对齐拼写纠错.css) · [HTML](tools/epub_styles/046-标题对齐拼写纠错.html) | 图片上外边距 30%，宽 50%，等比居中。两行提示居中并保留多看脚注，复用字体类的正文不居中。仅 h1–h6 和带 cover、title、chapter-title、preface-title、subtitle 类的 p 在无有效对齐且方向唯一时纠错（各 title 类允许数字后缀）。ennter、cener、cenetr、centre 归为 center，rihgt 归为 right，letf、lrft、lft 归为 left。 |
 
 ### 回归与对照采集
 

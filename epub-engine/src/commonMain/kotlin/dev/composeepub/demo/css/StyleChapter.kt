@@ -511,13 +511,14 @@ private class ChapterStyler(
         val cascade = cascadeFor(context.tag, path, StyledElementSource.Document, role)
         val matched = matchRules(context, path, count, cascade)
         addElementDeclarations(cascade, hints, inline, path)
+        cascade.recoverAlignment(context.classes)
         val computed = CssStyleComputer(cascade, parent, chapterRootFont, baseFontSize, checkCancellation)
             .compute(hasParent = path.isNotEmpty())
         checkCancellation()
         val pseudoLine = matched?.get(null)
         val line = computeFirstLine(cascade, pseudoLine, computed, parent, chapterRootFont)
         val styled = if (line == null) computed else computed.copy(style = computed.style.withFirstLine(line))
-        if (slot >= 0 && matched == null && computed.canReuseStyle()) {
+        if (slot >= 0 && matched == null && !cascade.alignmentDependsOnClass && computed.canReuseStyle()) {
             val winners = if (readerStyle != null) cascade.takeReaderWinners() else null
             cachedStyles[slot] = CachedElementStyle(parent, context.tag, chapterRootFont, ruleIndex.matchedPositions(count),
                 ElementStyle(computed, null, reused = true), winners, role)

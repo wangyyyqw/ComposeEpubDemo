@@ -16,6 +16,24 @@ internal data class CssDeclaration(
     override val property: CssProperty, override val value: Any, override val important: Boolean = false,
 ) : CssParsedDeclaration
 
+/** 错拼仅作为元素级纠错候选，不参与正常级联。 */
+internal data class CssAlignmentTypo(
+    override val value: CssTextAlign, override val important: Boolean,
+) : CssParsedDeclaration {
+    override val property = TextAlign
+}
+
+private fun CssRawDeclaration.alignmentFallback(): List<CssAlignmentTypo> {
+    if (name != "text-align") return emptyList()
+    val direction = when (value.cssFontValueTrim().lowercase()) {
+        "ennter", "cener", "cenetr", "centre" -> CssTextAlign.Center
+        "rihgt" -> CssTextAlign.Right
+        "letf", "lrft", "lft" -> CssTextAlign.Left
+        else -> return emptyList()
+    }
+    return listOf(CssAlignmentTypo(direction, important))
+}
+
 internal data class CssCustomDeclaration(
     val name: String, override val value: String, override val important: Boolean,
 ) : CssParsedDeclaration {
@@ -74,6 +92,7 @@ internal fun parseCssDeclarations(
                 }
             }
             else -> expandDeclaration(it.name, it.value, it.important, basePath, resourcePaths)
+                .ifEmpty { it.alignmentFallback() }
         }
         checkCancellation()
         expanded

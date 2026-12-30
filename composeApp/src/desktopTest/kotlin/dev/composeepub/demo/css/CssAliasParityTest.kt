@@ -102,6 +102,41 @@ class CssAliasParityTest {
         assertEquals(style.color, style.backgroundColor)
     }
 
+    @Test
+    fun 标题纠错不影响复用相同规则的正文() {
+        val nodes = listOf("cover kt", "kt", "kt SubTitle2", "kt", "chapter-title kt", "preface-title kt", "kt uncovered")
+            .map { EpubElement("p", mapOf("class" to it), listOf(EpubText("文字"))) }
+        val root = EpubElement("body", emptyMap(), nodes)
+        val sheet = EpubStyleSheet("c.css", "body{text-align:justify}.kt{text-align:ENNTER}")
+        val styled = styleChapter(EpubChapter(0, "c.xhtml", root, listOf(sheet)), baseFontSize = 16f)
+        for ((index, child) in styled.children.withIndex()) {
+            val expected = if (index in listOf(1, 3, 6)) CssTextAlign.Justify else CssTextAlign.Center
+            assertEquals(expected, (child as StyledElement).style.textAlign, nodes[index].attributes.toString())
+        }
+    }
+
+    @Test
+    fun 标题只在缺少有效声明且方向唯一时纠错() {
+        fun alignment(inline: String, rule: String = "text-align:ennter!important"): CssTextAlign {
+            val heading = EpubElement("h2", mapOf("style" to inline), listOf(EpubText("标题")))
+            val root = EpubElement("body", emptyMap(), listOf(heading))
+            val sheet = EpubStyleSheet("c.css", "body{text-align:justify}h2{$rule}")
+            val styled = styleChapter(EpubChapter(0, "c.xhtml", root, listOf(sheet)), baseFontSize = 16f)
+            return (styled.children.single() as StyledElement).style.textAlign
+        }
+        assertEquals(CssTextAlign.Right, alignment("text-align:right"))
+        assertEquals(CssTextAlign.Justify, alignment("text-align:rihgt"))
+        assertEquals(CssTextAlign.Center, alignment("text-align:cenetr"))
+        assertEquals(CssTextAlign.Justify, alignment("text-align:leftr", ""))
+        assertEquals(CssTextAlign.Right, alignment("text-align:rihgt", ""))
+        for (typo in listOf("letf", "lrft", "lft")) {
+            assertEquals(CssTextAlign.Left, alignment("text-align:$typo", ""))
+        }
+        for (typo in listOf("cener", "cenetr", "centre")) {
+            assertEquals(CssTextAlign.Center, alignment("text-align:$typo", ""))
+        }
+    }
+
     private fun paragraph(declarations: String): CssStyle {
         val paragraph = EpubElement("p", emptyMap(), listOf(EpubText("正文")))
         val root = EpubElement("body", emptyMap(), listOf(paragraph))

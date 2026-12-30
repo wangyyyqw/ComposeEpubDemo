@@ -28,6 +28,8 @@ internal interface CssReaderWinners {
     fun hasScopedWinner(property: CssProperty): Boolean
 }
 
+private val titleClass = Regex("""(?:cover|(?:chapter-|preface-|sub)?title[0-9]*)""", RegexOption.IGNORE_CASE)
+
 internal class CssCascade(
     private val tag: String? = null,
     private val trace: Boolean = false,
@@ -40,6 +42,20 @@ internal class CssCascade(
     private var rawDeclarations: MutableMap<Int, CssDeclaration>? = null
     private var deferred: MutableList<CssProperty>? = null
     private var order = 0
+    private var alignmentFallback: CssCandidate<CssAlignmentTypo>? = null
+    private var conflictingAlignment = false
+
+    // 同一字体类可能用于标题和正文，不能仅凭匹配规则复用纠错后的段落样式。
+    val alignmentDependsOnClass: Boolean get() = tag == "p" && alignmentFallback != null
+
+    fun recoverAlignment(classes: Set<String>) {
+        val candidate = alignmentFallback ?: return
+        if (conflictingAlignment || winner(TextAlign) != null) return
+        if (tag !in setOf("h1", "h2", "h3", "h4", "h5", "h6") &&
+            !(tag == "p" && classes.any(titleClass::matches))) return
+        val typo = candidate.declaration
+        add(listOf(CssDeclaration(TextAlign, typo.value, typo.important)), candidate.origin, candidate.specificity)
+    }
 
     fun add(
         declarations: List<CssParsedDeclaration>, origin: CssOrigin,
@@ -48,6 +64,11 @@ internal class CssCascade(
         for (declaration in declarations) {
             val sequence = order++
             when (declaration) {
+                is CssAlignmentTypo -> if (origin != CssOrigin.UserAgent) {
+                    val previous = alignmentFallback
+                    if (previous != null && previous.declaration.value != declaration.value) conflictingAlignment = true
+                    alignmentFallback = CssCandidate(declaration, origin, specificity, sequence)
+                }
                 is CssCustomDeclaration -> {
                     val candidate = CssCandidate(declaration, origin, specificity, sequence)
                     val custom = customWinners ?: mutableMapOf<String, CssCandidate<CssCustomDeclaration>>()

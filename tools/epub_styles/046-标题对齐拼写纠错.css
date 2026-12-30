@@ -1,0 +1,58 @@
+/* 保留原书的 ennter，验证只在标题语境下纠正拼写。 */
+sup img{
+    width:0.96em;
+    height:0.96em;
+    margin:0;
+    padding-top:0.5em;
+    vertical-align: middle;
+}
+
+ol{
+    padding: 0;
+    list-style-type: none;
+    list-style-position: outside;
+}
+
+.duokan-footnote-content{
+    text-align: justify;
+    margin-left: 1em;
+}
+
+.footnote{
+    font-size: 0.95em;
+    line-height: 1.6;
+    font-family: "kt";
+    margin: 0 0 0 0em;
+    text-indent: -1em;
+}
+
+a{color: black;
+text-decoration:none;}
+
+.image {
+    text-align: center;
+    text-indent: 0em;
+    duokan-text-indent: 0em;
+    margin: 0.8em 0;
+}
+
+.duokan-image-single {
+    text-align: center;
+    text-indent: 0em;
+    duokan-text-indent: 0em;
+    margin: 1.5em 0;
+}
+
+.kt {
+    font-family: "DK-KAITI","方正楷体_GBK","kt","楷体","KaiTi","STKaiti","STKai",serif;
+    text-align: ennter;
+    color: #000;
+    font-size: 1em;
+}
+
+.tishi {
+    font-family: "DK-KAITI","方正楷体_GBK","kt","楷体","KaiTi","STKaiti","STKai",serif;
+    text-align: ennter;
+    color: #7f211c;
+    font-size: 1.1em;
+}
