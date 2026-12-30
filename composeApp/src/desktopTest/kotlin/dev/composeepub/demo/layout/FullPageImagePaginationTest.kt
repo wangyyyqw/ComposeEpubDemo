@@ -153,6 +153,38 @@ class FullPageImagePaginationTest {
     }
 
     @Test
+    fun 声明封面优先同目录窄版按实际尺寸覆盖整纸且解码失败恢复悬浮() {
+        val original = "OPS/plate.jpeg"
+        val slim = "OPS/plate~slim.png"
+        val paths = EpubResourcePaths(listOf(original, slim), declaredCoverPath = original)
+        val book = svgTitlePage().copy(resourcePaths = paths)
+        val root = styleChapter(book)
+        val decision = assertNotNull(decideFullPageImage(book, root))
+        val viewport = IntSize(364, 713)
+        val paper = Rect(-10f, -80f, 374f, 720f)
+        val variant = assertNotNull(fullscreenImageVariant(book, decision, original, viewport, paper))
+        val source = ImageBitmap(75, 100)
+        val narrow = ImageBitmap(54, 119)
+        fun image(decoded: ImageBitmap?) = paginateChapterWithImageMetadata(
+            book, root, viewport.width, viewport.height, measurer, checkCancellation = {}, paperBounds = paper,
+            layoutContract = ChapterLayoutContract.FrozenPublication, fullscreenVariant = variant,
+            imageMetadataFor = { EpubImageMetadata(it, true, true, if (it == slim) IntSize(540, 1200) else IntSize(750, 1000)) },
+            imageFor = { if (it == slim) decoded else source },
+        ).single().images.single()
+        val selected = image(narrow)
+        assertEquals(slim, selected.resourcePath)
+        val rect = selected.bitmapDestination(narrow, paper)
+        assertEquals(paper.center.x, rect.center.x, .01f)
+        assertEquals(paper.center.y, rect.center.y, .01f)
+        assertEquals(384f, rect.width, .01f)
+        assertEquals(384f * 1200 / 540, rect.height, .01f)
+        val fallback = image(null)
+        assertEquals(original, fallback.resourcePath)
+        assertEquals(paper.width * .85f, fallback.bitmapDestination(source, paper).width, .01f)
+        assertEquals(fallback.cfi, selected.cfi)
+    }
+
+    @Test
     fun SVG局部插图偏移裁切图注不进入独立扉页() {
         val portrait = ImageBitmap(1000, 1443)
         val paths = EpubResourcePaths(listOf("OPS/plate.jpeg", "OPS/other/plate.jpeg"), declaredCoverPath = "OPS/plate.jpeg")

@@ -207,15 +207,19 @@ internal suspend fun paginateChapterCooperatively(
                 false -> true
                 null -> bitmap == null
             })
-        val floating = fullPageDecision.mode == FullPageImageDecisionMode.FloatingCover
+        val slimCover = variant?.declaredCover == true && primary != null && preferred != variant.originalPath
+        val floating = fullPageDecision.mode == FullPageImageDecisionMode.FloatingCover && !slimCover
         val standaloneSize = if (fullPageDecision.mode.standalone && bitmap != null) {
-            originalFacts?.intrinsicSize ?: IntSize(bitmap.width, bitmap.height)
+            val facts = if (slimCover) imageMetadataFor(checkNotNull(resourcePath)) else originalFacts
+            facts?.intrinsicSize ?: IntSize(bitmap.width, bitmap.height)
         } else null
         val accepted = !fullPageDecision.mode.standalone || standaloneSize != null &&
             (!floating || fullPageDecision.acceptsCoverSize(standaloneSize, chapter.spineIndex))
         if (!fixedImageMissing && accepted) {
             val flags = chapter.spineProperties
             val display = when {
+                // 窄版按整纸居中等比覆盖，不沿用悬浮缩放，也不拉伸为纸面比例。
+                slimCover -> fullPageDecision.copy(contain = false)
                 fallback != null -> fullPageDecision.copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center)
                 variant != null && resourcePath != variant.originalPath &&
                     !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen -> fullPageDecision.copy(fill = true)

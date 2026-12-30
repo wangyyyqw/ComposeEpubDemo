@@ -18,6 +18,7 @@ import dev.composeepub.demo.epub.ValidatedEpubDataImage
 import dev.composeepub.demo.layout.FullPageImageDecision
 import dev.composeepub.demo.layout.FullPageImageDecisionMode
 import dev.composeepub.demo.layout.FullscreenImageVariant
+import dev.composeepub.demo.layout.acceptsCoverSize
 import dev.composeepub.demo.layout.decideFullPageImage
 import dev.composeepub.demo.layout.fullscreenImageVariant
 import dev.composeepub.engine.EpubImageOptions
@@ -585,6 +586,9 @@ internal class ReaderImageResources(
         val original = metadata[target.key] ?: return null
         if (original.entryExists == null ||
             target.decision.mode == FullPageImageDecisionMode.FixedLayout && original.entryExists != true) return null
+        if (target.decision.mode == FullPageImageDecisionMode.FloatingCover &&
+            original.intrinsicSize?.let { target.decision.acceptsCoverSize(it, chapter.spineIndex) } == false
+        ) return null
         val originalKey = if (original.entryExists == true) original.sourceKey else target.key
         return fullscreenImageVariant(chapter, target.decision, originalKey, viewport, paper)
     }

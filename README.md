@@ -183,11 +183,12 @@ export EPUB_READER_FONTS_DIR="$PWD/../ComposeEpubDemo验收/font-inputs/moyu-ser
 - 读取内嵌字体时优先匹配完整包内路径。仅当大小写不同且归档中只有一个匹配项时才恢复实际路径。依然要求字体在清单中登记，同名冲突或目录不同的资源按原有来源顺序回退。
 - 文件名、类名、图像比例、标题层级、字数、卡片结构、封面元数据与同目录的窄图均不能单独指定版式。普通 SVG、连续图片及 Flex 项遵循各自的 CSS 盒模型。
 - 重排章节中，`h1` 至 `h6` 包裹的独立竖图可按悬浮封面显示。首个书脊项可用图片的 `alt="封面"` 等语义标明封面。分卷封面需由标题的 `title`、`epub:type` 或 `role="doc-cover"` 标明。原图宽高比不超过 0.9，除首章标注的封面外，短边至少 600 像素。带有正文、图注、链接、装饰或受限尺寸的图片保留原排版。
-- 独立 SVG 仅含一张占满视框的竖图时，按章节路径解析 `href` 或 `xlink:href`，与 OPF 中 EPUB 3 的 `cover-image` 或 EPUB 2 的 `meta name="cover"` 所指资源匹配。匹配后复用悬浮封面效果，允许外层 SVG 的 `preserveAspectRatio="none"`，以原图宽高比绘制前景。书架扫描所得的回退图、其他目录的同名图、带偏移、裁切或叠图的 SVG 仍按普通文流排版。
-- 封面按整屏尺寸等比适配后缩放至 85% 并居中。背景使用同一张图片居中裁切、模糊铺满，前景保留原图比例并添加圆角和阴影。该页隐藏阅读信息，其他页沿用阅读设置。
+- 独立 SVG 仅含一张占满视框的竖图时，按章节路径解析 `href` 或 `xlink:href`，与 OPF 中 EPUB 3 的 `cover-image` 或 EPUB 2 的 `meta name="cover"` 所指资源匹配。匹配后按声明封面选择资源，允许外层 SVG 的 `preserveAspectRatio="none"`，以原图宽高比绘制前景。书架扫描所得的回退图、其他目录的同名图、带偏移、裁切或叠图的 SVG 仍按普通文流排版。
+- OPF 声明的独立封面无需多看全屏标记。优先使用同目录同名的 `~slim` 图片，允许不同扩展名。多个候选中选等比覆盖整屏时裁切最少的一张，居中绘制并隐藏阅读信息。没有窄版或所选图片解码失败时回退到原图。
+- 悬浮封面按整屏尺寸等比适配后缩放至 85% 并居中。背景使用同一张图片居中裁切、模糊铺满，前景保留原图比例并添加圆角和阴影。该页隐藏阅读信息，其他页沿用阅读设置。
 - 重排章节只有一张可见的 `img`，且作者 CSS 同时指定 `width: 100%` 和 `height: 100%` 时，沿用墨屿的单图铺页规则。图片按整张纸等比居中显示，包含安全区和阅读边距，即使原书写了 `object-fit: fill` 也不拉伸。图片和纸面比例不同会在两侧或上下对称留白。该页隐藏阅读页眉、页脚与设备信息，翻到普通页后沿用原设置。
 - 单图铺页不依赖章节位置、书名、类名或图片文件名。混排正文、图集、链接、HTML 宽高属性、受限容器、装饰和缺图保留普通排版。只指定图片宽度时，仍按版心自适应。显式版式优先。
-- 多看保留出血、图集、音频、全屏与窗口适配。只有多看全屏参与窄版选择。EPUB 全书版式读取 `rendition:layout`，书脊项的 `rendition:layout-pre-paginated` 或 `rendition:layout-reflowable` 优先。固定版沿用已有单图绘制能力，复杂固定版仍有局限。参见 [EPUB 3.3 版式声明](https://www.w3.org/TR/epub-33/#layout)。
+- 多看保留出血、图集、音频、全屏与窗口适配。EPUB 全书版式读取 `rendition:layout`，书脊项的 `rendition:layout-pre-paginated` 或 `rendition:layout-reflowable` 优先。固定版沿用已有单图绘制能力，复杂固定版仍有局限。参见 [EPUB 3.3 版式声明](https://www.w3.org/TR/epub-33/#layout)。
 
 1. 在 [tools/epub_styles](tools/epub_styles) 中按顺序新增一对同名文件，例如 `001-标题居中.css` 和 `001-标题居中.html`。从 `001` 开始，每种独立场景一个三位编号。`000` 是使用说明，不计入适配记录。
 2. CSS 保留复现所需的选择器、声明顺序和媒体条件。HTML 写符合 XHTML 语法的正文片段，保留必要的祖先结构、类名和行内样式，用原创短文替换原书内容。涉及整页选择器时可保留完整的 `<body>` 元素。在片段开头用 HTML 注释写明复现条件和预期效果。
@@ -206,10 +207,10 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 002 | 图文表格自动列宽与分页 · [CSS](tools/epub_styles/002-图文表格自动列宽与分页.css) · [HTML](tools/epub_styles/002-图文表格自动列宽与分页.html) | 按图片原宽参与自动分列，图像等比缩放。能在新页放下的图文行整体换页，图框完整。 |
 | 003 | 制作信息跨页与字体回退 · [CSS](tools/epub_styles/003-制作信息跨页与字体回退.css) · [HTML](tools/epub_styles/003-制作信息跨页与字体回退.html) | 封面等比铺满内容宽，跨页时上下内边距只留在首尾，作者完整留在第一页。缺少 Songti 时正文按字体栈回退到无衬线。 |
 | 004 | 标题行内脚注图标 · [CSS](tools/epub_styles/004-标题行内脚注图标.css) · [HTML](tools/epub_styles/004-标题行内脚注图标.html) | 图标内的不换行空格保留原文位置，不撑高 1em 图标。与空标签对照，标题框等高。 |
-| 005 | 全屏封面与窄版选图 · [CSS](tools/epub_styles/005-全屏封面与窄版选图.css) · [HTML](tools/epub_styles/005-全屏封面与窄版选图.html) | SVG 单图匹配 OPF 声明，蓝色原图悬浮居中，同目录橙色窄版留给 027 对照。 |
+| 005 | 全屏封面与窄版选图 · [CSS](tools/epub_styles/005-全屏封面与窄版选图.css) · [HTML](tools/epub_styles/005-全屏封面与窄版选图.html) | SVG 单图匹配 OPF 声明，选用同目录橙色窄版全屏显示。 |
 | 006 | 跨页书籍卡片 · [CSS](tools/epub_styles/006-跨页书籍卡片.css) · [HTML](tools/epub_styles/006-跨页书籍卡片.html) | 364 × 500，字号 20。卡片两页水平居中，侧影连续且页缝无暗边。封面宽度为内容区的 40%，等比缩放并保留圆角。手写字体缺失时汉字回退到应用宋体。 |
 | 007 | Flex 单页书籍卡片 · [CSS](tools/epub_styles/007-Flex单页书籍卡片.css) · [HTML](tools/epub_styles/007-Flex单页书籍卡片.html) | Flex 按版心可用空间布局。标题 24px、内边距 20px 不随阅读字号缩放，封面宽 40%，高度按原图比例计算。 |
-| 008 | SVG 独立封面 · [CSS](tools/epub_styles/008-SVG独立封面.css) · [HTML](tools/epub_styles/008-SVG独立封面.html) | 相对路径引用 005 的 OPF 封面。前景与 005 等大，外层 SVG 的 none 不拉伸原图。 |
+| 008 | SVG 独立封面 · [CSS](tools/epub_styles/008-SVG独立封面.css) · [HTML](tools/epub_styles/008-SVG独立封面.html) | 相对路径引用 005 的 OPF 封面。外层 SVG 的 none 不拉伸窄版图。 |
 | 009 | 单图扉页 · [CSS](tools/epub_styles/009-单图扉页.css) · [HTML](tools/epub_styles/009-单图扉页.html) | 保留正文边距与作者的 5pt 外边距。图片按包含块宽度等比显示，图像尺寸和长宽比不触发整页。 |
 | 010 | 块级书籍简介卡片 · [CSS](tools/epub_styles/010-块级书籍简介卡片.css) · [HTML](tools/epub_styles/010-块级书籍简介卡片.html) | 保留 body 上下内边距和自动左右外边距，标题 32px、简介 17px。按可用高度分页，分片遵循作者的 box-decoration-break。 |
 | 011 | 全屏背景卷首页 · [CSS](tools/epub_styles/011-全屏背景卷首页.css) · [HTML](tools/epub_styles/011-全屏背景卷首页.html) | 根背景按 cover 覆盖纸面。标题框按版心布局，保留注音、1.1em 标题、0.6em 副标题及 1px 分隔线。 |
@@ -228,13 +229,13 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 024 | 独立固定背景制作说明 · [CSS](tools/epub_styles/024-独立固定背景制作说明.css) · [HTML](tools/epub_styles/024-独立固定背景制作说明.html) | 版心宽 364px、根字号 20px 时，卡片距版心顶部 10px，左右分别留 23.64px 和 63.64px，宽 276.72px。保留 28px 圆角、内嵌字体和等比覆盖的固定背景。 |
 | 025 | 固定背景与百分比外边距 · [CSS](tools/epub_styles/025-固定背景与百分比外边距.css) · [HTML](tools/epub_styles/025-固定背景与百分比外边距.html) | 版心宽 364px 时，段落上距为 364 × 98% × 80% ≈ 285.38px，从版心顶端量起。根字号 20px 时，三行居中，字号 15px、行高 19.5px，背景圆环保持正圆。 |
 | 026 | 普通文流与标签变化 · [CSS](tools/epub_styles/026-普通文流与标签变化.css) · [HTML](tools/epub_styles/026-普通文流与标签变化.html) | 同一居中 Flex 内，直接文字与包裹 span 的段落等宽等高。相邻粗体标签不改变 18px 字号。40 字与 41 字仅按剩余宽度自然换行。 |
-| 027 | 多看显式全屏 · [CSS](tools/epub_styles/027-多看显式全屏.css) · [HTML](tools/epub_styles/027-多看显式全屏.html) · [书脊](tools/epub_styles/027-多看显式全屏.properties) | 本章 itemref 显式声明 duokan-page-fullscreen。窄竖屏按多看规则选择 005 的橙色窄图，其余章节的原图资源不变。 |
+| 027 | 多看显式全屏 · [CSS](tools/epub_styles/027-多看显式全屏.css) · [HTML](tools/epub_styles/027-多看显式全屏.html) · [书脊](tools/epub_styles/027-多看显式全屏.properties) | 本章 itemref 显式声明 duokan-page-fullscreen。窄竖屏按多看规则选择 005 的橙色窄图，无需匹配 OPF 封面。 |
 | 028 | EPUB显式固定版 · [CSS](tools/epub_styles/028-EPUB显式固定版.css) · [HTML](tools/epub_styles/028-EPUB显式固定版.html) · [书脊](tools/epub_styles/028-EPUB显式固定版.properties) | 本章 itemref 显式声明 rendition:layout-pre-paginated。固定版单图等比居中，使用 005 的原图，不启用多看窄版选择。 |
 | 029 | 根背景定位与画布绘制 · [CSS](tools/epub_styles/029-根背景定位与画布绘制.css) · [HTML](tools/epub_styles/029-根背景定位与画布绘制.html) | 透明根元素承接 body 背景。360×920 纸面上，图片等比缩放至 360×800，上下各留 60px。空段落和段距不影响居中。 |
 | 030 | 整页根背景与普通盒背景 · [CSS](tools/epub_styles/030-整页根背景与普通盒背景.css) · [HTML](tools/epub_styles/030-整页根背景与普通盒背景.html) | html 的竖图按纸宽等比居中。body 的白色底仅覆盖自身内边距盒。子块的蓝色渐变仅占内容盒右半边，四周浅色内边距等宽。 |
 | 031 | 独立单图整页等比居中 · [CSS](tools/epub_styles/031-独立单图整页等比居中.css) · [HTML](tools/epub_styles/031-独立单图整页等比居中.html) | 无书脊扩展声明。Flex 内的单图在 360×800 纸面上完整铺满，在 400×800 纸面上左右各留 20px。页眉页脚隐藏，图片不变形。 |
 | 032 | 标题包裹的悬浮封面 · [CSS](tools/epub_styles/032-标题包裹的悬浮封面.css) · [HTML](tools/epub_styles/032-标题包裹的悬浮封面.html) | 标题声明封面语义。360×800 纸面上前景宽 306px，水平、垂直居中，四周可见全屏模糊衬底，带圆角和阴影，隐藏阅读状态栏。 |
-| 033 | OPF 声明的 SVG 悬浮封面 · [CSS](tools/epub_styles/033-OPF声明的SVG悬浮封面.css) · [HTML](tools/epub_styles/033-OPF声明的SVG悬浮封面.html) | 600×800 视框引用 700×960 的声明封面。360×800 纸面上前景约 306×420，背景模糊铺满，隐藏阅读信息。对照 018 的普通 SVG。 |
+| 033 | OPF 声明的 SVG 悬浮封面 · [CSS](tools/epub_styles/033-OPF声明的SVG悬浮封面.css) · [HTML](tools/epub_styles/033-OPF声明的SVG悬浮封面.html) | 600×800 视框引用 700×960 的声明封面。窄版按自身比例铺满，移除窄版时在 360×800 纸面上显示约 306×420 的悬浮原图。对照 018 的普通 SVG。 |
 | 034 | 容器相对尺寸与纯图行盒 · [CSS](tools/epub_styles/034-容器相对尺寸与纯图行盒.css) · [HTML](tools/epub_styles/034-容器相对尺寸与纯图行盒.html) | 364px 版心中，18em 内容宽 288px，外框宽 304px，左右各 30px，上距 145.6px。正文从 16px 放大到 20px 后由三行变四行，星饰高 16px，各占 26px 行盒。背景等比覆盖。 |
 | 035 | 空标题外边距与普通 SVG · [CSS](tools/epub_styles/035-空标题外边距与普通SVG.css) · [HTML](tools/epub_styles/035-空标题外边距与普通SVG.html) | 书内基准为 16px，阅读字号在 16、20、24px 间切换时，空标题折叠后的上距均为 13.4px。364px 版心左右各留 5pt，普通 SVG 约为 350.67 × 526px，等比缩放并保留阅读信息。 |
 | 036 | 脚注回链与字体路径大小写 · [CSS](tools/epub_styles/036-脚注回链与字体路径大小写.css) · [HTML](tools/epub_styles/036-脚注回链与字体路径大小写.html) | 首尾引文和两个注号均保留，点按分别显示对应注文。“甲”使用书内自制字形。364px 版心、20px 字号时卡片宽 344px，背景为 `#e7f0fd`，圆角 10px，内边距和首行缩进均为 20px，行高 30px。 |
@@ -242,6 +243,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 038 | 百分比高度与正文行高 · [CSS](tools/epub_styles/038-百分比高度与正文行高.css) · [HTML](tools/epub_styles/038-百分比高度与正文行高.html) | 364×713 版心、20px 字号、1.6 倍行高、10px 段距下共 2 页。父级高度为 auto，300% 容器随内容结束，无空白尾页。正文行高 32px，首行缩进 40px。保留内嵌字形、半透明圆角边框和等比覆盖的背景。 |
 | 039 | 定宽居中容器与紧凑行高 · [CSS](tools/epub_styles/039-定宽居中容器与紧凑行高.css) · [HTML](tools/epub_styles/039-定宽居中容器与紧凑行高.html) | 364×713 版心、20px 字号下，600×800px 居中外框内的卡片宽 327.6px，上距 43.68px。标题居中，正文 16px、行高 20.8px、首行缩进 32px，末行与底边同页。保留内嵌字形、半透明底色、圆角、边框、阴影和等比覆盖的背景。 |
 | 040 | 定高块仅含换行 · [CSS](tools/epub_styles/040-定高块仅含换行.css) · [HTML](tools/epub_styles/040-定高块仅含换行.html) | 364×713 版心内，600×800px 的居中块只含一个 `<br/>`。保留 800px 流高，不为多出的 87px 生成空白页。`body` 背景整页居中等比覆盖，图中圆形保持正圆，保留图片自身的边线。 |
+| 041 | OPF 封面窄版选择 · [CSS](tools/epub_styles/041-OPF封面窄版选择.css) · [HTML](tools/epub_styles/041-OPF封面窄版选择.html) | 无全屏声明。1000×1333 的 SVG 引用原图，360×800 纸面使用 540×1200 橙色窄版等比铺满，无悬浮层。 |
 
 ### 回归与对照采集
 

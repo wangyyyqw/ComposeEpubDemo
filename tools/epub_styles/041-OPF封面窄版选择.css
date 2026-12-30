@@ -1,0 +1,6 @@
+/* 原书 div 的内联样式，SVG 的尺寸由元素属性指定。 */
+div {
+  text-align: center;
+  padding: 0pt;
+  margin: 0pt;
+}

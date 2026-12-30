@@ -244,7 +244,7 @@ internal fun analyzeFullPageImageTree(
     )
 }
 
-private fun StyledElement.imageSource(): String =
+internal fun StyledElement.imageSource(): String =
     (attributes["src"] ?: attributes["xlink:href"] ?: attributes["href"] ?: if (tag == "object") {
         attributes["data"]
     } else {
