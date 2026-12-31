@@ -144,13 +144,17 @@ class ApplicationFontSessionTest {
     }
 
     @Test
-    fun `真实EPUB经Session与TLR不可用或近似local回退URL而可用宋黑沿用应用字体`() {
+    fun `真实EPUB优先使用可用书内字体且缺失时宋黑别名回退应用字体`() {
         val url = localUrlFont()
         val lineEnds = listOf("宋体", "黑体", "楷体", "仿宋", "DK-XIAOBIAOSONG", "UnknownLocalFace").associateWith { alias ->
             localSessionLineEnds(alias, url)
         }
-        assertTrue(lineEnds.getValue("宋体") != lineEnds.getValue("UnknownLocalFace"), "不同来源字节必须实际改变正式TLR断行")
-        assertTrue(lineEnds.getValue("楷体") != lineEnds.getValue("宋体"), "楷体缺字体时应消费书内URL字节")
+        val embedded = lineEnds.getValue("UnknownLocalFace")
+        for ((alias, ends) in lineEnds) assertEquals(embedded, ends, alias)
+        val song = localSessionLineEnds("宋体", null)
+        val hei = localSessionLineEnds("黑体", null)
+        assertTrue(song != embedded, "宋体回退后断行应随实际使用的字体改变")
+        assertTrue(hei != embedded, "黑体回退后断行应随实际使用的字体改变")
     }
 
     @Test
@@ -249,7 +253,7 @@ private class ApplicationSessionFonts(private val beforeLoad: () -> Unit = {}) {
     fun measurer() = TextMeasurer(resolver, Density(1f), LayoutDirection.Ltr)
 }
 
-private fun localSessionLineEnds(alias: String, url: ByteArray): List<Int> {
+private fun localSessionLineEnds(alias: String, url: ByteArray?): List<Int> {
     var ends = emptyList<Int>()
     withEpubBook(localSessionEntries(alias, url)) { book -> runBlocking {
         val urlReads = countLocalUrlReads(book)
@@ -268,14 +272,14 @@ private fun localSessionLineEnds(alias: String, url: ByteArray): List<Int> {
             assertEquals(0, book.chapterIndexForCfi(cfi))
             val styled = prepareChapterStyles(book.loadChapter(0), loadResource = book::readResource)
             val lease = fonts.chapterLease(styled, book::readFont)
-            val urlSelected = alias in setOf("楷体", "仿宋", "DK-XIAOBIAOSONG", "UnknownLocalFace")
+            val urlSelected = url != null
             try {
                 assertNotNull(lease.resolve(listOf("LocalCase", "monospace")))
                 assertEquals(if (urlSelected) 1 else 0, urlReads.get(), alias)
-                assertEquals(if (alias == "宋体") 1 else 0, fixture.reads.get(), alias)
+                assertEquals(if (!urlSelected && alias == "宋体") 1 else 0, fixture.reads.get(), alias)
                 if (alias == "宋体" || urlSelected) {
                     assertEquals(if (urlSelected) FontSourceDomain.Book else FontSourceDomain.Application, lease.sourceBytes.keys.single().domain)
-                    assertEquals(listOf((if (urlSelected) url else syntheticTrueTypeFont()).toByteString().sha256().hex()), fixture.loadedSha256.toList())
+                    assertEquals(listOf((url ?: syntheticTrueTypeFont()).toByteString().sha256().hex()), fixture.loadedSha256.toList())
                 } else assertTrue(lease.sourceBytes.isEmpty())
                 assertEquals(if (urlSelected) emptyList() else listOf(FrozenFontRequest.localAlias(alias)), lease.resolutions.single().locals.map { it.alias })
                 println("local字体回归：输入=$alias；URL读取=${urlReads.get()}；应用读取=${fixture.reads.get()}；" +
@@ -284,7 +288,7 @@ private fun localSessionLineEnds(alias: String, url: ByteArray): List<Int> {
             reader.setViewport(IntSize(200, 4000), fixture.measurer())
             awaitApplicationPage { reader.currentPage != null && reader.currentPage !== page }
             assertEquals(cfi, reader.currentCfi)
-            assertEquals(if (urlSelected) 2 else 0, urlReads.get(), "重排释放最后lease后允许重新读取，可用本地别名仍为零")
+            assertEquals(if (urlSelected) 2 else 0, urlReads.get(), "重排释放最后租约后允许重新读取，缺失的字体文件不应触发读取")
         } finally { job.cancelAndJoin(); fonts.close() }
         assertEquals(0, fixture.active.get())
         assertEquals(fixture.loads.get(), fixture.releases.get())
@@ -306,14 +310,14 @@ private fun countLocalUrlReads(book: EpubBook, path: String = "OPS/good.ttf"): A
     return reads
 }
 
-private fun localSessionEntries(alias: String, url: ByteArray): Map<String, ByteArray> {
+private fun localSessionEntries(alias: String, url: ByteArray?): Map<String, ByteArray> {
     val entries = progressBookEntries(listOf("<p>${"A".repeat(240)}</p>"), """
         @font-face { font-family:LocalCase;src:local('$alias') format('woff2'),url(good.ttf) }
         html,body,p {margin:0;padding:0} p {font-family:LocalCase,monospace;font-size:20px;line-height:24px;text-align:left}
     """.trimIndent()).toMutableMap()
     entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString().replace("</manifest>",
         "<item id=\"font\" href=\"good.ttf\" media-type=\"font/ttf\"/></manifest>").encodeToByteArray()
-    entries["OPS/good.ttf"] = url
+    if (url != null) entries["OPS/good.ttf"] = url
     return entries
 }
 
