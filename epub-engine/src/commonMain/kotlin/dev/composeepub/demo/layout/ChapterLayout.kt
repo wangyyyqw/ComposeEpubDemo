@@ -422,11 +422,12 @@ private class ChapterFlow(
 
     private fun isTopCollapsed(node: StyledElement): Boolean = collapsedTopNodes.any { it === node }
 
-    // 普通列表按首尾项分配上下留白，带边框或独立格式上下文的列表保留原盒。
+    // 普通列表按首尾项分配上下留白。有背景或边框时，内距必须留在绘制盒内。
     private fun StyledElement.flowList() = layoutContract == ChapterLayoutContract.FrozenPublication &&
         (tag == "ul" || tag == "ol") && style.display == CssDisplay.Block &&
         style.writingMode == CssWritingMode.HorizontalTb && style.float == CssFloat.None &&
-        !style.outOfFlowPosition && !style.clipOverflow && style.border.vertical == 0f
+        !style.outOfFlowPosition && !style.clipOverflow && style.border.vertical == 0f && style.border.horizontal == 0f &&
+        style.backgroundColor == null && style.backgroundLayers.isEmpty() && style.components.decoration.box?.visible != true
 
     private fun topMargin(node: StyledElement, width: Float): Float =
         node.style.margin.top.resolve(width) + if (node.flowList()) node.style.padding.top.resolve(width) else 0f

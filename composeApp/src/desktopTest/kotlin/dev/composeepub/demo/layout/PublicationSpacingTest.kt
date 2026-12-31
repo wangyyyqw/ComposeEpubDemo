@@ -62,6 +62,22 @@ class PublicationSpacingTest {
     }
 
     @Test
+    fun 带底色渐变或侧边框的列表把上下内距留在盒内() {
+        val html = "<p>首</p><ol><li>甲</li><li>乙</li></ol><p>末</p>"
+        for (decoration in listOf("background:#fceeca", "background:linear-gradient(red,blue)", "border-left:4px solid red")) {
+            val css = "p{margin-bottom:12px}ol{margin:0 0 7px;padding:6px 0 9px 50px;$decoration}li{margin:0}"
+            val page = pages(html, css, height = 240, trim = false).single()
+            val (first, a, b, last) = page.lines
+            val box = page.borders.singleOrNull()?.rect ?: page.backgrounds.single().rect
+            assertEquals(12f, box.top - first.rect.bottom, .01f, decoration)
+            assertEquals(6f, a.rect.top - box.top, .01f, decoration)
+            assertEquals(9f, box.bottom - b.rect.bottom, .01f, decoration)
+            assertEquals(7f, last.rect.top - box.bottom, .01f, decoration)
+            assertEquals("首甲乙末", page.sourceText)
+        }
+    }
+
+    @Test
     fun 浮图章节的短图注保留在插图下方且后段独立换页() {
         val body = "<p><img class='thumb' src='a.svg'/>甲</p>" +
             "<figure><img src='b.svg'/><figcaption>图注</figcaption></figure><p>乙</p>"
