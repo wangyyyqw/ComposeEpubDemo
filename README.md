@@ -445,6 +445,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 228 | 书帷与拱门 · [CSS](tools/epub_styles/228-书帷与拱门.css) · [HTML](tools/epub_styles/228-书帷与拱门.html) | 对照椭圆底色与矩形行框，检查圆角对换行的影响。 |
 | 229 | 书帷与书额 · [CSS](tools/epub_styles/229-书帷与书额.css) · [HTML](tools/epub_styles/229-书帷与书额.html) | 带注音的章首标题上移，复核基字、注音和后续正文的可见范围。 |
 | 230 | 书帷与题跋 · [CSS](tools/epub_styles/230-书帷与题跋.css) · [HTML](tools/epub_styles/230-书帷与题跋.html) | 核查负外距通栏标题和跨页圆角题跋的遮盖顺序与续页边缘。 |
+| 231 | 灯序与空章 · [CSS](tools/epub_styles/231-灯序与空章.css) · [HTML](tools/epub_styles/231-灯序与空章.html) | 满高纵向弹性容器中，空标题的相对外距参与献词居中。 |
+| 232 | 灯序与隐题 · [CSS](tools/epub_styles/232-灯序与隐题.css) · [HTML](tools/epub_styles/232-灯序与隐题.html) | 隐藏整个标题，核对外距移除后的首行缩进与段落中心。 |
+| 233 | 灯序与明题 · [CSS](tools/epub_styles/233-灯序与明题.css) · [HTML](tools/epub_styles/233-灯序与明题.html) | 生成式章名与两段献词居中，复核可见字与原文的区别。 |
+| 234 | 灯序与暗款 · [CSS](tools/epub_styles/234-灯序与暗款.css) · [HTML](tools/epub_styles/234-灯序与暗款.html) | 隐藏标题保留空间，右侧落款叠加间距、边框和百分比留白。 |
+| 235 | 灯序与长寄 · [CSS](tools/epub_styles/235-灯序与长寄.css) · [HTML](tools/epub_styles/235-灯序与长寄.html) | 八段长信撑开最小高度后自然跨页，核查续页和原文区间。 |
 
 ### 回归与对照采集
 

@@ -200,8 +200,11 @@ class PageBleedTest {
             assertEquals(2, lines.size)
             for (line in lines) assertEquals(page.contentBounds.center.x + font, line.rect.center.x, .6f)
             assertEquals(font, lines.last().rect.top - lines.first().rect.bottom, .1f)
-            // 空标题的上下外边距仍参与整个 Flex 组的居中。
-            assertEquals(page.contentBounds.center.y + 1.34f * font, (lines.first().rect.top + lines.last().rect.bottom) / 2, .1f)
+            // 空标题保留书内 2em 字号，两个 .67em 外距使整组中心下移 21.44px。
+            val center = (lines.first().rect.top + lines.last().rect.bottom) / 2
+            assertEquals(page.contentBounds.center.y + .67f * 2 * 16f, center, .1f)
+            val hidden = pages(html, css + "h1{display:none}", sheet, reader.copy(fontSize = font)).single().tableLines
+            assertEquals(page.contentBounds.center.y, (hidden.first().rect.top + hidden.last().rect.bottom) / 2, .1f)
             assertEquals("谨献给守灯人，远方的星光", page.sourceText)
         }
         assertFalse(pages(html, css.replace("height:100%", "height:auto"), sheet, reader).first().fullPageArtwork)
