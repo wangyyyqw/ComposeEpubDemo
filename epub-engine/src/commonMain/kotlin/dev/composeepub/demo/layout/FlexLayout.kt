@@ -451,7 +451,7 @@ internal class FlexLayout(
         val used = outerHeights.sum() + gaps
         val layoutHeight = maxOf(used, target)
         val painted = element.forFlexCells()
-        val rows = positionColumn(painted.style, outerHeights, layoutHeight - used, gap)
+        val rows = positionColumn(painted.style, sizes, layoutHeight - used, gap)
         val cells = items.mapIndexed { index, item ->
             checkCancellation()
             val rect = columnRect(item, widths[index], rows[index], box.width)
@@ -463,13 +463,16 @@ internal class FlexLayout(
         )
     }
 
-    private fun positionColumn(style: CssStyle, heights: List<Float>, free: Float, gap: Float): List<MeasuredTableRow> {
-        val (start, spacing) = mainDistribution(style.justifyContent, free, heights.size)
+    private fun positionColumn(style: CssStyle, sizes: List<FlexSize>, free: Float, gap: Float): List<MeasuredTableRow> {
+        // 与横向主轴一致，伸缩后的余量先均分给每条自动边，行高仍只包含固定外距。
+        val sides = sizes.sumOf { it.item.autoVerticalSides }
+        val share = if (sides == 0) 0f else free / sides
+        val (start, spacing) = mainDistribution(style.justifyContent, if (sides == 0) free else 0f, sizes.size)
         var cursor = start
-        return heights.map { height ->
-            val row = MeasuredTableRow(style, cursor, height)
-            cursor += height + gap + spacing
-            row
+        return sizes.map { size ->
+            val top = if (size.item.autoTop) cursor + share else cursor
+            cursor += size.outer + share * size.item.autoVerticalSides + gap + spacing
+            MeasuredTableRow(style, top, size.outer)
         }
     }
 

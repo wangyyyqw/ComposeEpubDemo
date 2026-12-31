@@ -174,6 +174,21 @@ class FlexPaginationTest {
     }
 
     @Test
+    fun 纵向主轴的自动边距在伸缩之后均分余高并优先于对齐() {
+        val base = ".row{display:flex;flex-direction:column;height:130px;row-gap:5px;justify-content:center}" +
+            ".item{height:20px;flex:none;background:red}"
+        fun tops(extra: String): List<Float> {
+            val page = pages(chapter(base + extra, "甲", "乙", "丙")).single()
+            return page.backgrounds.map { it.rect.top }.sorted()
+        }
+        assertEquals(listOf(0f, 25f, 110f), tops(".item:last-child{margin-top:auto}"))
+        assertEquals(listOf(0f, 85f, 110f), tops(".item:first-child{margin-bottom:auto}"))
+        assertEquals(listOf(20f, 45f, 90f), tops(".item:first-child{margin-top:auto}.item:last-child{margin:auto 0}"))
+        assertEquals(listOf(0f, 25f, 110f), tops(".item:nth-child(2){flex-grow:1;max-height:40px}" +
+            ".item:last-child{margin-top:auto}"))
+    }
+
+    @Test
     fun 纵向居中的自动宽度引文框按可用宽度换行并保留右对齐出处() {
         val quote = "引文正文".repeat(12)
         val card = EpubElement("div", mapOf("class" to "card"), listOf(
