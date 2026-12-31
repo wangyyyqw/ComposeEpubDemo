@@ -10,6 +10,33 @@ import kotlin.test.assertEquals
 
 class CssReaderParagraphSpacingTest {
     @Test
+    fun 首行缩进按最终段落字号与书内根字号分别求值() {
+        for (size in listOf(16f, 18f, 22f)) {
+            for ((measure, expected) in listOf(
+                "4ex" to 2 * size, "calc(1em + 2ex)" to 2 * size, "calc(1rem + 2ex)" to 14f + size,
+                "min(2em, 38px)" to minOf(2 * size, 38f), "1rem" to 14f, "20px" to 20f,
+            )) {
+                val css = "html{font-size:14px}p{font-size:15px;text-indent:$measure}"
+                val style = styled(css, text(), fontSize = size).element(0).style
+                assertEquals(expected, style.textIndentLength.resolve(320f), .01f, "$measure $size")
+            }
+        }
+    }
+
+    @Test
+    fun 首行缩进的混合百分比按最终行宽计算() {
+        val body = styled("""
+            p { font-size:15px }
+            .mix { text-indent:calc(1em + 5%) }
+            .root { text-indent:2rem }
+        """, text(mapOf("class" to "mix")), text(mapOf("class" to "root")), fontSize = 22f)
+        val mix = body.element(0).style.textIndentLength
+        assertEquals(32f, body.element(1).style.textIndent)
+        assertEquals(38f, mix.resolve(320f), .01f)
+        assertEquals(52f, mix.resolve(600f), .01f)
+    }
+
+    @Test
     fun 居中与带框长段使用阅读行高且保留组件段距() {
         for (decoration in listOf("", "border:1px solid", "padding-left:2px")) {
             for (align in listOf("left", "center")) {

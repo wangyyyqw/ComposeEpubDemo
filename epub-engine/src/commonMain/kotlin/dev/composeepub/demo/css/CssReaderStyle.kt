@@ -202,7 +202,7 @@ internal class CssReaderScope(
             // 居中标题不沿用正文首行缩进，标题自身声明的缩进（含 inherit）仍生效。
             centeredHeading && !cascade.hasAuthorWinner(CssProperty.TextIndent, CssProperty.TextIndent) -> CssLength(0f)
             centeredLabel && !cascade.hasScopedWinner(CssProperty.TextIndent) -> CssLength(0f)
-            size == css.fontSize -> css.textIndentLength
+            reader.fontSize == null -> css.textIndentLength
             else -> readerIndent(size)
         }
         val root = boxRootSize(css) ?: bookRootSize.takeIf { inlineLabel }
@@ -259,7 +259,8 @@ internal class CssReaderScope(
 
     private fun readerIndent(size: Float): CssLength {
         val measure = cascade.unscaledWinner(CssProperty.TextIndent)?.value as? CssMeasure
-        return if (measure?.unit == CssUnit.Em) CssLength(measure.value * size) else css.textIndentLength
+        // 仅重算本段声明。混合百分比保留到行宽确定，根相对长度按书内根字号换算。
+        return measure?.length(size, bookRootSize) ?: css.textIndentLength
     }
 
     private fun readerMargins(): CssInsets {
