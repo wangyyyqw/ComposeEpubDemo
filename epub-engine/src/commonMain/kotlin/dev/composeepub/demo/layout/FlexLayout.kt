@@ -364,6 +364,8 @@ internal class FlexLayout(
     }
 
     private fun FlexItem.firstBaseline(outer: Float): Float {
+        // 独立图片的占位行没有文字基线，直接取图片盒底部。
+        if (element.isImage()) return outer - marginBottom
         val nested = page
         val line = if (nested == null) measured?.lines?.firstOrNull()?.line else
             listOfNotNull(nested.lines.firstOrNull(), nested.tableLines.firstOrNull()).minByOrNull { it.rect.top }
