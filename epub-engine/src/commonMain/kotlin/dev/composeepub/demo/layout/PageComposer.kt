@@ -940,8 +940,9 @@ internal class PageComposer(
         val available = (height - flowTop(false) - tail).coerceAtLeast(0f)
         val initial = measured.initialColumns
         val initialHeight = maxOf(initial.maxOfOrNull { it.line.rect.height } ?: 0f, specifiedHeight ?: 0f)
+        val usableWidth = if (measured.usesReaderStyle) measured.box.width else width.toFloat()
         val split = initialHeight > available + fitPolicy.tolerance ||
-            initial.sumOf { it.line.rect.width.toDouble() } > width + fitPolicy.tolerance
+            initial.sumOf { it.line.rect.width.toDouble() } > usableWidth + fitPolicy.tolerance
         val columns = if (split) measured.measure(available) else initial
         if (columns.isEmpty()) return VerticalPageLayout(emptyList(), 0f, split)
         val longest = columns.maxOf { it.line.rect.height }
@@ -951,7 +952,7 @@ internal class PageComposer(
         val extent = if (split) {
             if (preserveColumnHeight) longest else minOf(available, longest)
         } else maxOf(longest, specifiedHeight ?: 0f)
-        return VerticalPageLayout(if (split) verticalChunks(columns, width.toFloat()) else listOf(columns), extent, split)
+        return VerticalPageLayout(if (split) verticalChunks(columns, usableWidth) else listOf(columns), extent, split)
     }
 
     private fun verticalChunks(columns: List<MeasuredLine>, maxWidth: Float): List<List<MeasuredLine>> = buildList {
@@ -1986,7 +1987,10 @@ internal class PageComposer(
             addInlineBackgrounds(pageLine, Offset(pageLine.layoutOrigin.x, pageLine.baseline), line.inlineBackgrounds, visible)
             line.images.forEach { addTableImage(it, origin, visible) }
             placeInlineBoxes(line.boxes, origin, pageLine.paintGroupId, visible)
-            addTableSlice(pageLine, clip, hasInlineDecoration = line.inlineBackgrounds.isNotEmpty())
+            // 竖排字形按列逐字绘制，不能再叠加测量用的横排文字。
+            if (pageLine.verticalGlyphs.isEmpty() || area.repeated) {
+                addTableSlice(pageLine, clip, hasInlineDecoration = line.inlineBackgrounds.isNotEmpty())
+            }
             if (area.repeated || !area.starts(cell) && (collectSource || line.line.rect.top < area.top)) continue
             draft.tableLines += pageLine
             draft.recordAnchors(pageLine.firstCfi, pageLine.endCfi)

@@ -537,6 +537,8 @@ internal data class ReaderTextSlice(
     val trimBaseline: LinePaintBaseline? = null,
     val marginEdges: CssBleed = noBleed,
 ) {
+    val repeatedColumn get() = tableSources.singleOrNull()?.takeIf { it.verticalGlyphs.isNotEmpty() }
+
     fun paintShiftYAt(density: Float): Float =
         if (paintBaseline == null) paintShiftY else paintShiftY + paintBaseline.shiftPx(density, trimBaseline) / density
 }
@@ -771,7 +773,12 @@ internal class ReaderPaintPlan(page: ReaderPage) {
             }
         }
         for (item in page.borders) add(item.paintGroupId, ReaderPaintStep.Border(item))
-        for (slice in page.textSlices) add(slice.paintGroupId, textStep(page, slice))
+        for (slice in page.textSlices) {
+            // 重复表头没有第二份原文行，直接复用绘制片中的竖排字格。
+            val column = slice.repeatedColumn
+            if (column == null) add(slice.paintGroupId, textStep(page, slice))
+            else add(slice.paintGroupId, ReaderPaintStep.Line(column, groups[slice.paintGroupId]?.matrix == null))
+        }
         for (line in page.lines + page.tableLines) {
             if (line.emphasisRuns.isNotEmpty() || line.verticalGlyphs.isNotEmpty() || line.verticalRubies.isNotEmpty() ||
                 line.listMarker != null || line.hyphenTail != null && line.paintHyphenTail

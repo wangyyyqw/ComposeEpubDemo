@@ -81,7 +81,10 @@ private fun ReaderPage.visitLayouts(visit: (TextLayoutResult, Boolean, Boolean) 
         for (ruby in line.verticalRubies) for (glyph in ruby.glyphs) auxiliary(glyph.layout)
         for (run in line.emphasisRuns) run.item.mark?.layout?.let(::auxiliary)
     }
-    for (slice in textSlices) visit(slice.layout, preserve, true)
+    for (slice in textSlices) {
+        val column = slice.repeatedColumn
+        if (column == null) visit(slice.layout, preserve, true) else collectLine(column)
+    }
     for (slice in textSlices) slice.sourceLayout?.let(::auxiliary)
     for (ruby in rubies) auxiliary(ruby.layout)
     for (line in lines) collectLine(line)

@@ -100,8 +100,8 @@ internal fun measureFixedTableColumns(
         checkCancellation()
         columnSpecified.getOrNull(index)?.resolve(available, containerWidth)
     }
-    val distributeSurplus = applyFixedFirstRowWidths(specified, firstRow, available, containerWidth, spacing, checkCancellation)
-    val widths = resolveFixedColumnWidths(specified, available, distributeSurplus, checkCancellation)
+    applyFixedFirstRowWidths(specified, firstRow, available, containerWidth, spacing, checkCancellation)
+    val widths = resolveFixedColumnWidths(specified, available, checkCancellation)
     checkCancellation()
     return TableMeasureResult(widths, widths.sum() + spacingTotal)
 }
@@ -119,8 +119,7 @@ private fun applyFixedFirstRowWidths(
     containerWidth: Float,
     spacing: Float,
     checkCancellation: () -> Unit,
-): Boolean {
-    var distributeSurplus = false
+) {
     var column = 0
     for (cell in firstRow) {
         checkCancellation()
@@ -128,27 +127,23 @@ private fun applyFixedFirstRowWidths(
         val span = cell.colspan.coerceIn(1, specified.size - column)
         val width = cell.specifiedWidth?.resolve(available, containerWidth)
         if (span == 1) {
-            specified[column] = (specified[column] ?: width)?.plus(cell.horizontalInset)
+            // col 声明的是整列宽，只有首行格自身的内容宽需要补入装饰。
+            if (specified[column] == null) specified[column] = width?.plus(cell.horizontalInset)
         } else if (width != null) {
             // 合并格的内边距只算一次，列间距由最终格宽补回。
             val share = ((width + cell.horizontalInset - spacing * (span - 1)) / span).coerceAtLeast(0f)
             for (target in column until column + span) {
                 checkCancellation()
-                if (specified[target] == null) {
-                    specified[target] = share
-                    distributeSurplus = true
-                }
+                if (specified[target] == null) specified[target] = share
             }
         }
         column += span
     }
-    return distributeSurplus
 }
 
 private fun resolveFixedColumnWidths(
     specified: List<Float?>,
     available: Float,
-    distributeSurplus: Boolean,
     checkCancellation: () -> Unit,
 ): List<Float> {
     val columnCount = specified.size
@@ -171,7 +166,7 @@ private fun resolveFixedColumnWidths(
             checkCancellation()
             if (specified[index] == null) widths[index] = share
         }
-    } else if (specifiedTotal > 0f && (specifiedTotal > available || distributeSurplus)) {
+    } else if (specifiedTotal > 0f && specifiedTotal != available) {
         val scale = available / specifiedTotal
         for (index in 0 until columnCount) {
             checkCancellation()

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBoxAxis
+import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssCaptionSide
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLengthUnit
@@ -12,6 +13,7 @@ import dev.composeepub.demo.css.CssTableLayout
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.ceil
@@ -116,8 +118,10 @@ internal class TableLayout(
                 val style = cell.node.style
                 val inset = cellInsets(style, table.style.borderCollapse == CssBorderCollapse.Collapse, box.width)
                 val refit = imageLayout(content, rowBox)
-                val intrinsic = cellIntrinsicWidths(content)
-                val natural = content.imageNaturalWidth() ?: intrinsic.maximum
+                val limit = viewportHeight - inset.vertical - 2 * table.spacingY(box.width)
+                val vertical = verticalCell(content, box.width, limit)
+                val intrinsic = vertical?.intrinsic ?: cellIntrinsicWidths(content)
+                val natural = vertical?.width ?: content.imageNaturalWidth() ?: intrinsic.maximum
                 // 仅百分比图片需要窄宽探测。探测不能把同格定宽图或自然尺寸图的最小宽也压成 8px。
                 val minimum = if (content.relativeImages && refit != null && table.style.tableLayout != CssTableLayout.Fixed)
                     max(content.fixedImageWidth, cellIntrinsicWidths(refit(8f)).minimum) else intrinsic.minimum
@@ -126,7 +130,7 @@ internal class TableLayout(
                 cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
                     content, max(natural, declared) + inset.horizontal, max(minimum, declared) + inset.horizontal,
                     inset.horizontal, inset.vertical, inset.left, inset.top, inset.paintVertical, refit,
-                    viewportHeight - inset.vertical - 2 * table.spacingY(box.width), images,
+                    limit, images, vertical,
                 )
             }
         }
@@ -154,7 +158,8 @@ internal class TableLayout(
                     FixedTableCellWidth(
                         cell.colspan,
                         cell.node.fixedWidth(box.width),
-                        cellBuilders.getValue(0 to cellIndex).horizontalInset,
+                        if (cell.node.style.boxSizing == CssBoxSizing.BorderBox) 0f
+                        else cellBuilders.getValue(0 to cellIndex).horizontalInset,
                     )
                 },
                 tableWidthPx = tableWidthPx,
@@ -265,6 +270,21 @@ internal class TableLayout(
         return width + item.margins.left + item.margins.right
     }
 
+    /** 竖排格的行高决定每列横向占宽，文字沿确定格高或本页净高换列。 */
+    private fun verticalCell(content: TableCellContent, reference: Float, limit: Float): VerticalCell? {
+        val style = content.cell.style
+        if (style.writingMode == CssWritingMode.HorizontalTb || content.paragraphs.isEmpty() ||
+            content.paragraphs.any { it.innerContainer != null || it.style.writingMode != style.writingMode }
+        ) return null
+        val length = style.resolveBoxHeight(reference, limit).coerceAtMost(limit).coerceAtLeast(1f)
+        val box = FlowBox(0f, reference, length, false, content.parentBackground)
+        val columns = content.paragraphs.flatMap { block ->
+            paragraphs.vertical(block.paragraph, block.style, box, length).initialColumns
+        }
+        if (columns.isEmpty()) return null
+        return VerticalCell(columns, style.writingMode == CssWritingMode.VerticalRl)
+    }
+
     private fun cellIntrinsicWidths(content: TableCellContent): IntrinsicWidths {
         var minimum = 0f
         var maximum = 0f
@@ -300,6 +320,22 @@ private data class CellInset(
     val paintVertical: Float,
 )
 
+private class VerticalCell(private val columns: List<MeasuredLine>, private val rtl: Boolean) {
+    val width = columns.sumOf { it.line.rect.width.toDouble() }.toFloat()
+    val intrinsic = IntrinsicWidths(width, width)
+
+    fun layout(available: Float): TableCellContentLayout {
+        var x = if (rtl) available else 0f
+        val lines = columns.map { column ->
+            if (rtl) x -= column.line.rect.width
+            val line = TableCellLine(column.line, column.images, column.sourceText).translated(Offset(x, 0f))
+            if (!rtl) x += column.line.rect.width
+            line
+        }
+        return TableCellContentLayout(lines.maxOf { it.rect.height }, lines)
+    }
+}
+
 private class TableCellPrepared(
     val content: TableCellContent,
     val naturalWidth: Float,
@@ -312,6 +348,7 @@ private class TableCellPrepared(
     private val imageLayout: ((Float) -> TableCellContent)?,
     private val maxLineHeight: Float,
     private val images: ChapterImages,
+    private val vertical: VerticalCell?,
 ) {
     private var lastWidth = Float.NaN
     private var lastLayout: TableCellContentLayout? = null
@@ -331,7 +368,7 @@ private class TableCellPrepared(
         val result = if (fitted.paragraphs.any { it.innerContainer != null }) {
             NestedTableLayout(paragraphs, images, checkCancellation, maxLineHeight, width).measure(fitted)
         } else null
-        val layout = result ?: measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth,
+        val layout = vertical?.layout(width) ?: result ?: measureTableCellContent(fitted, width, paragraphs, checkCancellation, nativeWidth,
             maxLineHeight, images)
         lastWidth = width
         lastLayout = layout
@@ -418,13 +455,11 @@ private fun columnWidthDeclarations(
     for (child in table.children.filterIsInstance<StyledElement>()) {
         if (child.tag !in setOf("col", "colgroup")) continue
         val cols = if (child.tag == "col") listOf(child) else child.children.filterIsInstance<StyledElement>()
-            .filter { it.tag == "col" }
+            .filter { it.tag == "col" }.ifEmpty { listOf(child) }
         for (col in cols) {
             val span = col.attributes["span"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
             val width = col.fixedWidth(reference)
-            repeat(span) {
-                if (column < columnCount) widths[column++] = width
-            }
+            repeat(minOf(span, columnCount - column)) { widths[column++] = width }
         }
     }
     if (table.style.tableLayout == CssTableLayout.Fixed) return widths

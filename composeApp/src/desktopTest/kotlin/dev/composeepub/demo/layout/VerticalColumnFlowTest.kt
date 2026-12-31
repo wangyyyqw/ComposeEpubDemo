@@ -137,7 +137,7 @@ class VerticalColumnFlowTest {
     }
 
     @Test
-    fun `阅读边距缩放后竖排书保留四段注音且末段换页不被裁掉`() {
+    fun `阅读模式竖排书按内容净宽分片并保留全部注音`() {
         val body = "<h1>竖排与注音</h1>" +
             "<p>这一段用于检查竖排方向。文字应当从上往下排列，行与行之间由右向左推进。标点符号需要随文字旋转或保持直立，不能压在字上。</p>" +
             "<p>这里有注音：<ruby>山<rt>shān</rt></ruby><ruby>川<rt>chuān</rt></ruby>" +
@@ -153,11 +153,11 @@ class VerticalColumnFlowTest {
                 readerStyle = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f))
             val pages = paginateChapter(chapter, styled, 358, 812, measurer)
             assertEquals(2, pages.size)
-            assertEquals(listOf(5, 18, 33, 48, 62, 64, 77, 92, 106, 108, 111, 115, 121, 127, 133, 139, 145, 151, 155, 158),
+            assertEquals(listOf(5, 19, 35, 51, 64, 78, 94, 108, 110, 113, 115, 119, 122, 125, 128, 131, 134, 137),
                 pages[0].lines.map { it.endOffset })
-            assertEquals(listOf(171, 185, 200, 219, 221), pages[1].lines.map { it.endOffset })
-            // 两侧正文边距分别为 1.5em 和 .6em。页底剩余 2px 时整段从下一页开始。
-            val right = 358f - 18f * (1.5f + .6f)
+            assertEquals(listOf(141, 145, 149, 153, 155, 158, 172, 188, 204, 221), pages[1].lines.map { it.endOffset })
+            // 文档和段落保留书内字号的相对边距。拆列片也必须留在内容盒内。
+            val right = 358f - 16f * (1.5f + .6f)
             val lines = pages.flatMap { it.lines }
             fun columns(start: Int, top: Float, edge: Float, vararg heights: Int) {
                 heights.forEachIndexed { index, height ->
@@ -170,14 +170,16 @@ class VerticalColumnFlowTest {
                 }
             }
             val title = lines.first().rect
-            assertEquals(287.8f, title.left, .5f)
+            assertEquals(290.8f, title.left, .5f)
             assertEquals(0f, title.top, .5f)
             assertEquals(43.2f, title.width, .5f)
             assertEquals(135f, title.height, .5f)
-            columns(1, 162f, right, 234, 270, 270, 252, 36)
-            columns(6, 432f, right, 234, 270, 252, 36)
-            columns(10, 702f, 325.8f, 54, 72, 108, 108, 108, 108, 108, 108, 72, 54)
-            columns(20, 0f, right, 234, 252, 270, 342, 36)
+            columns(1, 162f, right, 252, 288, 288, 234)
+            columns(5, 450f, right, 252, 288, 252)
+            columns(8, 738f, right, 36, 54, 36, 72, 54, 54, 54, 54, 54, 54)
+            columns(18, 0f, right, 72, 72, 72, 72, 36, 54)
+            columns(24, 72f, right, 252, 288, 288, 306)
+            assertTrue(lines.drop(1).all { it.rect.left >= 358f - right && it.rect.right <= right + .01f })
             assertEquals(4, pages.flatMap { it.lines }.sumOf { it.verticalRubies.size })
             val source = ChapterTextCoordinates(chapter, styled).text
             assertEquals(221, source.length)

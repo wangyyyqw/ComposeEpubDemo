@@ -179,11 +179,11 @@ class TablePaginationTest {
         val starts = cellRects.map { it.left }.distinct().sorted()
         assertEquals(3, starts.size)
         assertClose(2f, starts[0])
-        assertClose(80f, starts[1])
-        assertClose(148f, starts[2])
-        assertTrue(cellRects.filter { it.left == starts[0] }.all { it.width == 76f })
+        assertClose(74f, starts[1])
+        assertClose(142f, starts[2])
+        assertTrue(cellRects.filter { it.left == starts[0] }.all { it.width == 70f })
         assertTrue(cellRects.filter { it.left == starts[1] }.all { it.width == 66f })
-        assertTrue(cellRects.filter { it.left == starts[2] }.all { it.width == 90f })
+        assertTrue(cellRects.filter { it.left == starts[2] }.all { it.width == 96f })
 
         val headerHeight = cellRects.first { it.left == starts[0] && it.height < 40f }.height
         val longRowHeight = cellRects.first { it.left == starts[0] && it.height > 40f }.height

@@ -10,10 +10,12 @@ import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.ApplicationFontAsset
 import dev.composeepub.demo.ui.ApplicationFontSupply
 import dev.composeepub.demo.ui.desktopReaderFontPlatform
+import dev.composeepub.demo.ui.paintDisplayBoxPage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -117,8 +119,8 @@ class TableCalculationPaginationTest {
         """.trimIndent(), "列甲列乙" + (0..5).joinToString("") { value + "乙$it" }, height = 90) { _, pages ->
             assertTrue(pages.size > 1)
             val rects = cells(pages)
-            assertEquals(setOf(4.5f to 99.75f, 108.75f to 106.75f), rects.map { it.left to it.width }.toSet())
-            assertEquals(220f, rects.maxOf { it.right } + 4.5f, .01f)
+            assertEquals(setOf(4f to 94f, 102f to 114f), rects.map { it.left to it.width }.toSet())
+            assertEquals(220f, rects.maxOf { it.right } + 4f, .01f)
             assertTrue(pages.drop(1).all { page -> page.textSlices.any { it.layout.layoutInput.text.text == "列甲" } })
         }
     }
@@ -131,7 +133,7 @@ class TableCalculationPaginationTest {
                 "table {width:220px;table-layout:fixed;border-spacing:4px} td {padding:2px;border:1px solid black}",
                 "甲😀乙") { _, pages -> widths += cells(pages).map { it.width } }
         }
-        assertEquals(listOf(109.75f, 96.75f), widths[0])
+        assertEquals(listOf(104f, 104f), widths[0])
         assertEquals(widths[0], widths[1])
     }
 
@@ -142,10 +144,75 @@ class TableCalculationPaginationTest {
             td {font-size:16px;line-height:27.2px;padding:6.4px 9.6px;border:1px solid black}
         """.trimIndent(), "甲😀") { _, pages ->
             val line = pages.single().tableLines.first()
-            assertEquals(11.8f, line.layoutOrigin.x, .01f)
-            assertEquals(8.2f, line.rect.top, .01f)
-            assertEquals(15.4f, cells(pages).single().height - line.rect.height, .01f,
+            assertEquals(10.6f, line.layoutOrigin.x, .01f)
+            assertEquals(7.4f, line.rect.top, .01f)
+            assertEquals(13.8f, cells(pages).single().height - line.rect.height, .01f,
                 "emoji可抬高真实行框，但网格内缩仍只含半条合并边框")
+        }
+    }
+
+    @Test
+    fun 固定列组和首行边框盒按各自声明分配余量() {
+        val css = "table{width:240px;table-layout:fixed;border-spacing:2px}td{padding:2px;border:1px solid}"
+        val rows = "<tr><td>甲</td><td>乙</td><td>丙</td></tr>"
+        val cases = listOf(
+            "<colgroup span='2' style='width:50px'/>$rows" to listOf(50f, 50f, 132f),
+            "<colgroup><col style='width:40px'/><col style='width:80px'/><col style='width:40px'/></colgroup>$rows" to
+                listOf(58f, 116f, 58f),
+            rows.replace("<td>乙", "<td style='width:60px;box-sizing:border-box'>乙") to listOf(86f, 60f, 86f),
+        )
+        for ((body, expected) in cases) render("<table>$body</table>", css, "甲乙丙") { _, pages ->
+            assertEquals(expected, cells(pages).map { it.width })
+        }
+    }
+
+    @Test
+    fun 竖排单元格按列宽参与自动分列且按书写方向换列() {
+        val body = "<table><tr><td>甲乙丙丁</td><td>末</td></tr></table>"
+        for ((mode, left) in listOf("vertical-rl" to listOf(20f, 0f), "vertical-lr" to listOf(0f, 20f))) {
+            val css = "td:first-child{writing-mode:$mode;text-orientation:upright;font-size:16px;line-height:20px;height:32px}"
+            render(body, css, "甲乙丙丁末") { chapter, pages ->
+                val page = pages.single()
+                val rect = cells(pages).first()
+                assertEquals(40f, rect.width, .01f)
+                assertEquals(32f, rect.height, .01f)
+                val columns = page.tableLines.filter { it.verticalGlyphs.isNotEmpty() }
+                assertEquals(left, columns.map { it.rect.left })
+                assertEquals(listOf(2, 2), columns.map { it.verticalGlyphs.size })
+                val cfi = ChapterCfiIndex(chapter)
+                for (column in columns) for (glyph in column.verticalGlyphs) {
+                    assertTrue(rect.contains(glyph.rect.center))
+                    val point = assertNotNull(page.hitTest(glyph.rect.center, cfi)).point
+                    assertEquals(column.sourceRuns.first().domPath, point.sourcePath)
+                }
+                assertTrue(page.textSlices.none { slice -> columns.any { it.textLayout === slice.layout } })
+            }
+        }
+    }
+
+    @Test
+    fun 竖排自动高度随实际字格增长且固定宽表内靠起边排列() {
+        val body = "<table><tr><td>甲乙丙丁</td><td>末</td></tr></table>"
+        val css = "table{width:200px;table-layout:fixed}td:first-child{writing-mode:vertical-rl;" +
+            "text-orientation:upright;font-size:16px;line-height:20px}"
+        render(body, css, "甲乙丙丁末") { _, pages ->
+            val line = pages.single().tableLines.first()
+            assertEquals(Rect(80f, 0f, 100f, 64f), line.rect)
+            assertEquals(64f, cells(pages).last().height)
+        }
+    }
+
+    @Test
+    fun 跨页竖排表头逐字绘制且只消费一次原文() {
+        val rows = (1..8).joinToString("") { "<tr><td>行$it</td></tr>" }
+        val html = "<table><thead><tr><th>甲乙</th></tr></thead><tbody>$rows</tbody></table>"
+        val css = "table{width:80px;table-layout:fixed}th{writing-mode:vertical-rl;" +
+            "text-orientation:upright;font-size:16px;line-height:20px}"
+        render(html, css, "甲乙" + (1..8).joinToString("") { "行$it" }, height = 72) { _, pages ->
+            assertTrue(pages.size > 1)
+            val headers = pages.map { page -> paintDisplayBoxPage(page).getRGB(60, 0, 20, 32, null, 0, 20) }
+            assertTrue(headers.first().toSet().size > 1)
+            assertTrue(headers.all { it.contentEquals(headers.first()) })
         }
     }
 
