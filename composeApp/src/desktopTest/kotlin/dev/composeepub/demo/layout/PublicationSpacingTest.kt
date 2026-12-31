@@ -31,16 +31,18 @@ class PublicationSpacingTest {
     }
 
     @Test
-    fun 连续矢量插图仅在余高不足时将短居中图注与后图同页排版() {
+    fun 连续矢量插图分别带上自己的图注且保留图片原文锚点() {
         val body = "<figure><img src='a.svg'/><figcaption>图一</figcaption></figure>" +
             "<figure><img src='b.svg'/><figcaption>图二</figcaption></figure>"
         val css = "figure{margin:0;text-align:center}img{width:100px;height:80px}figcaption{line-height:24px}"
         val result = pages(body, css)
         assertEquals(2, result.size)
-        assertEquals(listOf("", "图一图二"), result.map { it.sourceText })
+        assertEquals(listOf("图一", "图二"), result.map { it.sourceText })
         assertEquals(listOf(0, 2), result.map { it.images.single().anchorOffset })
-        assertEquals(0f, result.last().lines.first().rect.top)
-        assertEquals(result.last().lines.first().rect.bottom, result.last().images.single().rect.top, .01f)
+        for (page in result) {
+            assertEquals(0f, page.images.single().rect.top)
+            assertEquals(page.images.single().rect.bottom, page.lines.single().rect.top, .01f)
+        }
         assertEquals("图一图二", pages(body, css, height = 240).single().sourceText)
         for (rule in listOf("figcaption{text-align:left}", "figure+figure{break-before:page}", "figure{break-inside:avoid}")) {
             assertEquals("图一", pages(body, css + rule).first().sourceText, rule)
@@ -60,16 +62,34 @@ class PublicationSpacingTest {
     }
 
     @Test
-    fun 浮图章节的短图注随下一段首行换页并保留图注上距() {
+    fun 浮图章节的短图注保留在插图下方且后段独立换页() {
         val body = "<p><img class='thumb' src='a.svg'/>甲</p>" +
             "<figure><img src='b.svg'/><figcaption>图注</figcaption></figure><p>乙</p>"
         val css = "figure{text-align:center}img{width:100px;height:80px}" +
             ".thumb{float:left;width:20px;height:12px}figcaption{line-height:24px;margin-top:6px}"
         val result = pages(body, css, height = 150)
-        assertEquals(listOf("\uFFFC甲", "图注乙"), result.map { it.sourceText })
-        assertEquals(6f, result.last().lines.first().rect.top, .01f)
+        assertEquals(listOf("\uFFFC甲图注", "乙"), result.map { it.sourceText })
+        assertEquals(6f, result.first().lines.last().rect.top - result.first().images.last().rect.bottom, .01f)
         assertEquals(2, result.first().images.size)
         assertEquals(1, pages(body, css, height = 200).size)
+    }
+
+    @Test
+    fun 页底只有图能放下时图注一起移页且超高图组恢复自然分页() {
+        val body = "<p>前</p><figure><img src='a.svg'/><figcaption>船名<br/>停靠地</figcaption></figure><p>后</p>"
+        val css = "p{line-height:32px}figure{padding:4px}img{display:block;width:100px;height:80px}" +
+            "figcaption{line-height:24px;margin-top:6px}"
+        val kept = pages(body, css, height = 155, trim = false)
+        assertTrue(kept.first().images.isEmpty())
+        assertEquals("前", kept.first().sourceText)
+        assertEquals("船名\n停靠地", kept[1].sourceText)
+        assertEquals(6f, kept[1].lines.first().rect.top - kept[1].images.single().rect.bottom, .01f)
+        for (result in listOf(pages(body, css, height = 120, trim = false),
+            pages(body, css + "figcaption{break-before:page}", height = 155, trim = false))) {
+            assertEquals(1, result.first().images.size)
+            assertEquals("前船名\n停靠地后", result.joinToString("") { it.sourceText })
+            assertTrue(result.all { it.images.isNotEmpty() || it.lines.isNotEmpty() })
+        }
     }
 
     private fun pages(body: String, css: String, height: Int = 160, trim: Boolean = true): List<ReaderPage> {

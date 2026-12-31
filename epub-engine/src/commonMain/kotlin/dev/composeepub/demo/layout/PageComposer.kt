@@ -216,16 +216,10 @@ internal class PageComposer(
         publicationSpecialAxis = true
     }
 
-    val floatPagination get() = fitPolicy == ChapterFitPolicy.FloatStrict0
-
-    /** 冻结实际figure组先按原占高检查，普通div不调用此入口。 */
-    fun publicationGroup(extent: Float, captionMargin: Float? = null) {
+    /** 含特殊书写方向的章节先按原始图组占高检查，避免提前重分列。 */
+    fun publicationGroup(extent: Float) {
         if (draft.hasContent && extent > height - used + fitPolicy.tolerance && extent <= height + fitPolicy.tolerance) {
             breakPage()
-            if (captionMargin != null) {
-                margin(captionMargin)
-                draft.keepOpeningMargin = true
-            }
         }
     }
 

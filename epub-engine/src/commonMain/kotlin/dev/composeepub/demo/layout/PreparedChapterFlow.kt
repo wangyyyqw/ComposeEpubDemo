@@ -12,7 +12,6 @@ import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
-import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextEmphasisStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
@@ -63,7 +62,10 @@ internal class PreparedBox(
     var atomicBreaks = false
     var verticalEvents = 0
     val hasEmptyExtent get() = insetTop + insetBottom + resolveHeight(0f) > 0f
-    val needsCapture get() = insetTop > 0f || insetBottom > 0f || node.style.height != null ||
+    val hasCaption = node.tag == "figure" && node.children.any {
+        it is StyledElement && it.tag == "figcaption" && it.style.display != CssDisplay.None
+    }
+    val needsCapture get() = hasCaption || insetTop > 0f || insetBottom > 0f || node.style.height != null ||
         node.style.minHeight != null || node.style.maxHeight != null || node.style.breakInsideAvoid ||
         node.style.clonesDecoration()
     val retains get() = node.retainsFlowRole(promoted || hasPromotedChild)
@@ -179,22 +181,14 @@ private class PreparedClear(val clear: CssClear) : PreparedEvent {
 }
 
 private class PreparedGroup(
-    val events: List<PreparedEvent>, val avoid: Boolean, val keepAfter: Boolean, val figure: Boolean,
+    val events: List<PreparedEvent>, private val avoid: Boolean, val needsNext: Boolean, private val figure: Boolean,
 ) : PreparedEvent {
-    // 去掉 figure 自身的起止盒和外边距，只对普通流中的相邻插图做前瞻。
-    val children = if (figure && !avoid && events[1] is PreparedBegin) events.subList(2, events.size - 2) else emptyList()
-    val caption = if (children.size > 5) textBlock(children.takeLast(5))?.takeIf { it.isShortCaption() } else null
-    val needsNext get() = keepAfter || caption != null
-    var captionPairHeight = 0f
-    var captionMargin: Float? = null
-
     override fun consume(pages: PageComposer) {
-        // figure才是冻结整组；普通div的avoid不能包住竖排拆列后再试排搬页。
+        // 竖排图组先检查原始占高，普通横排图组可用完整试排结果判断能否同页。
         val vertical = pages.publicationSpecialAxis && events.any(::containsVertical)
-        if (pages.publicationSpecialAxis && figure) pages.publicationGroup(events.publicationExtent())
-        pages.keepTogether(avoid && !(pages.publicationSpecialAxis && (vertical || figure))) {
+        if (vertical && figure) pages.publicationGroup(events.publicationExtent())
+        pages.keepTogether(avoid && !vertical) {
             events.forEachIndexed { index, event ->
-                if (event === caption?.paragraph && captionPairHeight > 0f) pages.publicationGroup(captionPairHeight, captionMargin)
                 keepWithNext(events.subList(index, events.size), pages, complete = true)
                 event.consume(pages)
             }
@@ -244,37 +238,18 @@ private fun textBlock(events: List<PreparedEvent>): PreparedTextBlock? {
     return PreparedTextBlock(box, paragraph)
 }
 
-private fun PreparedTextBlock.isShortCaption(): Boolean {
-    if (box.node.tag != "figcaption" || paragraph.css.textAlign != CssTextAlign.Center ||
-        paragraph.lines.size !in 1..2) return false
-    val text = paragraph.paragraph.text
-    return text.trim().length in 1..40 && '\uFFFC' !in text
-}
-
-/** 与后图同页时只预留图框及折叠边距，后图的图注仍独立分页。 */
-private fun PreparedGroup.captionPairExtent(current: PreparedGroup): Float {
-    val caption = current.caption ?: return 0f
-    if (children.isEmpty()) return 0f
-    val container = (events[1] as PreparedBegin).box
-    // 显式高度的图片在准备阶段会被捕获为独立组，自动高度图片直接处于容器内。
-    val first = (children.first() as? PreparedGroup)?.events ?: children
-    val image = (first.getOrNull(1) as? PreparedBegin)?.box ?: return 0f
-    val content = first.getOrNull(2) as? PreparedImage ?: return 0f
-    val bottom = (current.events.last() as PreparedMargin).value
-    val gap = maxOf(0f, bottom, caption.box.marginBottom, container.marginTop, image.marginTop) +
-        minOf(0f, bottom, caption.box.marginBottom, container.marginTop, image.marginTop)
-    return caption.box.marginTop + caption.height + gap + container.insetTop +
-        image.insetTop + content.image.size.height + image.insetBottom
+private fun containsImage(event: PreparedEvent): Boolean = when (event) {
+    is PreparedImage, is PreparedFloatImage, is PreparedGallery -> true
+    is PreparedParagraph -> event.paragraph.images.isNotEmpty()
+    is PreparedGroup -> event.events.any(::containsImage)
+    else -> false
 }
 
 /** 最多保留当前叶块与后继叶块，等后继的闭合边界确认单行尾部占高。 */
 private fun keepWithNext(events: List<PreparedEvent>, pages: PageComposer, complete: Boolean): Boolean {
     val current = (events.firstOrNull() as? PreparedGroup)?.takeIf { it.needsNext } ?: return true
     val following = events.getOrNull(1) ?: return complete
-    if (current.caption != null && following is PreparedGroup && !pages.publicationSpecialAxis) {
-        current.captionPairHeight = following.captionPairExtent(current)
-    }
-    val block = textBlock(current.events) ?: current.caption?.takeIf { pages.floatPagination } ?: return true
+    val block = textBlock(current.events) ?: return true
     val next: PreparedTextBlock
     val after: Int
     if (following is PreparedGroup) {
@@ -292,16 +267,7 @@ private fun keepWithNext(events: List<PreparedEvent>, pages: PageComposer, compl
     val boundary = events.getOrNull(after)
     if (boundary == null && !complete) return false
     val trailing = if (boundary == null || boundary is PreparedEnd) next.box.marginBottom else 0f
-    if (block === current.caption) {
-        // 浮动章节的短图注跟随后段首行。换页保留图注自身的上距，不带走整幅前图。
-        val bottom = (current.events.last() as PreparedMargin).value
-        val gap = maxOf(0f, bottom, block.box.marginBottom, next.box.marginTop) +
-            minOf(0f, bottom, block.box.marginBottom, next.box.marginTop)
-        val first = if (next.paragraph.lines.size == 1) next.height + trailing
-            else next.box.insetTop + next.paragraph.lines.first().box.height
-        current.captionPairHeight = block.box.marginTop + block.height + gap + first
-        current.captionMargin = block.box.marginTop
-    } else pages.keepWithNext(block, next, trailing)
+    pages.keepWithNext(block, next, trailing)
     return true
 }
 
@@ -347,8 +313,8 @@ internal class PreparedChapterFlow(
     }
 
     suspend fun block(box: PreparedBox, content: suspend () -> Unit) {
-        val capture = box.needsCapture || box.node.style.breakAfterAvoid ||
-            layoutContract == ChapterLayoutContract.FrozenPublication && box.node.tag == "figure"
+        val publicationFigure = layoutContract == ChapterLayoutContract.FrozenPublication && box.node.tag == "figure"
+        val capture = box.needsCapture || box.node.style.breakAfterAvoid || publicationFigure
         if (capture) captures.add(mutableListOf())
         boxes += box
         emit(PreparedMargin(box.marginTop))
@@ -374,13 +340,16 @@ internal class PreparedChapterFlow(
             parent.hasContent = true
             if (box.promoted) parent.hasPromotedChild = true
         }
-        if (capture) {
-            val events = captures.removeAt(captures.lastIndex)
-            if (box.node === soleBodyChild) box.band.pageBackgroundCandidate = isPageBackground(box, events)
-            markDeclaredParagraph(box, events)
-            emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid,
-                layoutContract == ChapterLayoutContract.FrozenPublication && box.node.tag == "figure"))
-        }
+        if (capture) finishGroup(box, publicationFigure)
+    }
+
+    private fun finishGroup(box: PreparedBox, publicationFigure: Boolean) {
+        val events = captures.removeAt(captures.lastIndex)
+        if (box.node === soleBodyChild) box.band.pageBackgroundCandidate = isPageBackground(box, events)
+        markDeclaredParagraph(box, events)
+        // 图注归属本组插图。整组放不下一页时，试排器恢复自然分页和原文位置。
+        val avoid = box.node.style.breakInsideAvoid || box.hasCaption && events.any(::containsImage)
+        emit(PreparedGroup(events, avoid, box.node.style.breakAfterAvoid, publicationFigure))
     }
 
     // 末项下距归入列表外距后才参与兄弟折叠。
