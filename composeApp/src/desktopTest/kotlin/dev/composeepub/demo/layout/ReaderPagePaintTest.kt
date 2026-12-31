@@ -753,16 +753,59 @@ class ReaderPagePaintTest {
     }
 
     @Test
-    fun 跨页盒没有重复投影而负偏移轮廓覆盖盒内背景() {
+    fun 跨页盒只延续侧影且不在页缝重复投影() {
         val text = "AB CD ".repeat(18).trimEnd()
         val pages = pages(chapter("p { margin-left:20px; width:110px; box-shadow:8px 0 red }",
             paragraph(EpubText(text))), height = 90)
         assertTrue(pages.size > 1)
         for (page in pages) {
-            val box = assertNotNull(page.backgrounds.single().backgroundBox)
+            val background = page.backgrounds.single()
+            val box = assertNotNull(background.backgroundBox)
             assertFalse(box.starts && box.ends)
-            assertEquals(0, pixels(paint(page, prepareReaderPagePaint(page, night)), Color.Red))
+            val image = paint(page, prepareReaderPagePaint(page, night))
+            val right = background.rect.right.toInt()
+            for (y in 0 until image.height) {
+                val inside = y + .5f in background.rect.top..background.rect.bottom
+                val red = (0 until image.width).filter { image.getRGB(it, y) == Color.Red.toArgb() }
+                assertEquals(if (inside) (right until right + 8).toList() else emptyList(), red, "行 $y")
+            }
         }
+    }
+
+    @Test
+    fun 圆角双线轮廓按外偏移绘制两个同心环() {
+        val page = decoratedPage("border-radius:14px; outline:9px double red; outline-offset:2px")
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        val rect = page.backgrounds.single().rect
+        val top = rect.top.toInt()
+        val left = rect.left.toInt()
+        val red = Color.Red.toArgb()
+        val rows = (1..12).filter { image.getRGB(rect.center.x.toInt(), top - it) == red }
+        assertEquals(listOf(3, 4, 5, 9, 10, 11), rows)
+        assertEquals(Color.Black.toArgb(), image.getRGB(left - 9, top - 9))
+        assertEquals(red, image.getRGB(left - 3, top - 3))
+    }
+
+    @Test
+    fun 分页切口保留闭合轮廓的圆角() {
+        val css = "p{margin-left:20px;width:140px;border-radius:16px;outline:4px solid red;outline-offset:-4px}"
+        val pages = pages(chapter(css, paragraph(EpubText("AB CD ".repeat(22)))), height = 96)
+        assertTrue(pages.size >= 3)
+        val page = pages[1]
+        val background = page.backgrounds.single()
+        val box = assertNotNull(background.backgroundBox)
+        assertFalse(box.starts || box.ends)
+        val image = paint(page, prepareReaderPagePaint(page, night))
+        val x = background.rect.left.toInt()
+        val y = background.rect.top.toInt()
+        val red = Color.Red.toArgb()
+        assertFalse(image.getRGB(x + 1, y + 1) == red)
+        assertEquals(red, image.getRGB(x + 5, y + 5))
+        assertEquals(red, image.getRGB(x + 40, y + 1))
+    }
+
+    @Test
+    fun 负偏移轮廓覆盖盒内背景() {
         val rounded = decoratedPage("border-radius:12px; outline:2px solid red; outline-offset:-6px",
             "p {background:white}")
         val image = paint(rounded, prepareReaderPagePaint(rounded, night))

@@ -159,15 +159,25 @@ internal fun DrawScope.drawRoundDots(path: Path, width: Float, color: Color, ble
 }
 
 private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: Boolean) {
-    val box = background.backgroundBox ?: return
-    val decoration = box.decoration ?: return
+    val source = background.backgroundBox ?: return
+    val decoration = source.decoration ?: return
+    // 每页的轮廓独立闭合，切口只影响背景、边框和阴影。
+    val box = if (source.starts && source.ends) source else source.copy(starts = true, ends = true)
     val line = decoration.outline
     val width = line.effectiveWidth
     val delta = decoration.offset + width / 2f
     val rect = background.paintRect(density, prepared).inflate(delta)
     if (width <= 0f || rect.isEmpty) return
+    val color = Color(checkNotNull(line.color).toInt())
+    if (line.style == CssBorderStyle.Double) {
+        val stripe = width / 3f
+        for (shift in listOf(-stripe, stripe)) {
+            val center = rect.inflate(shift)
+            if (!center.isEmpty) drawPath(box.shape(center, delta + shift, outline = true), color, style = Stroke(stripe))
+        }
+        return
+    }
     if (line.style == CssBorderStyle.Dotted) {
-        val color = Color(checkNotNull(line.color).toInt())
         val path = box.shape(rect, delta, outline = true)
         return drawRoundDots(path, width, color, BlendMode.SrcOver, path.closedPeriod(width * 2f, nearest = false))
     }
@@ -180,5 +190,5 @@ private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: 
         }
     }
     val stroke = Stroke(width, pathEffect = dash?.let { PathEffect.dashPathEffect(it) })
-    drawPath(box.shape(rect, delta, outline = true), Color(checkNotNull(line.color).toInt()), style = stroke)
+    drawPath(box.shape(rect, delta, outline = true), color, style = stroke)
 }
