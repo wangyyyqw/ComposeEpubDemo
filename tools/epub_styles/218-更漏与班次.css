@@ -1,0 +1,9 @@
+html, body, h2, table, td, th { margin: 0; padding: 0; }
+body { color: #193849; font: 16px/24px serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+table { margin: 0 auto 14px; width: 260px; table-layout: fixed; border-spacing: 6px 3px; background: #dedcd1; }
+th, td { font: 16px/24px serif; vertical-align: middle; text-align: center; background: #f8f4e6; }
+th { background: #20515d; color: white; }
+td:first-child { background: #cedfcf; }
+table { height: 132px; }
+td[rowspan] { height: 60px; }

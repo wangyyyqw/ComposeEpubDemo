@@ -430,6 +430,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 213 | 驼铃与驿印 · [CSS](tools/epub_styles/213-驼铃与驿印.css) · [HTML](tools/epub_styles/213-驼铃与驿印.html) | 检查右起首列中图片链接的位置与 CFI。 |
 | 214 | 驼铃与行囊 · [CSS](tools/epub_styles/214-驼铃与行囊.css) · [HTML](tools/epub_styles/214-驼铃与行囊.html) | 在右起表格中插入左起内表，比较内外格位。 |
 | 215 | 驼铃与商账 · [CSS](tools/epub_styles/215-驼铃与商账.css) · [HTML](tools/epub_styles/215-驼铃与商账.html) | 跨页核对右端编号、重复表头和原文顺序。 |
+| 216 | 更漏与漏壶 · [CSS](tools/epub_styles/216-更漏与漏壶.css) · [HTML](tools/epub_styles/216-更漏与漏壶.html) | 在定高表里按一行和两行的自然高度分配多余空间。 |
+| 217 | 更漏与夜巡 · [CSS](tools/epub_styles/217-更漏与夜巡.css) · [HTML](tools/epub_styles/217-更漏与夜巡.html) | 用百分比指定首行高度，比较右起表和左起表。 |
+| 218 | 更漏与班次 · [CSS](tools/epub_styles/218-更漏与班次.css) · [HTML](tools/epub_styles/218-更漏与班次.html) | 检查跨行格扩展与行间距。 |
+| 219 | 更漏与钟鼓 · [CSS](tools/epub_styles/219-更漏与钟鼓.css) · [HTML](tools/epub_styles/219-更漏与钟鼓.html) | 比较最小表高、行高约束和内容超出表高时的布局。 |
+| 220 | 更漏与长夜 · [CSS](tools/epub_styles/220-更漏与长夜.css) · [HTML](tools/epub_styles/220-更漏与长夜.html) | 定高长表跨页，检查表头、行距和续页编号。 |
 
 ### 回归与对照采集
 
