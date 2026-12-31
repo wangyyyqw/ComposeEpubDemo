@@ -1,0 +1,9 @@
+html, body, h2, p, figure { margin: 0; padding: 0; }
+body { color: #243a54; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+figure { width: 220px; text-align: center; margin: 0 auto 12px; background: #efe3c8; }
+img { width: 80px; height: 40px; box-sizing: border-box; padding: 4px; border: 2px solid #42647b;
+  vertical-align: middle; background: #fcf8ec; object-fit: contain; }
+p { width: 252px; margin: 0 auto; }
+figure { text-align: right; text-indent: 36px; }
+img { margin: 3px 2px; }

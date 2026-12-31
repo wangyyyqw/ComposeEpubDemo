@@ -400,6 +400,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 183 | 海窗与折边 · [CSS](tools/epub_styles/183-海窗与折边.css) · [HTML](tools/epub_styles/183-海窗与折边.html) | 比较边框盒与内容盒中宽高比、内距和边框的实际占宽。 |
 | 184 | 海窗与半格 · [CSS](tools/epub_styles/184-海窗与半格.css) · [HTML](tools/epub_styles/184-海窗与半格.html) | 以 6.25px 外距核查块级图片和背景的亚像素边缘。 |
 | 185 | 海窗与内景 · [CSS](tools/epub_styles/185-海窗与内景.css) · [HTML](tools/epub_styles/185-海窗与内景.html) | 比较百分比宽度的圆角窗框内完整显示与靠右下裁剪。 |
+| 186 | 星舟与并行 · [CSS](tools/epub_styles/186-星舟与并行.css) · [HTML](tools/epub_styles/186-星舟与并行.html) | 比较居中的连续纯图在换行后的两行占宽。 |
+| 187 | 星舟与余辉 · [CSS](tools/epub_styles/187-星舟与余辉.css) · [HTML](tools/epub_styles/187-星舟与余辉.html) | 首行缩进与图片外距同时存在时核对右侧边缘。 |
+| 188 | 星舟与隔岸 · [CSS](tools/epub_styles/188-星舟与隔岸.css) · [HTML](tools/epub_styles/188-星舟与隔岸.html) | 在含文字和图片的段落核查非对称内距、圆角和换行。 |
+| 189 | 星舟与环带 · [CSS](tools/epub_styles/189-星舟与环带.css) · [HTML](tools/epub_styles/189-星舟与环带.html) | 把并排图片装进三个行内盒，核查纯占位符多行的行首与居中。 |
+| 190 | 星舟与长夜 · [CSS](tools/epub_styles/190-星舟与长夜.css) · [HTML](tools/epub_styles/190-星舟与长夜.html) | 二十一幅图跨页，复查每页的图片数量、锚点和尾图位置。 |
 
 ### 回归与对照采集
 
