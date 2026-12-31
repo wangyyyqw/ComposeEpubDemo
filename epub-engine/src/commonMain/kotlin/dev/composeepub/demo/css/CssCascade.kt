@@ -1094,9 +1094,9 @@ internal class CssStyleComputer(
         if (declaration.inherits(property)) return parentLength(declaration?.property ?: property)
         if (declaration?.value === fitContentWidth) return fitContentWidth
         if (declaration?.value == CssKeyword.Auto && property in MARGINS.physical) {
-            // 普通块的上下自动外边距为零，弹性子项须等格位高度确定后再分配。
-            val flexItem = inherited.display == CssDisplay.Flex || inherited.isInlineFlex
-            return if (flexItem || property == MarginLeft || property == MarginRight) autoMargin else null
+            // 普通块的上下自动外边距为零，弹性和网格子项等格位确定后再分配。
+            val item = inherited.display == CssDisplay.Flex || inherited.isInlineFlex || inherited.display == CssDisplay.Grid
+            return if (item || property == MarginLeft || property == MarginRight) autoMargin else null
         }
         val measure = declaration?.value as? CssMeasure ?: return null
         return when (property) {

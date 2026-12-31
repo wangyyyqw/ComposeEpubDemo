@@ -31,6 +31,8 @@ internal class GridLayout(private val style: CssStyle, private val box: FlowBox)
     fun fit(item: FlexItem, index: Int): FlexItem {
         val width = columns.size(slots[index].columns)
         return item.copy(inset = BoxInsets(item.element.style, width), container = box.copy(width = width)).also {
+            // 先求轨道的自然高度，格内百分比在跨行范围确定后再解析。
+            it.heightBasis = null
             it.needsPages = item.needsPages
         }
     }

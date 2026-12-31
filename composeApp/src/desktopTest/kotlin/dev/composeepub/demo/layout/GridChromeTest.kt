@@ -79,6 +79,31 @@ class GridChromeTest {
     }
 
     @Test
+    fun 百分比高度和上下限按所在轨道与跨行间距计算() {
+        checkGrid("grid-template-columns:80px 100px;grid-template-rows:40px 64px;gap:8px;height:112px",
+            listOf("grid-row:span 2;height:75%;align-self:center", "height:50%;align-self:end",
+                "height:10px;min-height:50%"),
+            listOf(0f, 14f, 80f, 84f),
+            listOf(88f, 20f, 100f, 20f),
+            listOf(88f, 48f, 100f, 32f))
+        checkGrid("grid-template-columns:80px 100px;grid-template-rows:40px;gap:8px",
+            listOf("max-height:75%", "height:50%;margin:auto 0"),
+            listOf(0f, 0f, 80f, 30f),
+            listOf(88f, 10f, 100f, 20f))
+    }
+
+    @Test
+    fun 拉伸格内的子块按扣除内边距的实际高度计算百分比() {
+        val page = render("<section><div><p>甲</p></div></section>",
+            "grid-template-columns:80px;grid-template-rows:64px",
+            extra = "div{padding:4px}p{height:50%;background:blue}").single()
+        val child = page.backgrounds.single { it.rect.width == 72f }
+        assertEquals(4f, child.rect.top, .01f)
+        assertEquals(28f, child.rect.height, .01f)
+        assertEquals("甲", page.sourceText)
+    }
+
+    @Test
     fun 不定高弹性行由内容确定比例() {
         checkGrid("grid-template-columns:64px 1fr;grid-template-rows:1fr 2fr minmax(24px,auto);gap:4px",
             listOf("", "", "", "", ""),

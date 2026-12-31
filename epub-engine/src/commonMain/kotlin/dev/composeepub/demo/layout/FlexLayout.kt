@@ -297,7 +297,13 @@ internal class FlexLayout(
             if (heights[index] > band.height + .01f && item.content.paragraphs.isNotEmpty()) return null
             while (row < groups.lastIndex && groups[row + 1].top <= band.top) row++
             val width = widths[index]
+            item.heightBasis = band.height
             val rect = rowRect(item, band, layout.left(item, index, width), width)
+            val contentHeight = (rect.height - item.topInset - item.bottomInset).coerceAtLeast(0f)
+            if (item.element.hasRelativeHeightChild()) {
+                item.refitHeight(width, contentHeight, prepare)
+                if (item.nestedUnsupported || item.pages.size > 1) return null
+            }
             measuredCell(item, rect, row, index, width)
         }
         val height = maxOf(groups.last().top + groups.last().height, box.definiteHeight ?: 0f)
@@ -406,7 +412,7 @@ internal class FlexLayout(
         var height = outer - item.marginTop - item.marginBottom
         if (align == CssAlignItems.Stretch && css.height == null && item.autoVerticalSides == 0) {
             val inset = item.topInset + item.bottomInset
-            val stretched = css.resolveBoxHeight(item.containerWidth, available - inset, item.containerHeight)
+            val stretched = css.resolveBoxHeight(item.containerWidth, available - inset, item.heightBasis)
             height = maxOf(height, stretched + inset)
         }
         val free = (available - height).coerceAtLeast(0f)
@@ -485,10 +491,14 @@ internal class FlexLayout(
             if (!item.element.hasRelativeHeightChild() || item.contentBox(widths[index]).height == size.target) {
                 return@forEachIndexed
             }
-            item.allocatedHeight = size.target
-            item.measured = null
-            if (item.page != null) prepare(item, widths[index])
+            item.refitHeight(widths[index], size.target, prepare)
         }
+    }
+
+    private inline fun FlexItem.refitHeight(width: Float, target: Float, prepare: (FlexItem, Float) -> Unit) {
+        allocatedHeight = target
+        measured = null
+        if (page != null) prepare(this, width)
     }
 
     private fun StyledElement.hasRelativeHeightChild(): Boolean = children.any { child ->
@@ -625,7 +635,7 @@ internal class FlexLayout(
 
     private fun measureOuterHeight(item: FlexItem, width: Float): Float {
         val measured = measureItem(item, width).height
-        val resolved = item.element.style.resolveBoxHeight(item.containerWidth, measured, item.containerHeight)
+        val resolved = item.element.style.resolveBoxHeight(item.containerWidth, measured, item.heightBasis)
         return maxOf(resolved, item.content.readerMinHeight(measured)) +
             item.verticalExtras
     }
@@ -680,8 +690,8 @@ internal class FlexLayout(
 
     /** 子项本身的百分比取父盒尺寸，后代的百分比取扣除边框与内边距后的格位尺寸。 */
     private fun FlexItem.contentBox(width: Float): FlowBox {
-        val height = allocatedHeight ?: element.style.height?.let {
-            element.style.resolveBoxHeight(containerWidth, 0f, containerHeight)
+        val height = allocatedHeight ?: element.style.height?.takeUnless { heightBasis == null && it.isPercentBased() }?.let {
+            element.style.resolveBoxHeight(containerWidth, 0f, heightBasis)
         }
         return FlowBox(0f, width, height ?: containerHeight, false, definiteHeight = height)
     }
@@ -918,6 +928,7 @@ internal data class FlexItem(
     val element get() = content.cell
     val containerWidth get() = container.width
     val containerHeight get() = container.height
+    var heightBasis: Float? = container.height
     var measured: TableCellContentLayout? = null
     var needsPages = false
     var pages: List<ReaderPage> = emptyList()
