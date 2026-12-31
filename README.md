@@ -415,6 +415,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 198 | 译笺与字心 · [CSS](tools/epub_styles/198-译笺与字心.css) · [HTML](tools/epub_styles/198-译笺与字心.html) | 检查相邻整数宽度下多行等宽文字的中心。 |
 | 199 | 译笺与留隙 · [CSS](tools/epub_styles/199-译笺与留隙.css) · [HTML](tools/epub_styles/199-译笺与留隙.html) | 对照普通空格和不换行空格的居中占宽。 |
 | 200 | 译笺与折页 · [CSS](tools/epub_styles/200-译笺与折页.css) · [HTML](tools/epub_styles/200-译笺与折页.html) | 用平移的长框追踪页首页尾数字是否重印。 |
+| 201 | 墨影与窄廊 · [CSS](tools/epub_styles/201-墨影与窄廊.css) · [HTML](tools/epub_styles/201-墨影与窄廊.html) | 审查跨页的水平投影是否只延续侧边。 |
+| 202 | 墨影与拓边 · [CSS](tools/epub_styles/202-墨影与拓边.css) · [HTML](tools/epub_styles/202-墨影与拓边.html) | 比较内缩实线轮廓、圆角切口和偏移投影。 |
+| 203 | 墨影与内沿 · [CSS](tools/epub_styles/203-墨影与内沿.css) · [HTML](tools/epub_styles/203-墨影与内沿.html) | 检查非对称圆角盒中的内阴影和分片边缘。 |
+| 204 | 墨影与回纹 · [CSS](tools/epub_styles/204-墨影与回纹.css) · [HTML](tools/epub_styles/204-墨影与回纹.html) | 在显式克隆的多页框上比较虚线与内距。 |
+| 205 | 墨影与双痕 · [CSS](tools/epub_styles/205-墨影与双痕.css) · [HTML](tools/epub_styles/205-墨影与双痕.html) | 核对圆角双线轮廓的宽度、间隙和同心偏移。 |
 
 ### 回归与对照采集
 

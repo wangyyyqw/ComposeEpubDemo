@@ -1,0 +1,6 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #223c49; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 14px; }
+section { width: 212px; padding: 14px 18px; margin: 0 auto; background: #f5eee0; box-decoration-break: slice; }
+p { text-align: left; font: 16px/28px serif; }
+section { box-shadow: 8px 0 #b24128; }
