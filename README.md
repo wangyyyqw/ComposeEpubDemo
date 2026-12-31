@@ -345,6 +345,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 128 | 回廊与叠院深浅 · [CSS](tools/epub_styles/128-回廊与叠院深浅.css) · [HTML](tools/epub_styles/128-回廊与叠院深浅.html) | 嵌套两级外距，区分纵向滚动和仅裁剪纵轴的首尾留白。 |
 | 129 | 回廊与门槛高低 · [CSS](tools/epub_styles/129-回廊与门槛高低.css) · [HTML](tools/epub_styles/129-回廊与门槛高低.html) | 分别用内距、逻辑边框阻断父子外距折叠，检查两侧背景范围。 |
 | 130 | 回廊与回廊有风 · [CSS](tools/epub_styles/130-回廊与回廊有风.css) · [HTML](tools/epub_styles/130-回廊与回廊有风.html) | 组合相邻正负外距和容器内的两段，检查折叠后的色块间距。 |
+| 131 | 织机与三道纬线 · [CSS](tools/epub_styles/131-织机与三道纬线.css) · [HTML](tools/epub_styles/131-织机与三道纬线.html) | 纵向弹性子项的固定外距和行距相加，隐藏项不占位。 |
+| 132 | 织机与穗尾垂坠 · [CSS](tools/epub_styles/132-织机与穗尾垂坠.css) · [HTML](tools/epub_styles/132-织机与穗尾垂坠.html) | 在首项后或末项前设置自动外距，对照纵向分组。 |
+| 133 | 织机与对称留空 · [CSS](tools/epub_styles/133-织机与对称留空.css) · [HTML](tools/epub_styles/133-织机与对称留空.html) | 给纵向色带设置两条和三条自动边，核查剩余高度均分。 |
+| 134 | 织机与错落分色 · [CSS](tools/epub_styles/134-织机与错落分色.css) · [HTML](tools/epub_styles/134-织机与错落分色.html) | 对照百分比宽度、限高伸缩和固定外距后的剩余高度。 |
+| 135 | 织机与窄幅织边 · [CSS](tools/epub_styles/135-织机与窄幅织边.css) · [HTML](tools/epub_styles/135-织机与窄幅织边.html) | 交叉轴自动外距与主轴自动外距并用，检查三个色签的横纵位置。 |
 
 ### 回归与对照采集
 

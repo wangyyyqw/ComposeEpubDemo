@@ -1,0 +1,13 @@
+html, body, h2, section, div { margin: 0; padding: 0; }
+body { color: #363146; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 14px; }
+.frame { display: flex; flex-direction: column; width: 224px; height: 118px; gap: 6px;
+  margin: 0 auto 14px; padding: 6px; background: #f3e9d5; }
+div { height: 18px; flex: none; background: #963c51; }
+.b { background: #1a6d6a; }
+.c { background: #d59b59; }
+.frame { row-gap: 8px; align-items: center; }
+.a { width: 60%; margin: 3px auto 5px; }
+.b { width: 80%; margin-top: auto; }
+.c { width: 92%; margin: 4px 0 6px; }
+.lower .b { flex-grow: 1; max-height: 30px; }
