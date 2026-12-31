@@ -208,7 +208,8 @@ internal suspend fun paginateChapterCooperatively(
                 false -> true
                 null -> bitmap == null
             })
-        val slimSelected = fullPageDecision.mode.standalone && variant != null && primary != null && preferred != variant.originalPath
+        val slimSelected = fullPageDecision.mode.standalone && primary != null &&
+            originalReference is EpubImageReference.Archive && resourcePath?.isSlimImagePath() == true
         val standaloneSize = if (fullPageDecision.mode.standalone && bitmap != null) {
             val facts = if (slimSelected) imageMetadataFor(checkNotNull(resourcePath)) else originalFacts
             facts?.intrinsicSize ?: IntSize(bitmap.width, bitmap.height)
@@ -223,6 +224,8 @@ internal suspend fun paginateChapterCooperatively(
                 // 定向封面使用所选图片等比贴边，窄版解码失败回退原图时也保留方向。
                 fullPageDecision.mode == FullPageImageDecisionMode.FullscreenCover &&
                     fullPageDecision.horizontalAlignment != FullPageImageAlignment.Center -> fullPageDecision
+                // 窄版封面直接贴合整纸宽高，只有回退到原图时才判断保留比例。
+                slimSelected && fullPageDecision.isCover(chapter) -> fullPageDecision.copy(contain = false, fill = true)
                 fullPageDecision.mode == FullPageImageDecisionMode.FullscreenCover -> {
                     val aspect = IntSize(viewportWidth, viewportHeight).pageAspect(paperBounds)
                     if (checkNotNull(standaloneSize).canCoverPaper(aspect)) fullPageDecision

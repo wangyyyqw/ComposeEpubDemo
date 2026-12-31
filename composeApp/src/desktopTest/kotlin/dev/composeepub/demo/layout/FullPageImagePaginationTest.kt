@@ -171,18 +171,14 @@ class FullPageImagePaginationTest {
                     EpubImageMetadata(it, true, true, if (it == slim) slimSize else size)
                 }, imageFor = { if (it == slim) decoded else ImageBitmap(50, 100) },
             ).single()
-        val chosen = page(IntSize(720, 960), narrow)
-        assertTrue(chosen.isStandaloneImage && !chosen.isCssFullPageImage)
-        val image = chosen.images.single()
-        assertEquals(slim, image.resourcePath)
-        val rect = image.bitmapDestination(narrow, paper)
-        assertEquals(paper.center, rect.center)
-        assertEquals(612f, rect.width, .01f)
-        assertEquals(1088f, rect.height, .01f)
-        val limit = page(IntSize(720, 960), narrow, IntSize(720, 1472))
-        assertTrue(limit.isCssFullPageImage)
-        assertEquals(slim, limit.images.single().resourcePath)
-        assertFalse(page(IntSize(720, 1600), narrow, IntSize(720, 1471)).isCssFullPageImage)
+        for (height in listOf(1280, 1472, 1600, 1920)) {
+            val chosen = page(IntSize(720, 960), narrow, IntSize(720, height))
+            assertTrue(chosen.isStandaloneImage && chosen.isCssFullPageImage)
+            val image = chosen.images.single()
+            assertEquals(slim, image.resourcePath)
+            assertEquals(paper, image.bitmapDestination(narrow, paper))
+            assertEquals(Rect(0f, 0f, 360f, 700f), image.drawRect ?: image.rect)
+        }
         val fallback = page(IntSize(561, 799), null)
         assertEquals(original, fallback.images.single().resourcePath)
         assertTrue(fallback.isStandaloneImage && !fallback.isCssFullPageImage)
@@ -404,7 +400,19 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun 声明封面优先同目录窄版按实际尺寸覆盖整纸且解码失败恢复悬浮() {
+    fun 直接引用已声明的窄版封面也拉伸铺满整纸() {
+        val path = "OPS/plate~slim.jpeg"
+        val book = svgTitlePage(image = mapOf("xlink:href" to "plate~slim.jpeg")).copy(
+            resourcePaths = EpubResourcePaths(listOf(path), declaredCoverPath = path))
+        val bitmap = ImageBitmap(72, 128)
+        val page = paginate(book) { bitmap }.single()
+        val paper = Rect(-10f, -80f, 374f, 720f)
+        assertTrue(page.isCssFullPageImage)
+        assertEquals(paper, page.images.single().bitmapDestination(bitmap, paper))
+    }
+
+    @Test
+    fun 声明封面优先同目录窄版拉伸铺满整纸且解码失败恢复悬浮() {
         val original = "OPS/plate.jpeg"
         val slim = "OPS/plate~slim.png"
         val paths = EpubResourcePaths(listOf(original, slim), declaredCoverPath = original)
@@ -424,11 +432,7 @@ class FullPageImagePaginationTest {
         ).single().images.single()
         val selected = image(narrow)
         assertEquals(slim, selected.resourcePath)
-        val rect = selected.bitmapDestination(narrow, paper)
-        assertEquals(paper.center.x, rect.center.x, .01f)
-        assertEquals(paper.center.y, rect.center.y, .01f)
-        assertEquals(384f, rect.width, .01f)
-        assertEquals(384f * 1200 / 540, rect.height, .01f)
+        assertEquals(paper, selected.bitmapDestination(narrow, paper))
         val fallback = image(null)
         assertEquals(original, fallback.resourcePath)
         assertEquals(paper.width * .85f, fallback.bitmapDestination(source, paper).width, .01f)
