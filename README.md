@@ -385,6 +385,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 168 | 层岩与双逆 · [CSS](tools/epub_styles/168-层岩与双逆.css) · [HTML](tools/epub_styles/168-层岩与双逆.html) | 主轴与交叉轴同时反转，对照四个编号的摆放和原文次序。 |
 | 169 | 层岩与石纹 · [CSS](tools/epub_styles/169-层岩与石纹.css) · [HTML](tools/epub_styles/169-层岩与石纹.html) | 反向换行时按行均匀留白，检查第三块中的行内图锚点。 |
 | 170 | 层岩与断层 · [CSS](tools/epub_styles/170-层岩与断层.css) · [HTML](tools/epub_styles/170-层岩与断层.html) | 二十八块带编号的岩样超页后，从第一项起按原文逐页显示。 |
+| 171 | 节候与春列 · [CSS](tools/epub_styles/171-节候与春列.css) · [HTML](tools/epub_styles/171-节候与春列.html) | 固定高度的纵向弹性容器按列换行，各列主轴分别对齐。 |
+| 172 | 节候与秋列 · [CSS](tools/epub_styles/172-节候与秋列.css) · [HTML](tools/epub_styles/172-节候与秋列.html) | 由右向左换列，检查列内对齐和列间环绕分布。 |
+| 173 | 节候与合页 · [CSS](tools/epub_styles/173-节候与合页.css) · [HTML](tools/epub_styles/173-节候与合页.html) | 同时反转主轴和列方向，保留四季题签的原文次序。 |
+| 174 | 节候与雪标 · [CSS](tools/epub_styles/174-节候与雪标.css) · [HTML](tools/epub_styles/174-节候与雪标.html) | 外层从右向左，子项从左向右，观察小图随冬签进入第二列。 |
+| 175 | 节候与流转 · [CSS](tools/epub_styles/175-节候与流转.css) · [HTML](tools/epub_styles/175-节候与流转.html) | 核查拉伸列宽与每列独立伸缩，注意列中不同的分界高度。 |
 
 ### 回归与对照采集
 
