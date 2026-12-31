@@ -480,6 +480,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 263 | 浅塘与倒影 · [CSS](tools/epub_styles/263-浅塘与倒影.css) · [HTML](tools/epub_styles/263-浅塘与倒影.html) | 祖先定高但中间层为自动高度，检查带百分比的混合算式。 |
 | 264 | 浅塘与芦苇 · [CSS](tools/epub_styles/264-浅塘与芦苇.css) · [HTML](tools/epub_styles/264-浅塘与芦苇.html) | 只有最小高度的容器中，行内图片的百分比最大高度不误用版心。 |
 | 265 | 浅塘与双塘 · [CSS](tools/epub_styles/265-浅塘与双塘.css) · [HTML](tools/epub_styles/265-浅塘与双塘.html) | 两层百分比连续求值与中间层自动高度并排对照，核对双图位置。 |
+| 266 | 霁色与退潮 · [CSS](tools/epub_styles/266-霁色与退潮.css) · [HTML](tools/epub_styles/266-霁色与退潮.html) | 检查等比完整显示时从右下边缘计算的相对偏移和 min() 上限。 |
+| 267 | 霁色与仰望 · [CSS](tools/epub_styles/267-霁色与仰望.css) · [HTML](tools/epub_styles/267-霁色与仰望.html) | 同一竖图铺满横框，比较左上与右下裁切区域。 |
+| 268 | 霁色与镜面 · [CSS](tools/epub_styles/268-霁色与镜面.css) · [HTML](tools/epub_styles/268-霁色与镜面.html) | 检查拉伸填充后绝对偏移与百分比偏移的不同效果。 |
+| 269 | 霁色与落日 · [CSS](tools/epub_styles/269-霁色与落日.css) · [HTML](tools/epub_styles/269-霁色与落日.html) | 核查椭圆裁切边缘、原始尺寸和仅缩小策略。 |
+| 270 | 霁色与长卷 · [CSS](tools/epub_styles/270-霁色与长卷.css) · [HTML](tools/epub_styles/270-霁色与长卷.html) | 多幅图跨页，核对复合位置表达式、图片锚点和题注。 |
 
 ### 回归与对照采集
 

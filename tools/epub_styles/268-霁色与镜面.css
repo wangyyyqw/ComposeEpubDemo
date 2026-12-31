@@ -1,0 +1,10 @@
+html, body, h2, figure, figcaption, p { margin: 0; padding: 0; }
+html { font-size: 14px; }
+body { font: 16px/1.6 serif; color: #264755; }
+h2 { font: bold 21px/36px serif; text-align: center; }
+figure { width: 222px; margin: 12px auto; text-align: center; }
+img { display: block; margin: 0 auto; border: 2px solid #35545e; background: #b7d6c9; width: 208px; height: 118px; font-size: 20px; }
+figcaption { font: 14px/24px serif; text-indent: 0; }
+img { object-fit: fill; }
+.f1 { object-position: 1em .5em; }
+.f2 { object-position: calc(50% - 8px) calc(100% - 12px); }
