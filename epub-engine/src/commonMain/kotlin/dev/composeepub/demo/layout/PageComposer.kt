@@ -255,7 +255,8 @@ internal class PageComposer(
             }
         }
         val startLeading = leading + pendingMargin
-        if (!publicationSpecialAxis && box.insetTop > 0f) {
+        // 隐藏或滚动溢出时，容器外距仍与兄弟折叠，首尾子块的外距留在容器内。
+        if (!publicationSpecialAxis && (box.insetTop > 0f || box.band.overflow == CssOverflow.ScrollContainer)) {
             leading += pendingMargin + box.insetTop
             clearMargin()
         }
@@ -318,7 +319,8 @@ internal class PageComposer(
         // 建立独立格式上下文的自动高度盒要包住自己的浮动，避免昵称行下方的消息气泡被裁掉。
         if (active.floatBottom > flowTop(false)) space(active.floatBottom - flowTop(false))
         val beforeRange = draft.bands[band]
-        if (box.insetBottom > 0f && box in acceptedEnds) limitPageEndMargin()
+        val isolate = band.overflow == CssOverflow.ScrollContainer
+        if (isolate || box.insetBottom > 0f && box in acceptedEnds) limitPageEndMargin()
         val measured = (position - active.start).toFloat().coerceAtLeast(0f)
         val difference = box.resolveHeight(measured) - measured
         if (difference < 0f && !active.continued) {
@@ -338,7 +340,9 @@ internal class PageComposer(
             margin.unit == CssLengthUnit.Percent && margin.value > 0f) draft.keepOpeningMargin = true
         val chapterBanner = pages.isEmpty() && !draft.hasContent && !box.hasContent && trailing > 0f &&
             band.bleed.top && !band.bleed.bottom && (band.backgroundImage != null || band.gradient != null)
-        if (trailing > 0f || leading > 0f) space(trailing, box in acceptedEnds, endings)
+        if (trailing > 0f || leading > 0f || isolate && (positiveMargin != 0f || negativeMargin != 0f)) {
+            space(trailing, box in acceptedEnds, endings)
+        }
         draft.bands[band]?.let { range ->
             // 仅实际贴到正文顶边的头图扣除纸面上边距。
             if (chapterBanner && pages.isEmpty() && range.top <= .01f) used += band.paper.top

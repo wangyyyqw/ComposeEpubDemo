@@ -20,6 +20,7 @@ import dev.composeepub.demo.css.CssRatioBox
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssJustifyContent
+import dev.composeepub.demo.css.CssOverflow
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.BLOCK_TREE_HIDDEN_TAGS
@@ -461,7 +462,9 @@ private class ChapterFlow(
         val style = node.style
         if (style.display != CssDisplay.Block && style.display != CssDisplay.ListItem) return null
         if (style.float != CssFloat.None || style.position == CssPosition.Absolute || style.position == CssPosition.Fixed) return null
-        if (style.clipOverflow || style.border.top.effectiveWidth > 0f || !node.flowList() && style.padding.top.resolve(width) > 0f) return null
+        if (style.overflow == CssOverflow.ScrollContainer || style.border.top.effectiveWidth > 0f ||
+            !node.flowList() && style.padding.top.resolve(width) > 0f
+        ) return null
         var child: StyledElement? = null
         for (candidate in node.children) {
             when (candidate) {

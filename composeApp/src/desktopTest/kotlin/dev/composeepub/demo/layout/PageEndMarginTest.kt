@@ -152,6 +152,29 @@ class PageEndMarginTest {
     }
 
     @Test
+    fun 隐藏和滚动容器分开折叠内外段距而单纯裁剪保持贯通() {
+        val body = "<p>甲</p><section><p>乙</p></section><p>丙</p>"
+        for (mode in listOf("visible", "clip", "visible clip", "hidden", "auto", "scroll", "visible scroll")) {
+            val css = "p{margin:14px 0 16px}section{margin:22px 0 24px;overflow:$mode}section p{margin:8px 0}"
+            val page = pages(body, css, 200).single()
+            val (a, b, c) = page.lines
+            val inside = if (mode in listOf("visible", "clip", "visible clip")) 0f else 8f
+            assertEquals(22f + inside, b.rect.top - a.rect.bottom, .01f, mode)
+            assertEquals(24f + inside, c.rect.top - b.rect.bottom, .01f, mode)
+        }
+    }
+
+    @Test
+    fun 裁剪容器末段外距不挤走正文且仅占剩余空间() {
+        val css = "div{overflow:hidden}p:last-child{margin-bottom:12px}"
+        for (height in listOf(40, 45, 52, 60)) {
+            val page = pages(intro, css, height).single()
+            assertEquals("甲乙", page.sourceText)
+            assertEquals(minOf(52f, height.toFloat()), page.paintGroups.single().borderBox.bottom)
+        }
+    }
+
+    @Test
     fun 百分比沿确定高度链求值且百分比内距仍基于宽度() {
         val body = "<section><div><p>甲</p></div></section>"
         val css = "html,body{height:100%}section{height:80%}div{height:50%;padding:5%;border:1px solid}"
