@@ -22,8 +22,8 @@ class CssReaderParagraphSpacingTest {
                 for (index in nodes.indices) {
                     val paragraph = body.element(index)
                     val plain = decoration.isEmpty() && align == "left"
-                    val longCentered = align == "center" && index == nodes.lastIndex
-                    assertEquals(if (plain || longCentered) 24f else 14f, paragraph.style.fontSize)
+                    val shortTitle = index < nodes.lastIndex && (align == "center" || decoration.startsWith("border"))
+                    assertEquals(if (shortTitle) 14f else 24f, paragraph.style.fontSize)
                     assertEquals(if (plain) 48f else 20f, paragraph.style.lineHeight)
                     val margin = if (plain) 10f else 3f
                     assertMargins(paragraph, margin, margin)

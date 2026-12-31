@@ -1013,7 +1013,8 @@ internal fun cssMeasure(raw: String, allowNumber: Boolean = false, fontSize: Boo
     }
     val amount = token[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
     return when (val unit = token[2]) {
-        "" -> if (amount == 0f) CssMeasure(0f, CssUnit.Px) else null
+        // 无单位零字号保留零倍率，避免阅读覆盖把局部隐藏文字当作固定像素字号。
+        "" -> if (amount == 0f) CssMeasure(0f, if (fontSize) CssUnit.Number else CssUnit.Px) else null
         "%" -> CssMeasure(amount, CssUnit.Percent)
         "em" -> CssMeasure(amount, CssUnit.Em)
         "rem" -> CssMeasure(amount, CssUnit.Rem)

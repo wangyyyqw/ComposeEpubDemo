@@ -43,11 +43,12 @@ class ReadingGeometryRoundTripTest {
             val reading = pages(18f, 360)
             val local = reading.flatMap { it.lines }.filter { it.firstOffset in 2 until text.length + 2 }
             assertTrue(local.size > 1)
-            assertEquals(36.5f, local.first().layoutOrigin.x, .01f)
-            assertEquals(207, local.first().textLayout.layoutInput.constraints.maxWidth)
+            assertEquals(50f, local[1].layoutOrigin.x, .01f)
+            assertEquals(86f, local.first().rect.left, .01f)
+            assertEquals(180, local.first().textLayout.layoutInput.constraints.maxWidth)
             val page = reading.first { local.first() in it.lines }
             val bounds = page.boundsForRange(2, 3).single()
-            assertEquals(77.9f, bounds.left, 1f)
+            assertEquals(86f, bounds.left, 1f)
             val hit = assertNotNull(page.hitTest(bounds.center, index))
             assertEquals(hit.point, index.resolve(assertNotNull(hit.cfi)))
             pages(24f, 300)

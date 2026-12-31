@@ -122,7 +122,7 @@ class CssReaderSizingTraceTest {
     }
 
     @Test
-    fun 固定字号和基于该字号的相对宽度不随阅读字号变化() {
+    fun 阅读字号更新正文宽度和缩进并保留级联来源与书内外边距() {
         val source = chapter("""
             .panel { width:280px }
             .panel p { padding:0; border:0; margin:0 }
@@ -137,16 +137,17 @@ class CssReaderSizingTraceTest {
         assertEquals(panels[1], panels[3])
         val panel = panels[1]
         assertEquals(panel, prepare(source, 18f, diagnostic).child(0).child(0))
-        assertSample(panel, 18.4f, 184f, 48f)
-        assertSample(panels[2], 18.4f, 184f, 48f)
+        assertSample(panels[0], 18.4f, 184f, 48f)
+        assertSample(panel, 18f, 180f, 50f)
+        assertSample(panels[2], 24f, 240f, 20f)
         val size = traces.first { it.property == FontSize }
         val winner = checkNotNull(size.winner)
         assertEquals("var(--local)", assertIs<CssPendingValue>(winner.original.value).text)
         assertEquals(18.4f, assertIs<CssMeasure>(winner.resolved.value).value)
         assertEquals(CssOrigin.Author, winner.origin)
-        assertEquals(CssStyleDecision.Declared, size.decision)
-        assertEquals(18.4f, assertIs<Float>(size.effective), .0001f)
-        assertEquals(184f, assertIs<CssLength>(traces.first { it.property == Width }.effective).value, .0001f)
+        assertEquals(CssStyleDecision.ReaderCompatibility, size.decision)
+        assertEquals(18f, assertIs<Float>(size.effective), .0001f)
+        assertEquals(180f, assertIs<CssLength>(traces.first { it.property == Width }.effective).value, .0001f)
     }
 
     private fun assertSample(panel: StyledElement, fontSize: Float, contentWidth: Float, centering: Float) {
@@ -156,7 +157,7 @@ class CssReaderSizingTraceTest {
         assertEquals(fontSize, local.fontSize, .0001f)
         assertEquals(contentWidth, local.resolveBoxWidth(parentWidth), .0001f)
         assertEquals(fontSize * 2f, local.textIndent, .0001f)
-        assertEquals(fontSize, local.margin.top.value, .0001f)
+        assertEquals(18.4f, local.margin.top.value, .0001f)
         val edges = local.resolveBlockMargins(parentWidth, local.resolveBoxWidth(parentWidth), replaced = false)
         assertEquals(centering, edges.left.value, .0001f)
         assertEquals(centering, edges.right.value, .0001f)

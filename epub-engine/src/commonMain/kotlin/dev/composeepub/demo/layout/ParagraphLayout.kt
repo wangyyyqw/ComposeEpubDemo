@@ -1435,10 +1435,19 @@ private class LineSources(
             val indent = if (index == 0 && css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap) {
                 layout.layoutInput.style.textIndent?.firstLine?.value ?: 0f
             } else 0f
-            lineRange(layout, index, start, end, left, index == count - 1, continuationSafe, null,
-                end, indent = indent, offsetX = left + layout.getLineLeft(index))
+            val lineLeft = layout.getLineLeft(index)
+            val origin = if (indent > 0f && lineLeft == 0f && layout.missesColumnIndent(indent)) left + indent else left
+            lineRange(layout, index, start, end, origin, index == count - 1, continuationSafe, null,
+                end, indent = indent, offsetX = origin + lineLeft)
         }
     }
+
+    // 部分原生布局在定宽文字栏扣掉了首行可用宽度，却仍从栏左端绘制。
+    private fun TextLayoutResult.missesColumnIndent(indent: Float): Boolean =
+        !vertical && css.width != null && css.direction == CssDirection.Ltr &&
+            (css.textAlign == CssTextAlign.Start || css.textAlign == CssTextAlign.Left) &&
+            getLineRight(0) + indent <= multiParagraph.width + .01f && getLineEnd(0) > 0 &&
+            getBoundingBox(0).left == 0f
 
     /** Skia 对连续占位符可能返回重复行首。纯占位段落按占位框实际所在行划分，避免后行叠到前行。 */
     private fun placeholderLineStarts(layout: TextLayoutResult, count: Int): IntArray? {
@@ -1846,7 +1855,8 @@ private fun CssStyle.toTextStyle(width: Float, family: FontFamily, usedFontSize:
     fontFamily = family,
     fontFeatureSettings = fontFeatureSettings(),
     letterSpacing = letterSpacing.sp,
-    lineHeight = lineHeight?.sp ?: TextUnit.Unspecified,
+    // 零字号不能按字号折算原生行高倍率，行盒由文字度量阶段合成。
+    lineHeight = lineHeight?.takeIf { usedFontSize > 0f }?.sp ?: TextUnit.Unspecified,
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
     textIndent = TextIndent(firstLine = textIndentLength.resolve(width).sp, restLine = 0.sp),
     textAlign = when (textAlign) {

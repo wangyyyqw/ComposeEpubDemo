@@ -414,7 +414,7 @@ internal class TextLineMetrics(
         lineHeight: Float?,
         raw: FontExtents = natural(text),
     ): FontExtents {
-        if (lineHeight == null) return raw
+        if (lineHeight == null || naturalStyle.fontSize.value == 0f) return raw
         // 平台已按同一字串完成自然塑形，行距不影响字体选择，直接在原始范围上分配。
         if (raw.shaped) return raw.withLeading(lineHeight)
         checkCancellation()

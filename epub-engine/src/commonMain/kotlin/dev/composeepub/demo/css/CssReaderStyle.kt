@@ -1,6 +1,6 @@
 package dev.composeepub.demo.css
 
-/** 阅读排版预设。普通正文使用阅读字号和行高，局部作者声明及独立排版组件保留原样。 */
+/** 阅读排版预设。普通正文使用阅读字号和行高，保留局部相对字号及独立排版组件。 */
 data class CssReaderStyle(
     val defaultFontFamilies: List<String> = listOf("serif"),
     val lineHeightMultiplier: Float? = DEFAULT_LINE_HEIGHT,
@@ -34,7 +34,7 @@ internal class CssReaderScope(
     private val floatingImage = css.float != CssFloat.None && element.containsOnlyImages()
     private val imageRow = css.float == CssFloat.None && element.containsOnlyImages()
     val wideSpaceOnly = element.isWideSpaceParagraph() && !css.needsSpaceLineBox()
-    private val textWidth = if (css.display == CssDisplay.Block && css.width != null && authored.authorFont != null &&
+    private val textWidth = if (css.display == CssDisplay.Block && css.width != null && reader.fontSize != null &&
         css.writingMode == CssWritingMode.HorizontalTb
     ) {
         val width = cascade.unscaledWinner(CssProperty.Width, CssProperty.InlineSize)?.value as? CssMeasure
@@ -53,9 +53,11 @@ internal class CssReaderScope(
     // 仅整章从右向左续栏的正文使用阅读行高，不改横排章节中的局部竖排名签。
     private val verticalBody: Boolean = css.writingMode == CssWritingMode.VerticalRl &&
         (element.tag == "html" || element.tag == "body" || parent?.verticalBody == true)
-    private val ordinary: Boolean = parent?.ordinary != false && css.display == CssDisplay.Block &&
+    private val textFlow: Boolean = parent?.textFlow != false && !authored.inTable &&
+        (css.display == CssDisplay.Block || css.display == CssDisplay.ListItem) &&
         css.position != CssPosition.Absolute && css.position != CssPosition.Fixed && css.float == CssFloat.None &&
-        (css.writingMode == CssWritingMode.HorizontalTb || verticalBody) && css.columnWidth == null && (css.columnCount ?: 1) == 1 &&
+        (css.writingMode == CssWritingMode.HorizontalTb || verticalBody) && css.columnWidth == null && (css.columnCount ?: 1) == 1
+    private val ordinary: Boolean = textFlow && parent?.ordinary != false && css.display == CssDisplay.Block &&
         element.tag !in NON_PROSE_CONTAINERS
     // 普通标题不继承文档的正文行高，保留标题和局部容器显式指定的行高。
     private val sectionHeight: Boolean = parent?.sectionHeight == true ||
@@ -64,15 +66,16 @@ internal class CssReaderScope(
     private val tight: Boolean = parent?.tight == true || css.hasTightLineHeight
     private val compact = parent?.tight == true && css.isSmallRelativeTo(parent.css)
     private val prose = ordinary && !compact && element.isProseBlock()
-    private val shortParagraph = element.tag == "p" && element.isShortDisplayText()
+    private val shortLabel = (element.tag == "p" || textFlow) && element.isShortDisplayText()
+    private val shortParagraph = element.tag == "p" && shortLabel
     private val centeredLabel = ordinary && shortParagraph && css.textAlign == CssTextAlign.Center
-    // 长段的边框和横向内边距只影响盒模型，应用阅读行高时不改写局部字号。
+    // 带框长段与居中长段的行高独立于字号覆盖判断。
     private val framedProse = ordinary && !compact && !prose && !shortParagraph && element.tag == "p" &&
         element.isProseBlock(allowFrame = true)
-    // 居中长段只应用阅读行高，保留相对字号链及显式分行的题署。
+    // 显式分行的题署保留作者行高。
     private val centeredProse = ordinary && !compact && css.textAlign == CssTextAlign.Center &&
         css.whiteSpace == CssWhiteSpace.Normal && (element.tag == "p" || element.tag == "div") &&
-        element.hasInlineTextOnly() && !element.isShortDisplayText() &&
+        element.hasInlineTextOnly() && !shortLabel &&
         element.children.none { it is StyledElement && it.tag == "br" }
     private val singleImageBox = imageRow && element.tag == "div" &&
         element.children.count { it is StyledElement && it.style.display != CssDisplay.None } == 1
@@ -103,17 +106,49 @@ internal class CssReaderScope(
     }
     private val component = scale != 1f && css.writingMode == CssWritingMode.HorizontalTb && (
         floatingImage || element.tag == "img" && (parent?.floatingImage == true || css.float != CssFloat.None) ||
-            (element.tag in HEADING_TAGS || element.tag == "p" && css.textAlign == CssTextAlign.Center) &&
+            (element.tag in HEADING_TAGS || element.tag == "p" && css.textAlign == CssTextAlign.Center &&
+                fontMeasure?.unit != CssUnit.Px) &&
             !element.isEmptyTextBlock() && !imageRow)
+    // 遇到固定字号才重建正文比例。纯相对字号链沿用级联结果，容器盒模型仍按作者字号计算。
+    private val bodySize: Float? = when {
+        !textFlow || reader.fontSize == null -> null
+        fontMeasure?.unit == CssUnit.Px -> reader.fontSize
+        fontMeasure?.unit == CssUnit.Calc -> scaledCalculation(reader.fontSize)
+        parent?.bodySize == null -> null
+        fontMeasure?.unit == CssUnit.Rem -> fontMeasure.length(0f, reader.fontSize).value
+        element.tag in PROSE_BASES && fontMeasure != null && !scopedSize -> reader.fontSize
+        else -> sizeDeclaration.inlineSize(parent.bodySize)
+    }
     private val readingSize: Float? = when {
-        component -> css.fontSize * scale
         prose && !scopedSize -> reader.fontSize
-        css.display != CssDisplay.Inline || parent?.readingSize == null -> null
-        sizeDeclaration.inherits(CssProperty.FontSize) -> parent.readingSize
-        fontMeasure?.unit == CssUnit.Em || fontMeasure?.unit == CssUnit.Percent ->
-            fontMeasure.length(parent.readingSize, 0f).resolve(parent.readingSize)
+        bodySize != null && !compact && element.tag !in HEADING_TAGS &&
+            (!shortLabel || genericPaddedProse(element)) && element.hasInlineTextOnly() -> bodySize
+        component -> css.fontSize * scale
+        css.display == CssDisplay.Inline -> sizeDeclaration.inlineSize(parent?.readingSize)
         else -> null
     }
+
+    // 只有横向内边距且字号来自通用规则的短段，仍按普通正文替换字号。
+    private fun genericPaddedProse(element: StyledElement): Boolean =
+        element.tag == "p" && !centeredLabel && css.hasExplicitFontSize && !cascade.hasScopedWinner(CssProperty.FontSize) &&
+            css.border.horizontal + css.border.vertical == 0f && css.height == null && css.maxHeight == null
+
+    private fun scaledCalculation(size: Float): Float {
+        val font = authored.authorFont
+        val reference = parent?.authored?.authorFont?.size ?: parent?.css?.fontSize
+        val ratio = if (parent?.bodySize != null && reference != null && reference > 0f) parent.bodySize / reference
+            else size / (font?.base ?: size)
+        return (font?.size ?: css.fontSize) * ratio
+    }
+
+    private fun CssDeclaration?.inlineSize(base: Float?): Float? {
+        if (base == null) return null
+        if (inherits(CssProperty.FontSize)) return base
+        val measure = this?.value as? CssMeasure ?: return null
+        if (measure.unit != CssUnit.Em && measure.unit != CssUnit.Percent) return null
+        return measure.length(base, 0f).resolve(base)
+    }
+
     private val relativeSizePx: Double? = when {
         fontMeasure?.unit == CssUnit.Em -> {
             val reference = parent?.relativeSizePx
@@ -227,7 +262,10 @@ internal class CssReaderScope(
     }
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade) = CssReaderTextStyle(
-        computed.style.copy(allowProseJustify = reader.justifyUnspecifiedProse, authoredProseStructured = true),
+        computed.style.copy(
+            fontSize = cascade.unscaledWinner(CssProperty.FontSize).inlineSize(readingSize) ?: computed.style.fontSize,
+            allowProseJustify = reader.justifyUnspecifiedProse, authoredProseStructured = true,
+        ),
         computed.localReaderLineHeight(cascade.unscaledWinner(CssProperty.LineHeight)),
     )
 
@@ -261,7 +299,7 @@ private fun StyledElement.isShortDisplayText(): Boolean {
                 if (length > 40) return false
             }
             is StyledElement -> {
-                if (child.style.display == CssDisplay.None) continue
+                if (child.source != StyledElementSource.Document || child.style.display == CssDisplay.None) continue
                 if (child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None ||
                     child.tag in setOf("img", "image", "svg", "object") || !collect(child)) return false
             }

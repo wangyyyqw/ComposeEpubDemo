@@ -51,7 +51,7 @@ class CssReaderFontSizeTest {
     }
 
     @Test
-    fun 流式和固定版面的作者绝对字号与阅读基准无关() {
+    fun 阅读样式保留标题短题和表格字号并调整长正文() {
         val source = chapter("""
             body { font-size:20px }
             p { font-size:14px; text-align:center; padding:1em }
@@ -75,12 +75,13 @@ class CssReaderFontSizeTest {
                 assertEquals(22f, heading.style.firstLine?.style?.fontSize)
                 for (index in 1..2) {
                     val paragraph = body.element(index)
-                    assertEquals(14f, paragraph.style.fontSize)
+                    val used = if (index == 1) 14f else size ?: 14f
+                    assertEquals(used, paragraph.style.fontSize)
                     assertEquals(14f, paragraph.style.padding.left.value)
                     assertEquals(10f, paragraph.element(0).style.fontSize)
-                    assertEquals(14f, paragraph.element(2).style.fontSize)
+                    assertEquals(used, paragraph.element(2).style.fontSize)
                 }
-                assertEquals(10f, body.element(3).element(0).style.fontSize)
+                assertEquals((size ?: 20f) * .5f, body.element(3).element(0).style.fontSize)
                 assertEquals(16f, body.element(3).element(0).element(1).style.fontSize)
                 val cell = body.element(4).element(0).element(0)
                 assertEquals(12f, cell.style.fontSize)
@@ -249,7 +250,7 @@ class CssReaderFontSizeTest {
     }
 
     @Test
-    fun 正文各级选择器及内联简写均保留胜出的绝对字号() {
+    fun 阅读字号覆盖各级选择器及内联简写的正文固定字号() {
         val chapter = chapter(
             "p { font-size:18.4px } .local { font-size:19.4px } #local { font-size:20.4px !important }",
             text(), text(mapOf("class" to "local")), text(mapOf("id" to "local")),
@@ -259,11 +260,13 @@ class CssReaderFontSizeTest {
             node("div", text(mapOf("style" to "font-size:18.4px")), attributes = mapOf("style" to "font-size:.8em")),
         )
         val body = reading(chapter)
+        for (index in 0..4) assertEquals(18f, body.element(index).style.fontSize)
+        assertEquals(18f, body.element(5).element(0).style.fontSize)
+        assertEquals(18f, body.element(6).element(0).style.fontSize)
+        val authored = styleChapter(chapter, baseFontSize = 16f).element(0)
         listOf(18.4f, 19.4f, 20.4f, 21.4f, 22.4f).forEachIndexed { index, size ->
-            assertEquals(size, body.element(index).style.fontSize, .00001f)
+            assertEquals(size, authored.element(index).style.fontSize)
         }
-        assertEquals(22f, body.element(5).element(0).style.fontSize)
-        assertEquals(18.4f, body.element(6).element(0).style.fontSize, .00001f)
     }
 
     @Test
@@ -325,11 +328,11 @@ class CssReaderFontSizeTest {
                 attributes = mapOf("class" to "local")),
         )
         val paragraph = reading(chapter).element(0)
-        assertEquals(18.4f, paragraph.style.fontSize, .00001f)
-        val expected = listOf(18.4f, 18.4f, 20.24f, 9f, 25.2f, 12.75f, 9.2f)
+        assertEquals(18f, paragraph.style.fontSize)
+        val expected = listOf(18f, 18f, 19.8f, 9f, 25.2f, 12.75f, 9f)
         expected.forEachIndexed { index, size -> assertEquals(size, paragraph.element(index).style.fontSize, .00001f) }
-        assertEquals(36.8f, paragraph.style.textIndent, .00001f)
-        assertEquals(184f, paragraph.style.width!!.value, .0001f)
+        assertEquals(36f, paragraph.style.textIndent, .00001f)
+        assertEquals(180f, paragraph.style.width!!.value, .0001f)
         assertEquals(18.4f, paragraph.style.margin.top.value, .00001f)
         assertEquals(listOf(0, 0, 0), paragraph.element(1).sourcePath)
         assertEquals(StyledElementSource.Before, paragraph.element(0).source)
@@ -370,7 +373,7 @@ class CssReaderFontSizeTest {
     }
 
     @Test
-    fun 结构块标题与组件固定字号保留作者值() {
+    fun 独立预排文本与正文跟随阅读字号而局部短题和紧凑组件保留作者值() {
         val chapter = chapter(
             """
             .absolute { font-size:18.4px } .center { text-align:center } .padded { padding:1px }
@@ -383,13 +386,14 @@ class CssReaderFontSizeTest {
             node("div", text(mapOf("class" to "compact")), attributes = mapOf("class" to "tight")),
         )
         val body = reading(chapter)
-        for (index in 0..3) assertEquals(18.4f, body.element(index).style.fontSize)
-        assertEquals(18.4f, body.element(4).element(0).style.fontSize)
+        for (index in 0..2) assertEquals(18.4f, body.element(index).style.fontSize)
+        assertEquals(18f, body.element(3).style.fontSize)
+        assertEquals(18f, body.element(4).element(0).style.fontSize)
         assertEquals(12.75f, body.element(5).element(0).style.fontSize)
         val unscoped = reading(chapter("p { font-size:18.4px } .center { text-align:center } .padded { padding:1px }",
             text(mapOf("class" to "center")), text(mapOf("class" to "padded"))))
         assertEquals(18.4f, unscoped.element(0).style.fontSize)
-        assertEquals(18.4f, unscoped.element(1).style.fontSize)
+        assertEquals(18f, unscoped.element(1).style.fontSize)
     }
 
     @Test

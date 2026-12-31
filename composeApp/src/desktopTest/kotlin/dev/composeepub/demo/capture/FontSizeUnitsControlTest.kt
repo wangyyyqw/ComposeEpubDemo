@@ -52,8 +52,13 @@ class FontSizeUnitsControlTest {
             assertEquals(paragraphs.keys.toList(), sections.map { it.attributes["class"] })
             for (section in sections) {
                 val name = section.attributes.getValue("class")
-                val size = authorSizes.getValue(name) * ((reader?.fontSize ?: 16f) / 16f)
+                val size = if (reader == null) authorSizes.getValue(name) else when (name) {
+                    "em" -> 18f * 1.4f
+                    "pct", "rem" -> 18f * 1.2f
+                    else -> 18f
+                }
                 val height = when {
+                    reader != null && name == "lhpct" -> size * 1.5f
                     reader != null -> size * 1.6f
                     name == "lhn" -> null
                     name == "lhpx" -> 28f
