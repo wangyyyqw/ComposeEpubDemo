@@ -194,7 +194,7 @@ class HeterogeneousCjkJustificationTest {
     private fun assertGeometry(pages: List<ReaderPage>, chapter: EpubChapter) {
         val cfi = ChapterCfiIndex(chapter)
         for (page in pages) for (line in page.lines) {
-            assertTrue(page.textSlices.any { it.layout === line.textLayout && it.origin == line.layoutOrigin })
+            page.assertPaintGeometry(line)
             val row = line.textLayout.getLineForOffset(line.layoutStart)
             assertEquals(line.baseline, line.textLayout.getLineBaseline(row) + line.layoutOrigin.y, .001f)
             val clusters = justifyGraphemeBoundaries(display(line), {}).map { it + line.layoutStart }

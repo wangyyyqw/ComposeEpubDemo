@@ -80,7 +80,7 @@ class ReadingGeometryRoundTripTest {
     @Test
     fun 平移后的独立续行只绘制一次() {
         val html = "<div>标准名后声明 8px</div>"
-        val css = "body {margin:0} div {width:150px;font-size:17px;line-height:1.5;padding:6px;"
+        val css = "body {margin:0} div {width:120px;font-size:17px;line-height:1.5;padding:6px;"
         fun render(move: String): ReaderPage {
             lateinit var page: ReaderPage
             withEpubBook(progressBookEntries(listOf(html), css + move + "}")) { book ->
@@ -92,8 +92,9 @@ class ReadingGeometryRoundTripTest {
             return page
         }
         val shifted = render("transform:translateX(9px)")
-        val reference = render("margin-left:8px")
+        val reference = render("margin-left:9px")
         assertEquals(2, shifted.lines.size)
+        assertEquals("8px", shifted.textSlices.single { it.sourceLayout != null }.layout.layoutInput.text.text)
         assertEquals(shifted.sourceText, reference.sourceText)
         assertContentEquals(pixels(reference), pixels(shifted))
     }

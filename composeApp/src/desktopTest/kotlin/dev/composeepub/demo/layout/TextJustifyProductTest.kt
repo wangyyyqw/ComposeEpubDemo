@@ -320,7 +320,7 @@ class TextJustifyProductTest {
     private fun assertGeometry(result: Rendered) {
         val index = ChapterCfiIndex(result.chapter)
         for (page in result.pages) for (line in page.lines) {
-            assertTrue(page.textSlices.any { it.layout === line.textLayout && it.origin == line.layoutOrigin })
+            page.assertPaintGeometry(line)
             val row = line.textLayout.getLineForOffset(line.layoutStart)
             assertEquals(line.baseline, line.textLayout.getLineBaseline(row) + line.layoutOrigin.y, .001f)
             val clusters = justifyGraphemeBoundaries(display(line), {}).map { it + line.layoutStart }
