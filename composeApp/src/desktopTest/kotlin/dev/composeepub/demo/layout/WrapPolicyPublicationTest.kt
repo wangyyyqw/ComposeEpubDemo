@@ -25,6 +25,42 @@ class WrapPolicyPublicationTest {
         "table{border-spacing:0}td{background:#ffeecc}"
 
     @Test
+    fun 可选断点仅在需要换行时生效且跨页命中仍指向相邻文字() {
+        val content = "<p>ABCD<wbr/><b>EFGHIJK</b></p>"
+        val source = "ABCDEFGHIJK"
+        for (contract in ChapterLayoutContract.entries) {
+            val f = fixture(content, "", contract, width = 82, height = 24)
+            assertEquals(listOf("ABCD", "EFGHIJK"), f.pages.map { it.sourceText })
+            assertSource(f, source)
+            val cfi = ChapterCfiIndex(f.chapter)
+            for (offset in listOf(3, 4)) {
+                val page = f.pages.first { it.boundsForRange(offset, offset + 1).isNotEmpty() }
+                val rect = page.boundsForRange(offset, offset + 1).single()
+                val hit = assertNotNull(page.hitTest(rect.center, cfi))
+                assertEquals(offset, hit.offset)
+                assertEquals(hit.point, cfi.resolve(assertNotNull(hit.cfi)))
+            }
+            assertEquals(1, lines(fixture(content, "", contract)).size)
+            assertEquals(1, lines(fixture(content, "p{white-space:nowrap}", contract, width = 82)).size)
+        }
+    }
+
+    @Test
+    fun 表格与行内盒遵守可选断点且不额外占用原文() {
+        val token = "ABCD<wbr/>EFGHIJK"
+        val table = "<table><tr><td>$token</td></tr></table>"
+        val card = "<p><span style='display:inline-block;width:82px'>$token</span></p>"
+        for (html in listOf(table, card)) {
+            val f = fixture(html, "table{table-layout:fixed;width:82px}")
+            assertSource(f, "ABCDEFGHIJK")
+            val page = f.pages.single()
+            val before = page.boundsForRange(3, 4).single()
+            val after = page.boundsForRange(4, 5).single()
+            assertTrue(after.top > before.top, html)
+        }
+    }
+
+    @Test
     fun 缩进首行保留词前断点且跨页命中仍指向原文() {
         val prefix = "012345678901 "
         val source = prefix + "A".repeat(80)

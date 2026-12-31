@@ -1222,6 +1222,7 @@ private class ChapterFlow(
                     flush()
                     block(node, box)
                 }
+                node.tag == "wbr" -> inline().addWordBreak(style.whiteSpace)
                 node.tag == "br" -> inline().addBreak(span(style, background), node.sourcePath)
                 node.flowRole(inlineDepth) != FlowRole.Inline -> {
                     flush()

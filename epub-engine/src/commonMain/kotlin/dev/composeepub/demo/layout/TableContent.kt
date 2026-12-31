@@ -225,6 +225,7 @@ internal class TableCellContentBuilder(
         decorations = if (current == null) layout.decorations(style, decorations) else current.decorations
         scope = current
         when {
+            node.tag == "wbr" -> inline(paragraphStyle).addWordBreak(style.whiteSpace)
             node.tag == "br" -> inline(paragraphStyle).addBreak(span(style, background), node.sourcePath)
             // 与正文聚合一致：显式块先提升，标签自身不再拦截其正文。
             style.display == CssDisplay.Block &&
@@ -509,6 +510,7 @@ private class TableInlineBoxContentBuilder(
         when {
             root.style.writingMode == CssWritingMode.HorizontalTb && node.isInlineNoteImage() ->
                 content.addNoteImage(images.noteImage(node), span(style, background), node.sourcePath, current.noteFontSize())
+            node.tag == "wbr" -> content.addWordBreak(style.whiteSpace)
             node.tag == "br" -> content.addBreak(span(style, background), node.sourcePath)
             node.isImage() -> addImageNode(node, current, background)
             atomicBox -> {

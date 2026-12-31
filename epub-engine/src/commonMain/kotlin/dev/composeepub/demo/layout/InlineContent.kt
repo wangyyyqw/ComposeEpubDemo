@@ -285,6 +285,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private val text = StringBuilder()
     private var previousLayoutStyle: InlineStyle? = null
     private var previousSourceCharacter = false
+    private var wordBreakAt = -1
     private val spacingExtras = mutableMapOf<Int, Float>()
     private var textInsets: MutableMap<Int, Float>? = null
     private val sourceText = StringBuilder()
@@ -404,6 +405,10 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         val preserve = whiteSpace == CssWhiteSpace.Pre || whiteSpace == CssWhiteSpace.PreWrap
         var start = range?.first ?: 0
         val limit = range?.let { it.last + 1 } ?: raw.length
+        // 等到后续文字出现才插入排版断点。空标签、段尾和折叠空白不产生原文或额外的行。
+        if (wordBreakAt == text.length && start < limit && !raw[start].isWhitespace() && pendingSpace == null) {
+            append('\u200B', style, null, 0, 0)
+        }
         while (start < limit) {
             val c = raw[start]
             val end = if (c == '\r' && raw.getOrNull(start + 1) == '\n') start + 2 else start + 1
@@ -424,6 +429,11 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             }
             start = end
         }
+    }
+
+    fun addWordBreak(whiteSpace: CssWhiteSpace) {
+        if (whiteSpace == CssWhiteSpace.NoWrap || whiteSpace == CssWhiteSpace.Pre) return
+        if (previousSourceCharacter && pendingSpace == null && !text.last().isWhitespace()) wordBreakAt = text.length
     }
 
     fun addBreak(style: InlineStyle, path: List<Int>?) {
