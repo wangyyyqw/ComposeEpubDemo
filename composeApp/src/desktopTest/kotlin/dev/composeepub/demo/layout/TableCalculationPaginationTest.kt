@@ -164,6 +164,40 @@ class TableCalculationPaginationTest {
     }
 
     @Test
+    fun 自动列按扣除间距后的宽度分配百分比且定宽内容格补齐内距() {
+        val css = "table{width:276px;border-spacing:6px 3px}td{padding:3px 7px}"
+        val row = "<tr><td>甲</td><td>乙</td><td>丙</td></tr>"
+        val col = "<colgroup><col style='width:25%'/><col style='width:70px'/><col/></colgroup>"
+        val first = row.replace("<td>甲", "<td style='width:25%'>甲")
+            .replace("<td>乙", "<td style='width:70px'>乙")
+        for ((body, expected) in listOf(
+            col + row to listOf(63f, 70f, 119f),
+            first to listOf(63f, 84f, 105f),
+            first.replace("70px", "70px;box-sizing:border-box") to listOf(63f, 70f, 119f),
+        )) {
+            render("<table>$body</table>", css, "甲乙丙") { _, pages ->
+                assertEquals(expected, cells(pages).map { it.width })
+            }
+        }
+    }
+
+    @Test
+    fun 百分比合并格按列净宽分配且只在合并后补回内部间距() {
+        val body = "<table><tr><td colspan='2' style='width:60%'>云层</td><td>末</td></tr>" +
+            "<tr><td>甲</td><td>乙</td><td>丙</td></tr></table>"
+        for (layout in listOf("fixed", "auto")) {
+            val css = "table{width:276px;table-layout:$layout;border-spacing:6px 3px}td{padding:3px 7px}"
+            render(body, css, "云层末甲乙丙") { _, pages ->
+                val rects = cells(pages)
+                assertEquals(157.2f, rects[0].width, .01f, layout)
+                assertEquals(75.6f, rects[2].width, .01f, layout)
+                assertEquals(rects[0].right, rects[3].right, .01f, layout)
+                assertEquals(100.8f, rects[4].width, .01f, layout)
+            }
+        }
+    }
+
+    @Test
     fun 固定列组和首行边框盒按各自声明分配余量() {
         val css = "table{width:240px;table-layout:fixed;border-spacing:2px}td{padding:2px;border:1px solid}"
         val rows = "<tr><td>甲</td><td>乙</td><td>丙</td></tr>"

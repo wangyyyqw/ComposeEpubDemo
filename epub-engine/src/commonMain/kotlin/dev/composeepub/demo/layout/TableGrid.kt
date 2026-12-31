@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssLength
+import dev.composeepub.demo.css.CssLengthUnit
 import kotlin.math.max
 import kotlin.math.min
 
@@ -130,8 +131,9 @@ private fun applyFixedFirstRowWidths(
             // col 声明的是整列宽，只有首行格自身的内容宽需要补入装饰。
             if (specified[column] == null) specified[column] = width?.plus(cell.horizontalInset)
         } else if (width != null) {
-            // 合并格的内边距只算一次，列间距由最终格宽补回。
-            val share = ((width + cell.horizontalInset - spacing * (span - 1)) / span).coerceAtLeast(0f)
+            // 百分比约束列净宽之和。定长内容盒补入一次内距，再扣除跨列间距。
+            val net = if (cell.specifiedWidth.percent) width else width + cell.horizontalInset - spacing * (span - 1)
+            val share = (net / span).coerceAtLeast(0f)
             for (target in column until column + span) {
                 checkCancellation()
                 if (specified[target] == null) specified[target] = share
@@ -376,11 +378,13 @@ internal fun measureTableGrid(
         }
     }
     val spacingY = max(0f, borderSpacingY)
+    val gutters = spacingX * (columnCount + 1)
+    val tableWidth = resolvedTableWidth(tableWidthPx, tableWidthPercent, containerWidth, columnMax.sum() + gutters)
     val columns = fixedColumns ?: measureTableColumns(
         naturalWidths = listOf(columnMax),
         specifiedWidths = preferredWidths(
             rows, placements, columnSpecified,
-            resolvedTableWidth(tableWidthPx, tableWidthPercent, containerWidth, columnMax.sum() + spacingX * (columnCount + 1)),
+            max(0f, tableWidth - gutters),
             checkCancellation,
         ),
         tableWidthPx = tableWidthPx,
@@ -458,7 +462,7 @@ internal fun measureTableGrid(
     return TableGridResult(columns.columnWidths, rowHeights, columns.tableWidth, measured, columnXs, rowYs)
 }
 
-/** 跳过跨列格和显式列声明。rowspan 留下的空位已反映在 startColumn 中。 */
+/** 先处理单列约束，跨列百分比只分配给尚未定宽的列。 */
 private fun preferredWidths(
     rows: List<List<TableCellInput>>,
     placements: List<List<TableColumnSlot>>,
@@ -473,6 +477,17 @@ private fun preferredWidths(
         if (slot.colspan != 1 || column >= declared.size || declared[column] != null) continue
         val wanted = rows[slot.row][slot.cellIndex].preferredWidth?.resolve(width) ?: continue
         if (wanted > 0f) preferred[column] = max(wanted, preferred[column] ?: 0f)
+    }
+    for (row in placements) for (slot in row) {
+        if (slot.colspan <= 1) continue
+        checkCancellation()
+        val cell = rows[slot.row][slot.cellIndex].preferredWidth ?: continue
+        if (cell.unit != CssLengthUnit.Percent) continue
+        val span = slot.startColumn until min(slot.endColumn, preferred.size)
+        val free = span.filter { preferred[it] == null }
+        if (free.isEmpty()) continue
+        val remaining = cell.resolve(width) - span.sumOf { preferred[it]?.toDouble() ?: 0.0 }.toFloat()
+        if (remaining > 0f) for (column in free) preferred[column] = remaining / free.size
     }
     return preferred
 }

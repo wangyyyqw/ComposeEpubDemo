@@ -7,6 +7,7 @@ import dev.composeepub.demo.css.CssBoxAxis
 import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssCaptionSide
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTableLayout
@@ -150,7 +151,7 @@ internal class TableLayout(
                 TableCellInput(
                     naturalWidth = prepared.naturalWidth,
                     minWidth = prepared.minWidth,
-                    preferredWidth = cell.node.style.width,
+                    preferredWidth = prepared.preferredWidth(),
                     colspan = cell.colspan,
                     rowspan = cell.rowspan,
                 ) { width -> prepared.cellHeight(width, paragraphs, checkCancellation) }
@@ -158,8 +159,10 @@ internal class TableLayout(
         }
         // ChapterLayout 传入已由 resolveBoxWidth 按真实父盒求值的内容宽；不能再次解算百分比或读取 calc 的占位 value。
         val tableWidthPx = box.width.takeIf { table.style.width != null }
-        val columnDeclared = columnWidthDeclarations(table, rows.first().cells, columnCount, box.width)
-        val columnSpecified = columnDeclared.map { it?.value }
+        val spacingX = table.spacingX(box.width)
+        val available = (box.width - spacingX * (columnCount + 1)).coerceAtLeast(0f)
+        val reference = if (table.style.tableLayout == CssTableLayout.Fixed) box.width else available
+        val columnDeclared = columnWidthDeclarations(table, rows.first().cells, columnCount, reference)
         val fixedColumns = if (table.style.tableLayout == CssTableLayout.Fixed) {
             measureFixedTableColumns(
                 columnCount = columnCount,
@@ -174,17 +177,16 @@ internal class TableLayout(
                 },
                 tableWidthPx = tableWidthPx,
                 containerWidth = box.width,
-                borderSpacingX = table.spacingX(box.width),
+                borderSpacingX = spacingX,
                 checkCancellation = checkCancellation,
             )
         } else {
             null
         }
-        val spacingX = table.spacingX(box.width)
         val spacingY = table.spacingY(box.width)
         val grid = measureTableGrid(
             rows = gridRows,
-            columnSpecified = columnSpecified,
+            columnSpecified = columnDeclared.map { it?.value },
             tableWidthPx = tableWidthPx,
             containerWidth = box.width,
             borderSpacingX = spacingX,
@@ -383,6 +385,15 @@ private class TableCellPrepared(
         lastWidth = width
         lastLayout = layout
         return layout
+    }
+
+    fun preferredWidth(): CssLength? {
+        val style = content.cell.style
+        val width = style.width ?: return null
+        // 自动布局的百分比约束整列，定长内容盒才另加两侧内距和边框。
+        if (style.boxSizing == CssBoxSizing.BorderBox || width.unit == CssLengthUnit.Percent ||
+            width.calculation != null || width.value <= 0f) return width
+        return CssLength(width.value + horizontalInset)
     }
 
     fun cellHeight(width: Float, paragraphs: ParagraphLayout, checkCancellation: () -> Unit): Float {
