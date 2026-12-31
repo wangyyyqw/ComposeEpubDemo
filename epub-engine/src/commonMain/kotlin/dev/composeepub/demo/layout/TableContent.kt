@@ -266,7 +266,7 @@ internal class TableCellContentBuilder(
 
     private fun addImage(node: StyledElement, paragraphStyle: CssStyle, background: UInt?, box: FlowBox, scope: InlineScope?) {
         val current = scope ?: InlineScope(node, null, node.style, layout, decorations)
-        if (paragraphStyle.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote()) {
+        if (paragraphStyle.writingMode == CssWritingMode.HorizontalTb && node.isInlineNoteImage()) {
             inline(paragraphStyle).addNoteImage(images.noteImage(node), span(node.style, background), node.sourcePath,
                 current.noteFontSize())
             return
@@ -510,7 +510,7 @@ private class TableInlineBoxContentBuilder(
                     root.style.writingMode == CssWritingMode.HorizontalTb && !empty && node.supportsInlineBoxContent(checkCancellation)
             }
         when {
-            root.style.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote() ->
+            root.style.writingMode == CssWritingMode.HorizontalTb && node.isInlineNoteImage() ->
                 content.addNoteImage(images.noteImage(node), span(style, background), node.sourcePath, current.noteFontSize())
             node.tag == "br" -> content.addBreak(span(style, background), node.sourcePath)
             node.isImage() -> addImageNode(node, current, background)

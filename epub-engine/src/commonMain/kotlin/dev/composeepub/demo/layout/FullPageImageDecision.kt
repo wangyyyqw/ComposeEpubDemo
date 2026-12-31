@@ -181,7 +181,7 @@ private fun StyledElement.allowsCoverSize(viewportWidth: Int): Boolean {
 private fun StyledElement.standaloneHtmlImage(
     chapter: EpubChapter, heading: StyledElement?, cover: Boolean, allowVariant: Boolean,
 ): FullPageImageDecision? {
-    if (attributes["src"].isNullOrBlank() || isZhangyueNote()) return null
+    if (attributes["src"].isNullOrBlank() || isInlineNoteImage()) return null
     val sized = "width" in attributes || "height" in attributes
     val mode = when {
         !sized && style.width == fullSize && style.height == fullSize && (heading == null || heading.style.margin == zeroInsets) ->

@@ -284,6 +284,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 067 | 旋转块与图片右浮动 · [CSS](tools/epub_styles/067-旋转块与图片右浮动.css) · [HTML](tools/epub_styles/067-旋转块与图片右浮动.html) | 插图高 6em，负上外边距与内边距抵消，左边框向上延伸。四列按最宽子块收缩，右浮动后旋转 −5°。核对白字蓝影、黄色大字和 clear: both 后的署名位置。 |
 | 068 | 阅读字号与浮动图片 · [CSS](tools/epub_styles/068-阅读字号与浮动图片.css) · [HTML](tools/epub_styles/068-阅读字号与浮动图片.html) | 全局 16px、阅读字号 20px 时，核对主标题 30px、居中小标题 20px、浮图高 120px 和正文行高 32px。检查阴影、负外边距、向右出血的边框和等比绕排。 |
 | 069 | 三边虚线与底部圆角 · [CSS](tools/epub_styles/069-三边虚线与底部圆角.css) · [HTML](tools/epub_styles/069-三边虚线与底部圆角.html) | 卡片贴版心顶部，顶边开放。左右和底部的虚线沿两个 15px 下圆角绘制，保留米色背景与阴影。居中短段的 14px、11px 相邻默认外边距折叠为 14px，末段下边距仍为 5px。 |
+| 070 | 行内脚注缺图 · [CSS](tools/epub_styles/070-行内脚注缺图.css) · [HTML](tools/epub_styles/070-行内脚注缺图.html) | 原章无外部 CSS。带注文的 `img.qqreader-footnote` 缺图时使用半个字号的行内上标，点击显示 `alt` 注文。句号紧跟注号，下一段正常衔接。有图时保留原图，普通缺图仍按原规则占位。 |
 
 ### 回归与对照采集
 

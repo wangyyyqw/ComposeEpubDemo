@@ -28,6 +28,24 @@ class InlineBaselineParityTest {
     private val note = "<img src='note.png' zy-footnote='掌阅注文'/>"
 
     @Test
+    fun 行内脚注缺图时保留注释与句号并可点击() {
+        val body = "<p>示例“公司”<img class='small qqreader-footnote' src='../../EPUB/Images/note.png' alt='公司名称说明'/>。</p>"
+        withEpubBook(progressBookEntries(listOf(body), "body{font-size:20px}")) { book ->
+            val chapter = book.loadChapter(0)
+            val root = prepareChapterStyles(chapter, 16f, null, null).root
+            val page = paginateChapterWithImageMetadata(chapter, root, 340, 530, measurer, trimTextEdges = false,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication) { null }.single()
+            val marker = page.images.single()
+            assertEquals(10f, marker.rect.width, .01f)
+            assertNotNull(marker.imageFit?.icon)
+            assertEquals("示例“公司”\uFFFC。", page.lines.single().textLayout.layoutInput.text.text)
+            val hit = page.hitTest(marker.rect.center, ChapterCfiIndex(chapter))
+            assertEquals(assertNotNull(marker.cfi), hit?.cfi)
+            assertEquals("公司名称说明", book.resolveLink(chapter, assertNotNull(marker.domPath))?.footnote?.text)
+        }
+    }
+
+    @Test
     fun 带注号段落在冒号与开引号之间断行并保留图像位置() {
         render("<p>甲乙丙丁：“戊己$note。”</p>", "p{width:100px;font-family:serif;text-align:justify}") { chapter, page ->
             val lines = page.lines.map { it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd) }

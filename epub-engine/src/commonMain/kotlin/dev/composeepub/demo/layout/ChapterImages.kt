@@ -1,6 +1,9 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssBoxSizing
@@ -21,7 +24,18 @@ internal fun StyledElement.isImage(): Boolean =
     tag == "img" || tag == "image" || (tag == "svg" && isPathIcon()) ||
         (tag == "object" && attributes["data"]?.isNotBlank() == true)
 
-internal fun StyledElement.isZhangyueNote() = tag == "img" && !attributes["zy-footnote"].isNullOrBlank()
+internal fun StyledElement.isInlineNoteImage(): Boolean {
+    if (tag != "img") return false
+    if (!attributes["zy-footnote"].isNullOrBlank()) return true
+    if (attributes["alt"].isNullOrBlank() && attributes["title"].isNullOrBlank()) return false
+    return attributes["class"]?.split(' ', '\t', '\n', '\r')?.any { it.equals("qqreader-footnote", true) } == true
+}
+
+private val fallbackNoteIcon by lazy {
+    val bubble = PathParser().parsePathString("M1 1H19V15H9L4 19V15H1Z").toPath()
+    val lines = PathParser().parsePathString("M4 5H16V7H4ZM4 9H13V11H4Z").toPath()
+    SvgPathIcon(Rect(0f, 0f, 20f, 20f), listOf(bubble to Color(0xFF487CA5), lines to Color.White))
+}
 
 internal class ChapterImages(
     private val chapterPath: String,
@@ -32,14 +46,14 @@ internal class ChapterImages(
 ) {
     private val resources = mutableMapOf<String, ImageBitmap?>()
 
-    /** 掌阅注号采用原图宽高比，不读取普通图片的 CSS 尺寸、边框或外边距。 */
+    /** 行内注号采用原图宽高比，不读取普通图片的 CSS 尺寸、边框或外边距。 */
     fun noteImage(node: StyledElement): ResolvedImage {
         val path = node.attributes["src"]?.let { resolveEpubImageForDisplay(chapterPath, it, resourcePaths)?.key }
         val bitmap = path?.let(::load)
         val size = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
-        val width = size?.width ?: bitmap?.width ?: 1
-        val height = size?.height ?: bitmap?.height ?: 1
-        return ResolvedImage(path, bitmap, Size(width.toFloat(), height.toFloat()))
+            ?: bitmap?.let { IntSize(it.width, it.height) }
+            ?: return ResolvedImage(null, null, fallbackNoteIcon.viewBox.size, icon = fallbackNoteIcon)
+        return ResolvedImage(path, bitmap, Size(size.width.toFloat(), size.height.toFloat()))
     }
 
     fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {

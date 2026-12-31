@@ -1163,7 +1163,7 @@ private class ChapterFlow(
             decorations = current.decorations
             val background = style.backgroundColor ?: inheritedBackground
             when {
-                block.style.writingMode == CssWritingMode.HorizontalTb && node.isZhangyueNote() -> inline().addNoteImage(
+                block.style.writingMode == CssWritingMode.HorizontalTb && node.isInlineNoteImage() -> inline().addNoteImage(
                     images.noteImage(node), span(style, background), node.sourcePath, current.noteFontSize(),
                 )
                 standalone && inlineImage == null -> {
@@ -1392,7 +1392,7 @@ private val collapsibleSpaces = setOf(CssWhiteSpace.Normal, CssWhiteSpace.NoWrap
 private fun StyledElement.onlyFlowImage(checkCancellation: () -> Unit): StyledElement? {
     checkCancellation()
     if (source != StyledElementSource.Document || style.position != CssPosition.Static) return null
-    if (isImage()) return takeUnless { isZhangyueNote() }
+    if (isImage()) return takeUnless { isInlineNoteImage() }
     if (tag !in flowImageContainers || style.whiteSpace !in collapsibleSpaces) return null
     var image: StyledElement? = null
     for (child in children) {
