@@ -885,6 +885,7 @@ internal class ParagraphLayout(
     /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */
     fun intrinsicWidths(
         input: InlineParagraph, css: CssStyle, table: Boolean = false, firstLineIndent: Float = 0f,
+        inlineFlex: Boolean = false,
     ): IntrinsicWidths {
         val paragraph = measurementText(input, css)
         val family = family(css)
@@ -912,9 +913,16 @@ internal class ParagraphLayout(
         checkCancellation()
         // 硬换行后的最长行可能比首行更宽。只给首行的文字宽度加缩进，排除居中偏移。
         val unindented = natural.size.width.toFloat()
-        val maximum = if (firstLineIndent > 0f && naturalText.isNotEmpty()) {
-            maxOf(unindented, ceil(natural.getLineRight(0) - natural.getLineLeft(0) + firstLineIndent))
-        } else unindented
+        val maximum = when {
+            // 原生整段宽度已经向上取整，嵌套标签逐项累加会放大舍入误差。
+            inlineFlex -> (0 until natural.lineCount).maxOf { index ->
+                val rect = natural.lineRect(index, 0f, checkCancellation, trimWhitespace = false, usePlaceholders = true)
+                rect.width + if (index == 0) firstLineIndent.coerceAtLeast(0f) else 0f
+            }
+            firstLineIndent > 0f && naturalText.isNotEmpty() ->
+                maxOf(unindented, ceil(natural.getLineRight(0) - natural.getLineLeft(0) + firstLineIndent))
+            else -> unindented
+        }
         if (css.whiteSpace == CssWhiteSpace.Pre || css.whiteSpace == CssWhiteSpace.NoWrap) {
             return IntrinsicWidths(maximum, maximum)
         }
@@ -956,7 +964,7 @@ internal class ParagraphLayout(
             ).width)
         }
         // 表格用真实词宽在多列之间分配余量，提前取整会平移相邻列的文字和边线。
-        return IntrinsicWidths(if (table) minimumWidth else ceil(minimumWidth), maximum)
+        return IntrinsicWidths(if (table || inlineFlex) minimumWidth else ceil(minimumWidth), maximum)
     }
 
     fun vertical(

@@ -120,12 +120,16 @@ internal class CssReaderScope(
             (element.tag in HEADING_TAGS || element.tag == "p" && css.textAlign == CssTextAlign.Center &&
                 fontMeasure?.unit != CssUnit.Px) &&
             !element.isEmptyTextBlock() && !imageRow)
+    private val flexRootSize: Float? = reader.fontSize?.takeIf {
+        !authored.inTable && css.writingMode == CssWritingMode.HorizontalTb &&
+            (element.style.isInlineFlex || parent?.flexRootSize != null)
+    }
     private val readingSize: Float? = when {
         bodySize != null && !compact && element.tag !in HEADING_TAGS &&
             (!shortLabel || genericPaddedProse(element)) && (flowingText || element.hasInlineTextOnly()) ->
             if (globalSize && parent?.relativeChain != true) reader.fontSize else bodySize
         component -> css.fontSize * scale
-        css.display == CssDisplay.Inline || css.display == CssDisplay.InlineBlock ->
+        flexRootSize != null || css.display == CssDisplay.Inline || css.display == CssDisplay.InlineBlock ->
             sizeDeclaration.inlineSize(parent?.readingSize)
         else -> null
     }
@@ -174,14 +178,18 @@ internal class CssReaderScope(
         element.tag == "p" && (fontMeasure?.unit == CssUnit.Em || fontMeasure?.unit == CssUnit.Percent)
 
     fun textStyle(): CssReaderTextStyle {
-        val margin = readerMargins()
         val size = readingSize ?: css.fontSize
         val indent = when {
             centeredLabel && !cascade.hasScopedWinner(CssProperty.TextIndent) -> CssLength(0f)
             size == css.fontSize -> css.textIndentLength
             else -> readerIndent(size)
         }
-        val basis = if (component) componentBox(size) else css
+        val basis = when {
+            flexRootSize != null -> cascade.flexBox(css, size, flexRootSize)
+            component -> componentBox(size)
+            else -> css
+        }
+        val margin = if (flexRootSize != null) basis.margin else readerMargins()
         val resolved = basis.copy(width = textWidth?.length(size, 0f) ?: basis.width,
             margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
             fontSize = size, textIndentLength = indent, textIndent = if (indent.unit == CssLengthUnit.Px) indent.value else 0f,
@@ -237,8 +245,8 @@ internal class CssReaderScope(
         if (!component && !relativeColumn && spacing == null && marginFont == null && imageFont == null && paragraphFont == null) return margin
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int, current: CssLength): CssLength {
-            val physical = READER_PHYSICAL_MARGINS[index]
-            val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
+            val physical = MARGINS.physical[index]
+            val logical = MARGINS.logical[axes.logicalAtPhysical(index)]
             if (spacing != null && (index == 0 || index == 2)) {
                 // 正文段距按目标元素判断，祖先选择器不算自身限定。纯图行仅覆盖通用清零。
                 val reset = when {
@@ -267,8 +275,8 @@ internal class CssReaderScope(
     private fun verticalMargins(): Pair<Double?, Double?>? {
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int): Double? {
-            val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
-            val measure = cascade.unscaledWinner(READER_PHYSICAL_MARGINS[index], logical)?.value as? CssMeasure
+            val logical = MARGINS.logical[axes.logicalAtPhysical(index)]
+            val measure = cascade.unscaledWinner(MARGINS.physical[index], logical)?.value as? CssMeasure
             if (measure?.unit != CssUnit.Em || measure.value == 0f) return null
             return measure.value.toString().toDouble() * (relativeSizePx ?: css.fontSize.toString().toDouble())
         }
@@ -277,25 +285,50 @@ internal class CssReaderScope(
         return if (top == null && bottom == null) null else top to bottom
     }
 
-    fun generatedStyle(computed: ComputedCss, cascade: CssCascade) = CssReaderTextStyle(
-        computed.style.copy(
-            fontSize = cascade.unscaledWinner(CssProperty.FontSize).inlineSize(readingSize) ?: computed.style.fontSize,
-            allowProseJustify = reader.justifyUnspecifiedProse, authoredProseStructured = true,
-        ),
-        computed.localReaderLineHeight(cascade.unscaledWinner(CssProperty.LineHeight)),
-    )
+    fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {
+        val size = cascade.unscaledWinner(CssProperty.FontSize).inlineSize(readingSize) ?: computed.style.fontSize
+        val style = flexRootSize?.let { cascade.flexBox(computed.style, size, it) } ?: computed.style
+        return CssReaderTextStyle(
+            style.copy(fontSize = size, allowProseJustify = reader.justifyUnspecifiedProse, authoredProseStructured = true),
+            computed.localReaderLineHeight(cascade.unscaledWinner(CssProperty.LineHeight)),
+        )
+    }
 
 }
 
 private fun ComputedCss.localReaderLineHeight(declaration: CssDeclaration?): CssLocalLineHeight? =
     if (declaration.inherits(CssProperty.LineHeight)) null else CssLocalLineHeight(lineHeight)
 
-private val READER_PHYSICAL_MARGINS = listOf(
-    CssProperty.MarginTop, CssProperty.MarginRight, CssProperty.MarginBottom, CssProperty.MarginLeft,
-)
-private val READER_LOGICAL_MARGINS = listOf(
-    CssProperty.MarginBlockStart, CssProperty.MarginBlockEnd, CssProperty.MarginInlineStart, CssProperty.MarginInlineEnd,
-)
+// 行内弹性盒和子项共用最终字号换算规则。百分比留到格位宽度确定后再解析。
+private fun CssReaderWinners.flexBox(style: CssStyle, size: Float, root: Float): CssStyle {
+    fun length(property: CssProperty, logical: CssProperty? = null): CssLength? {
+        val raw = unscaledWinner(property, logical)?.value
+        val measure = (raw as? CssFlexBasis)?.measure ?: raw as? CssMeasure ?: return null
+        if (measure.unit == CssUnit.Px || measure.unit == CssUnit.Percent) return null
+        return measure.length(size, root)
+    }
+    val axes = CssAxes(style.direction, style.writingMode)
+    fun insets(group: InsetGroup, original: CssInsets): CssInsets {
+        fun side(index: Int, current: CssLength): CssLength {
+            val value = length(group.physical[index], group.logical[axes.logicalAtPhysical(index)]) ?: return current
+            return if (group === PADDINGS) value.copy(value = value.value.coerceAtLeast(0f),
+                calculation = value.calculation?.nonNegative()) else value
+        }
+        return CssInsets(side(0, original.top), side(1, original.right), side(2, original.bottom), side(3, original.left))
+    }
+    return style.copy(
+        padding = insets(PADDINGS, style.padding), margin = insets(MARGINS, style.margin),
+        width = length(CssProperty.Width, CssProperty.InlineSize) ?: style.width,
+        height = length(CssProperty.Height, CssProperty.BlockSize) ?: style.height,
+        minWidth = length(CssProperty.MinWidth, CssProperty.MinInlineSize) ?: style.minWidth,
+        maxWidth = length(CssProperty.MaxWidth, CssProperty.MaxInlineSize) ?: style.maxWidth,
+        minHeight = length(CssProperty.MinHeight, CssProperty.MinBlockSize) ?: style.minHeight,
+        maxHeight = length(CssProperty.MaxHeight, CssProperty.MaxBlockSize) ?: style.maxHeight,
+        flexBasis = length(CssProperty.FlexBasis) ?: style.flexBasis,
+        rowGap = length(CssProperty.RowGap)?.resolveOrNull(0f)?.coerceAtLeast(0f) ?: style.rowGap,
+        columnGap = length(CssProperty.ColumnGap)?.resolveOrNull(0f)?.coerceAtLeast(0f) ?: style.columnGap,
+    )
+}
 
 internal val CssStyle.hasTightLineHeight: Boolean get() = lineHeight?.let { it <= fontSize * 1.05f } == true
 internal fun CssStyle.isSmallRelativeTo(parent: CssStyle): Boolean = fontSize < parent.fontSize * .9f

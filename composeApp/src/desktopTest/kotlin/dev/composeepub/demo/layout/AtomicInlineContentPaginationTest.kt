@@ -292,13 +292,65 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 行内弹性标签按最终字号计算内边距和间距并保留固定分量() {
+        val relative = "padding:calc(.25em + 2px);gap:calc(.5em - 1px);margin-inline-start:.5em"
+        for (css in listOf(relative, "padding:6.5px;gap:8px;margin-inline-start:9px")) {
+            val tag = "<span style='display:inline-flex;$css'><b>甲</b><b>乙</b></span>"
+            render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+                val page = pages.single()
+                val frame = page.inlineBoxes.single().rect
+                val (left, right) = page.tableLines
+                assertEquals(27f, frame.left, .01f)
+                assertEquals(57f, frame.width, .01f)
+                assertEquals(6.5f, left.rect.left - frame.left, .01f)
+                assertEquals(8f, right.rect.left - left.rect.right, .01f)
+                assertLeafHits(chapter, pages, source)
+            }
+        }
+    }
+
+    @Test
+    fun 嵌套弹性标签以各自字号计算间距并用分配后的内容宽度计算图片() {
+        val inner = "<span style='display:inline-flex;flex:1;min-width:0;font-size:75%;padding:.5em;gap:.25em'>" +
+            "<img src='missing.png' style='width:50%;height:9px'/><i>乙</i></span>"
+        val tag = "<span style='display:inline-flex;width:8em;gap:.5em'><b style='flex:none;width:2em'>甲</b>$inner</span>"
+        render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val (outer, nested) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.width }
+            assertEquals(144f, outer.width, .01f)
+            assertEquals(99f, nested.width, .01f)
+            val image = page.images.single()
+            assertEquals(6.75f, image.contentRect.left - nested.left, .01f)
+            assertEquals(42.75f, image.contentRect.width, .01f)
+            assertEquals(3.375f, page.tableLines.last().rect.left - image.contentRect.right, .01f)
+            assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 自动宽度的嵌套弹性标签累加小数字宽和间距() {
+        val inner = "<span style='display:inline-flex;gap:.5em;padding:.25em'><b>乙</b><b>丙</b></span>"
+        val tag = "<span style='display:inline-flex;font-size:75%;gap:.5em'><b>甲</b>$inner<b>丁</b></span>"
+        render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val (outer, nested) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.width }
+            assertEquals(40.5f, nested.width, .01f)
+            assertEquals(81f, outer.width, .01f)
+            assertEquals(20.25f, nested.left - outer.left, .01f)
+            assertEquals("前甲乙丙丁后", page.sourceText)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun 多项弹性容器保留子项间距与原文顺序() {
         val children = "<b style='width:40px'>甲</b><b style='width:40px'>乙</b>"
         render("<div style='display:inline-flex;gap:8px'>$children</div>") { chapter, pages, source, _ ->
             val page = pages.single()
             assertEquals("甲乙", page.sourceText)
             val (first, second) = page.tableLines
-            assertEquals(49f, second.rect.left - first.rect.left, .01f)
+            assertEquals(48f, second.rect.left - first.rect.left, .01f)
             assertLeafHits(chapter, pages, source)
         }
     }
@@ -313,13 +365,13 @@ class AtomicInlineContentPaginationTest {
                 assertEquals("前甲乙后", page.sourceText)
                 val host = (page.lines + page.tableLines).single { it.textLayout.layoutInput.text.text == "前\uFFFC后" }
                 val frame = page.inlineBoxes.single().rect
-                assertEquals(109f, frame.width, .01f)
+                assertEquals(108f, frame.width, .01f)
                 assertTrue(frame.top >= host.rect.top - 1f && frame.bottom <= host.rect.bottom + 1f)
                 val (left, right) = page.backgrounds.map { it.rect }.sortedBy { it.left }
-                assertEquals(frame.left + 4.5f, left.left, .01f)
+                assertEquals(frame.left + 4f, left.left, .01f)
                 assertEquals(36f, left.width, .01f)
-                assertEquals(9f, right.left - left.right, .01f)
-                assertEquals(55f, right.width, .01f)
+                assertEquals(8f, right.left - left.right, .01f)
+                assertEquals(56f, right.width, .01f)
                 assertLeafHits(chapter, pages, source)
             }
         }
@@ -377,7 +429,7 @@ class AtomicInlineContentPaginationTest {
                 val image = page.images.single()
                 assertEquals(30f, image.contentRect.width, .01f)
                 assertEquals(30f * 9f / 13f, image.contentRect.height, .01f)
-                assertEquals(4.5f, image.contentRect.left - frame.right, .5f)
+                assertEquals(4f, image.contentRect.left - frame.right, .01f)
                 assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
                 assertEquals(source, page.sourceText)
                 assertLeafHits(chapter, pages, source)
@@ -397,8 +449,8 @@ class AtomicInlineContentPaginationTest {
                 val frame = page.backgrounds.single().rect
                 assertEquals(120f, frame.width, .01f)
                 val image = page.images.single()
-                assertEquals(55.5f, image.contentRect.width, .01f)
-                assertEquals(4.5f, image.contentRect.left - frame.left, .5f)
+                assertEquals(56f, image.contentRect.width, .01f)
+                assertEquals(4f, image.contentRect.left - frame.left, .01f)
                 assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
                 assertEquals(source, page.sourceText)
                 assertLeafHits(chapter, pages, source)
@@ -419,7 +471,7 @@ class AtomicInlineContentPaginationTest {
                 val (frame, inner) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.width }
                 assertEquals(inner, page.backgrounds.single().rect)
                 assertTrue(frame.contains(inner.center))
-                assertEquals(4.5f, page.boundsForRange(6, 7).single().left - inner.right, .5f)
+                assertEquals(4f, page.boundsForRange(6, 7).single().left - inner.right, .01f)
                 assertLeafHits(chapter, pages, source)
             }
         }
@@ -436,8 +488,9 @@ class AtomicInlineContentPaginationTest {
                 assertEquals(source, page.sourceText)
                 assertTrue((page.lines + page.tableLines).any { it.textLayout.layoutInput.text.text == "前\uFFFC后" })
                 val (frame, nested) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.width }
-                assertEquals(58f, nested.width, .5f)
-                assertEquals(112f, frame.width, .5f)
+                val font = if (html.startsWith("<table")) 16f else 18f
+                assertEquals(2 * font + 13f + 8f, nested.width, .01f)
+                assertEquals(2 * font + nested.width + 16f, frame.width, .01f)
                 assertEquals(nested, page.backgrounds.single().rect)
                 val image = page.images.single()
                 assertEquals(nested.center.x, image.contentRect.center.x, .5f)
@@ -489,7 +542,7 @@ class AtomicInlineContentPaginationTest {
                 assertEquals("前\uFFFC后", page.lines.single().textLayout.layoutInput.text.text)
                 val (first, second) = page.tableLines
                 assertEquals(listOf("甲", "乙"), page.tableLines.map { it.textLayout.layoutInput.text.text })
-                assertEquals(4.5f, first.rect.top - second.rect.bottom, .01f)
+                assertEquals(4f, first.rect.top - second.rect.bottom, .01f)
                 assertLeafHits(chapter, pages, source)
             }
         }
@@ -501,7 +554,7 @@ class AtomicInlineContentPaginationTest {
         render("<p>前${tag}后</p>") { chapter, pages, source, _ ->
             val page = pages.single()
             val frame = page.inlineBoxes.single().rect
-            assertEquals(58f, frame.width, .5f)
+            assertEquals(57f, frame.width, .01f)
             assertEquals(source, page.sourceText)
             val image = page.images.single()
             assertEquals(13f, image.contentRect.width, .01f)
@@ -520,7 +573,7 @@ class AtomicInlineContentPaginationTest {
                 val page = pages.single()
                 val (first, second) = page.tableLines
                 val frame = page.inlineBoxes.single().rect
-                assertEquals(4.5f, second.rect.top - first.rect.bottom, .01f)
+                assertEquals(4f, second.rect.top - first.rect.bottom, .01f)
                 assertTrue(frame.bottom >= second.rect.bottom - .01f && page.lines.last().rect.top >= frame.bottom - .01f,
                     "$mode 外框 $frame，末项 ${second.rect}，下行 ${page.lines.last().rect}")
                 assertEquals("前甲乙后下", page.sourceText)

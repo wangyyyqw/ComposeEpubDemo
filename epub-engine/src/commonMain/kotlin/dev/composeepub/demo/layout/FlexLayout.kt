@@ -32,6 +32,7 @@ import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.css.zIndex
 import dev.composeepub.demo.css.resolveContentWidth
 import dev.composeepub.demo.css.resolveBoxHeight
+import kotlin.math.ceil
 import kotlin.math.max
 
 /**
@@ -216,7 +217,7 @@ internal class FlexLayout(
             val content = TableCellContentBuilder(offset, images, paragraphs, checkCancellation, blockAtRoot = false)
                 .build(item, box, measuredBoxes = inline?.boxes.orEmpty())
             offset = content.endOffset
-            val width = content.paragraphs.maxOfOrNull { it.flexContentWidth() } ?: 0f
+            val width = content.paragraphs.maxOfOrNull { it.flexContentWidth(element.style.isInlineFlex) } ?: 0f
             val imageWidth = if (item.style.width == null) item.blockImageWidth(box) else 0f
             FlexItem(content, maxOf(width, imageWidth), BoxInsets(item.style, box.width), box,
                 (child as? StyledElement)?.style ?: item.style)
@@ -453,10 +454,10 @@ internal class FlexLayout(
     }
 
     /** 百分比缩进依赖分配后的宽度，不参与弹性项的自然宽计算。 */
-    private fun TableCellParagraph.flexContentWidth(): Float {
+    private fun TableCellParagraph.flexContentWidth(inlineFlex: Boolean = false): Float {
         val indent = style.textIndentLength
         val fixed = if (indent.isPercentBased()) 0f else indent.resolve(0f)
-        return paragraphs.intrinsicWidths(paragraph, style, firstLineIndent = fixed).maximum
+        return paragraphs.intrinsicWidths(paragraph, style, firstLineIndent = fixed, inlineFlex = inlineFlex).maximum
     }
 
     /** 显式高度已扣除内边距。未定高的页面根允许长正文自然跨页。 */
@@ -615,8 +616,10 @@ internal class FlexLayout(
 
     private fun measureItem(item: FlexItem, width: Float): TableCellContentLayout {
         item.measured?.let { return it }
+        // 未收窄的子项须容纳完整字形，只有原生文字约束使用整数宽度。
+        val nativeWidth = if (width == item.maxWidth && width % 1f != 0f) ceil(width).toInt() else null
         val result = item.page?.let { TableCellContentLayout(it.flowExtent, emptyList()) }
-            ?: measureTableCellContent(item.fittedContent(width), width, paragraphs, checkCancellation,
+            ?: measureTableCellContent(item.fittedContent(width), width, paragraphs, checkCancellation, nativeWidth,
                 maxLineHeight = viewportHeight - item.inset.top - item.inset.bottom, images = images, blockAtRoot = false)
         item.measured = result
         return result

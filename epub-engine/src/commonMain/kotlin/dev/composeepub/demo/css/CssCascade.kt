@@ -1121,7 +1121,7 @@ private val OFFSETS = InsetGroup(
     listOf(Top, Right, Bottom, Left),
     listOf(InsetBlockStart, InsetBlockEnd, InsetInlineStart, InsetInlineEnd),
 )
-private val MARGINS = InsetGroup(
+internal val MARGINS = InsetGroup(
     listOf(MarginTop, MarginRight, MarginBottom, MarginLeft),
     listOf(MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd),
 )
