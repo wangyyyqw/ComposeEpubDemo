@@ -510,6 +510,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 293 | 铸字与选字 · [CSS](tools/epub_styles/293-铸字与选字.css) · [HTML](tools/epub_styles/293-铸字与选字.html) | 用 unicode-range 将字母与汉字分配给不同字库。 |
 | 294 | 铸字与双行 · [CSS](tools/epub_styles/294-铸字与双行.css) · [HTML](tools/epub_styles/294-铸字与双行.html) | 以两套同形字模对照字体升降部和自然行高。 |
 | 295 | 铸字与字谱 · [CSS](tools/epub_styles/295-铸字与字谱.css) · [HTML](tools/epub_styles/295-铸字与字谱.html) | 字模与正文跨页，验证本地名未命中时的书内字体回退。 |
+| 296 | 题牌与悬签 · [CSS](tools/epub_styles/296-题牌与悬签.css) · [HTML](tools/epub_styles/296-题牌与悬签.html) | 悬签资料框内外的通用正文与行内加粗文字 |
+| 297 | 题牌与对齐 · [CSS](tools/epub_styles/297-题牌与对齐.css) · [HTML](tools/epub_styles/297-题牌与对齐.html) | 两种交叉轴对齐下的固定与相对字号 |
+| 298 | 题牌与缩放 · [CSS](tools/epub_styles/298-题牌与缩放.css) · [HTML](tools/epub_styles/298-题牌与缩放.html) | 弹性容器的 em、标签的 rem 和固定行高 |
+| 299 | 题牌与明细 · [CSS](tools/epub_styles/299-题牌与明细.css) · [HTML](tools/epub_styles/299-题牌与明细.html) | 局部百分比行高与作者段距 |
+| 300 | 题牌与名录 · [CSS](tools/epub_styles/300-题牌与名录.css) · [HTML](tools/epub_styles/300-题牌与名录.html) | 多页资料框的悬签与重复边框 |
 
 ### 回归与对照采集
 
