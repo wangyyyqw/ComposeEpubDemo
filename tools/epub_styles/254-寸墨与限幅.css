@@ -1,0 +1,8 @@
+html, body, h2, p, div { margin: 0; padding: 0; }
+body { color: #22484b; font: 18px/1.6 serif; }
+h2 { font: bold 22px/36px serif; color: #9d442d; margin-bottom: 16px; text-align: center; }
+p { font-size: 15px; margin: 8px auto; width: 86%; background: #f6eddb; }
+p { font-size: 1.2em; }
+.a { text-indent: min(2em, 38px); }
+.b { text-indent: clamp(32px, 4ex, 38px); }
+.c { text-indent: max(38px, 2em); }

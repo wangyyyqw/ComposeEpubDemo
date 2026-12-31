@@ -465,6 +465,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 248 | 印潮与字印 · [CSS](tools/epub_styles/248-印潮与字印.css) · [HTML](tools/epub_styles/248-印潮与字印.html) | 百分宽框内的诗句、题签与落款图像同排，核查印章原文位置。 |
 | 249 | 印潮与小序 · [CSS](tools/epub_styles/249-印潮与小序.css) · [HTML](tools/epub_styles/249-印潮与小序.html) | 增设带细框的小序和清除浮动的尾句，检查末行位置。 |
 | 250 | 印潮与分界 · [CSS](tools/epub_styles/250-印潮与分界.css) · [HTML](tools/epub_styles/250-印潮与分界.html) | 双侧浮动留出窄缝，验证正文移到盒底后恢复可用宽度和首行缩进。 |
+| 251 | 寸墨与细字 · [CSS](tools/epub_styles/251-寸墨与细字.css) · [HTML](tools/epub_styles/251-寸墨与细字.html) | 两倍字号、四倍 ex 和混合表达式同排，检查阅读模式下行首对齐。 |
+| 252 | 寸墨与合尺 · [CSS](tools/epub_styles/252-寸墨与合尺.css) · [HTML](tools/epub_styles/252-寸墨与合尺.html) | 指定书内根字号，分开核算局部字号与根相对缩进。 |
+| 253 | 寸墨与刻度 · [CSS](tools/epub_styles/253-寸墨与刻度.css) · [HTML](tools/epub_styles/253-寸墨与刻度.html) | 对照容器继承缩进与混合净宽百分比，核查最终行宽基准。 |
+| 254 | 寸墨与限幅 · [CSS](tools/epub_styles/254-寸墨与限幅.css) · [HTML](tools/epub_styles/254-寸墨与限幅.html) | 在字号临界点比较最小、最大和区间限制的首行缩进。 |
+| 255 | 寸墨与续章 · [CSS](tools/epub_styles/255-寸墨与续章.css) · [HTML](tools/epub_styles/255-寸墨与续章.html) | 首段等待双浮动结束后跨页，核查缩进次数与续页原文。 |
 
 ### 回归与对照采集
 
