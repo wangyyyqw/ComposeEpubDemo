@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 
 class CssReaderParagraphSpacingTest {
     @Test
-    fun 阅读行高和段距覆盖普通正文而居中和带框组件保留固定间距() {
+    fun 居中与带框长段使用阅读行高且保留组件段距() {
         for (decoration in listOf("", "border:1px solid", "padding-left:2px")) {
             for (align in listOf("left", "center")) {
                 val css = "p{font-size:14px;line-height:20px;margin:3px;text-align:$align;$decoration}"
@@ -24,7 +24,8 @@ class CssReaderParagraphSpacingTest {
                     val plain = decoration.isEmpty() && align == "left"
                     val shortTitle = index < nodes.lastIndex && (align == "center" || decoration.startsWith("border"))
                     assertEquals(if (shortTitle) 14f else 24f, paragraph.style.fontSize)
-                    assertEquals(if (plain) 48f else 20f, paragraph.style.lineHeight)
+                    val keepLineHeight = !plain && index < nodes.lastIndex
+                    assertEquals(if (keepLineHeight) 20f else 48f, paragraph.style.lineHeight, "$css 第 ${39 + index} 字")
                     val margin = if (plain) 10f else 3f
                     assertMargins(paragraph, margin, margin)
                 }
