@@ -216,10 +216,16 @@ internal class PageComposer(
         publicationSpecialAxis = true
     }
 
+    val floatPagination get() = fitPolicy == ChapterFitPolicy.FloatStrict0
+
     /** 冻结实际figure组先按原占高检查，普通div不调用此入口。 */
-    fun publicationGroup(extent: Float) {
+    fun publicationGroup(extent: Float, captionMargin: Float? = null) {
         if (draft.hasContent && extent > height - used + fitPolicy.tolerance && extent <= height + fitPolicy.tolerance) {
             breakPage()
+            if (captionMargin != null) {
+                margin(captionMargin)
+                draft.keepOpeningMargin = true
+            }
         }
     }
 
@@ -1247,16 +1253,19 @@ internal class PageComposer(
     fun floatImage(float: PreparedFloatImage) {
         val node = float.node
         val image = float.image
-        val (owner, origin, band) = placeFloat(node.style, float.box, image.size)
+        // 纯图片段的浮图在正文侧至少留 8px，混排图片和组件内的头像沿用作者间距。
+        val gap = if (layoutContract == ChapterLayoutContract.FrozenPublication &&
+            activeBands.lastOrNull()?.box?.node?.tag == "p" && float.inlineAnchor == null) 8f else null
+        val (owner, origin, band) = placeFloat(node.style, float.box, image.size, imageGap = gap)
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
-        val anchorOffset = if (float.sourceText.startsWith(' ')) offset + 1 else offset
+        val anchorOffset = float.inlineAnchor ?: if (float.sourceText.startsWith(' ')) offset + 1 else offset
         val created = ReaderImage(
             anchorOffset, path, anchor, image.path, Rect(origin, image.size), image.bitmap, owner.id, draft.nextOrder(),
         )
         created.imageFit = image.readerImageFit()
+        created.hasFloatMarker = float.inlineAnchor != null || float.sourceText.isNotEmpty()
         if (float.sourceText.isNotEmpty()) {
-            created.hasFloatMarker = true
             draft.appendSource(float.sourceText)
             offset += float.sourceText.length
         }
@@ -1312,7 +1321,7 @@ internal class PageComposer(
     private data class PlacedFloat(val owner: ReaderPaintGroup, val origin: Offset, val band: FloatBand)
 
     /** 绕排使用外边距盒，装饰使用边框盒，内容原点只叠加一次边距。 */
-    private fun placeFloat(style: CssStyle, box: FlowBox, size: Size, continued: Boolean = false): PlacedFloat {
+    private fun placeFloat(style: CssStyle, box: FlowBox, size: Size, continued: Boolean = false, imageGap: Float? = null): PlacedFloat {
         checkCancellation()
         val margin = style.margin
         val marginLeft = margin.left.resolve(box.width)
@@ -1322,9 +1331,12 @@ internal class PageComposer(
         val top = style.padding.top.resolve(box.width) + style.border.top.effectiveWidth
         val borderWidth = left + size.width + style.padding.right.resolve(box.width) + style.border.right.effectiveWidth
         val borderHeight = top + size.height + style.padding.bottom.resolve(box.width) + style.border.bottom.effectiveWidth
-        val outerWidth = marginLeft + borderWidth + margin.right.resolve(box.width)
-        val outerHeight = marginTop + borderHeight + marginBottom
         val side = if (style.float == CssFloat.Right) FloatSide.Right else FloatSide.Left
+        val marginRight = margin.right.resolve(box.width)
+        val leftSpace = if (imageGap != null && side == FloatSide.Right) maxOf(marginLeft, imageGap) else marginLeft
+        val rightSpace = if (imageGap != null && side == FloatSide.Left) maxOf(marginRight, imageGap) else marginRight
+        val outerWidth = leftSpace + borderWidth + rightSpace
+        val outerHeight = marginTop + borderHeight + marginBottom
         val painted = outerHeight - minOf(0f, marginBottom)
         fun locate(): FloatPlacement {
             val requested = if (continued) cloneLeading else flowTop(trimMargin = false)
@@ -1339,7 +1351,7 @@ internal class PageComposer(
             writePage()
             placement = locate()
         }
-        val corner = Offset(placement.left + marginLeft, placement.top + marginTop)
+        val corner = Offset(placement.left + leftSpace, placement.top + marginTop)
         val owner = floatPaintGroup(style, Rect(corner, Size(borderWidth, borderHeight)))
         val band = FloatBand(placement.left, placement.top, placement.left + outerWidth, placement.top + outerHeight, side)
         return PlacedFloat(owner, corner + Offset(left, top), band)
@@ -2070,7 +2082,8 @@ internal class PageComposer(
         }
         advanceLeading()
         val first = !draft.hasContent
-        var trim = if (first) box.trimTop else 0f
+        val besideFloat = draft.hasFloats && used == 0f && floats.hasBandIn(0f, 1f)
+        var trim = if (first || besideFloat) box.trimTop else 0f
         val naturalExtent = box.height - trim
         var top = flowTop(trimMargin = first && box.trimMargin && !draft.keepOpeningMargin)
         if (first && top > leading + cloneLeading) {
@@ -2420,7 +2433,7 @@ internal class PageComposer(
     private fun writePage(repeatDecoration: Boolean = true) {
         checkCancellation()
         val (flowExtent, scrollRects) = scrollDecorationRects(repeatDecoration)
-        val tailTextTrim = draft.bottomEdge?.value ?: 0f
+        val tailTextTrim = if (floats.isEmpty) draft.bottomEdge?.value ?: 0f else 0f
         if (tailTextTrim > 0f) {
             val index = draft.bottomTrimLineIndex
             val line = draft.lines[index]

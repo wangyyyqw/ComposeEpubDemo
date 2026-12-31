@@ -59,6 +59,19 @@ class PublicationSpacingTest {
         assertEquals(listOf(20, 7, 31, 7, 31), gaps("ol,ul{padding:3px 0 6px}"))
     }
 
+    @Test
+    fun 浮图章节的短图注随下一段首行换页并保留图注上距() {
+        val body = "<p><img class='thumb' src='a.svg'/>甲</p>" +
+            "<figure><img src='b.svg'/><figcaption>图注</figcaption></figure><p>乙</p>"
+        val css = "figure{text-align:center}img{width:100px;height:80px}" +
+            ".thumb{float:left;width:20px;height:12px}figcaption{line-height:24px;margin-top:6px}"
+        val result = pages(body, css, height = 150)
+        assertEquals(listOf("\uFFFC甲", "图注乙"), result.map { it.sourceText })
+        assertEquals(6f, result.last().lines.first().rect.top, .01f)
+        assertEquals(2, result.first().images.size)
+        assertEquals(1, pages(body, css, height = 200).size)
+    }
+
     private fun pages(body: String, css: String, height: Int = 160, trim: Boolean = true): List<ReaderPage> {
         val reset = "html,body,p,figure,figcaption{margin:0;padding:0}"
         val entries = progressBookEntries(listOf(body), reset + css) + mapOf(

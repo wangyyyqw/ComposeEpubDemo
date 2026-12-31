@@ -272,7 +272,8 @@ internal suspend fun paginateChapterCooperatively(
         ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
     // 整页图片已在上面返回。固定版式退回正文流后，同样按实际行盒回收页边留白。
-    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
+    val trimFlowTextEdges = trimTextEdges && (!hasFloatFlow ||
+        layoutContract == ChapterLayoutContract.FrozenPublication && flowRoot.hasInlineFloatImage(checkCancellation))
     val pageWidth = viewportWidth
     val pageHeight = viewportHeight
     val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,
@@ -1174,6 +1175,12 @@ private class ChapterFlow(
                 return
             }
             if (style.float != CssFloat.None) {
+                if (atomicOffset == null && node.isImage() && prepared.isParagraphFloat(node)) {
+                    val image = images.resolve(node, box)
+                    val anchor = inline().addFloatSource(requireNotNull(node.sourcePath))
+                    prepared.floatImage(node, image, box, anchor)
+                    return
+                }
                 flush()
                 block(
                     node,

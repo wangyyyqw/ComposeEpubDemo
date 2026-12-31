@@ -390,6 +390,18 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         addImage(image.copy(size = size), style, path, shift, InlineImageMargins(y, x, y, x))
     }
 
+    // 浮图只在原文占位，布局串保留两侧各自折叠的空格。末尾图片随前一字归入该行。
+    fun addFloatSource(path: List<Int>): Int {
+        emitSpace()
+        val anchor = sourceOffset
+        sourceText.append('\uFFFC')
+        sourceMarkers += ReaderSourceMarker(ReaderSourceMarkerKind.Image, text.lastIndex.coerceAtLeast(0),
+            anchor, sourceOffset, path)
+        inlineBoxBoundary = true
+        previousSourceCharacter = false
+        return anchor
+    }
+
     fun addImage(
         image: ResolvedImage,
         style: InlineStyle,

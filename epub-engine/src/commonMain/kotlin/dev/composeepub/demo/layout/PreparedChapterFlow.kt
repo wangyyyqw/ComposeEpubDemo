@@ -52,6 +52,7 @@ internal class PreparedBox(
     val marginBottom: Float,
     initialHasBlockChild: Boolean = false,
 ) {
+    var clearBeforeText = CssClear.None
     var lastListItem: StyledElement? = null
     var lastItemMargin = 0f
     var hasBlockChild = initialHasBlockChild
@@ -126,6 +127,7 @@ internal class PreparedFloatImage(
     val image: ResolvedImage,
     val box: FlowBox,
     val sourceText: String,
+    val inlineAnchor: Int? = null,
 ) : PreparedContent() {
     override fun consume(pages: PageComposer) = pages.floatImage(this)
 }
@@ -184,6 +186,7 @@ private class PreparedGroup(
     val caption = if (children.size > 5) textBlock(children.takeLast(5))?.takeIf { it.isShortCaption() } else null
     val needsNext get() = keepAfter || caption != null
     var captionPairHeight = 0f
+    var captionMargin: Float? = null
 
     override fun consume(pages: PageComposer) {
         // figure才是冻结整组；普通div的avoid不能包住竖排拆列后再试排搬页。
@@ -191,7 +194,7 @@ private class PreparedGroup(
         if (pages.publicationSpecialAxis && figure) pages.publicationGroup(events.publicationExtent())
         pages.keepTogether(avoid && !(pages.publicationSpecialAxis && (vertical || figure))) {
             events.forEachIndexed { index, event ->
-                if (event === caption?.paragraph && captionPairHeight > 0f) pages.publicationGroup(captionPairHeight)
+                if (event === caption?.paragraph && captionPairHeight > 0f) pages.publicationGroup(captionPairHeight, captionMargin)
                 keepWithNext(events.subList(index, events.size), pages, complete = true)
                 event.consume(pages)
             }
@@ -271,7 +274,7 @@ private fun keepWithNext(events: List<PreparedEvent>, pages: PageComposer, compl
     if (current.caption != null && following is PreparedGroup && !pages.publicationSpecialAxis) {
         current.captionPairHeight = following.captionPairExtent(current)
     }
-    val block = textBlock(current.events) ?: return true
+    val block = textBlock(current.events) ?: current.caption?.takeIf { pages.floatPagination } ?: return true
     val next: PreparedTextBlock
     val after: Int
     if (following is PreparedGroup) {
@@ -289,7 +292,16 @@ private fun keepWithNext(events: List<PreparedEvent>, pages: PageComposer, compl
     val boundary = events.getOrNull(after)
     if (boundary == null && !complete) return false
     val trailing = if (boundary == null || boundary is PreparedEnd) next.box.marginBottom else 0f
-    pages.keepWithNext(block, next, trailing)
+    if (block === current.caption) {
+        // 浮动章节的短图注跟随后段首行。换页保留图注自身的上距，不带走整幅前图。
+        val bottom = (current.events.last() as PreparedMargin).value
+        val gap = maxOf(0f, bottom, block.box.marginBottom, next.box.marginTop) +
+            minOf(0f, bottom, block.box.marginBottom, next.box.marginTop)
+        val first = if (next.paragraph.lines.size == 1) next.height + trailing
+            else next.box.insetTop + next.paragraph.lines.first().box.height
+        current.captionPairHeight = block.box.marginTop + block.height + gap + first
+        current.captionMargin = block.box.marginTop
+    } else pages.keepWithNext(block, next, trailing)
     return true
 }
 
@@ -340,7 +352,11 @@ internal class PreparedChapterFlow(
         if (capture) captures.add(mutableListOf())
         boxes += box
         emit(PreparedMargin(box.marginTop))
-        if (box.node.style.clear != CssClear.None) emit(PreparedClear(box.node.style.clear))
+        val clear = box.node.style.clear
+        if (clear != CssClear.None) {
+            if (box.node.children.any { it is StyledElement && isParagraphFloat(it) }) box.clearBeforeText = clear
+            else emit(PreparedClear(clear))
+        }
         emit(PreparedBegin(box))
         content()
         checkCancellation()
@@ -470,6 +486,11 @@ internal class PreparedChapterFlow(
         measureFrom: (Int, Float) -> List<MeasuredLine>,
     ) {
         if (lines.isEmpty()) return
+        val owner = boxes.lastOrNull()
+        if (owner != null && owner.clearBeforeText != CssClear.None) {
+            emit(PreparedClear(owner.clearBeforeText))
+            owner.clearBeforeText = CssClear.None
+        }
         offset = lines.last().line.endOffset
         val event = PreparedParagraph(paragraph, css, box, lines, measureFrom)
         registerContent(event)
@@ -518,11 +539,17 @@ internal class PreparedChapterFlow(
         emit(event)
     }
 
-    fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {
+    fun isParagraphFloat(node: StyledElement): Boolean {
+        val parent = boxes.lastOrNull()?.node ?: return false
+        return parent.tag == "p" && parent.style.writingMode == CssWritingMode.HorizontalTb &&
+            node.style.float != CssFloat.None && node.sourcePath?.let { coordinates?.value?.floatSources?.containsKey(it) } == true
+    }
+
+    fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox, inlineAnchor: Int? = null) {
         if (image.size.width <= 0f || image.size.height <= 0f) return
-        val source = node.sourcePath?.let { coordinates?.value?.floatSources?.get(it) }.orEmpty()
+        val source = if (inlineAnchor != null) "" else node.sourcePath?.let { coordinates?.value?.floatSources?.get(it) }.orEmpty()
         offset += source.length
-        emitContent(PreparedFloatImage(node, image, box, source))
+        emitContent(PreparedFloatImage(node, image, box, source, inlineAnchor))
     }
 
     fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size,

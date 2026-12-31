@@ -165,8 +165,43 @@ class TextTransformPublicationTest {
         val img = "<img src='dot.png'/>"
         val f = fixture("<p>A  $img B</p><p>$img C</p><p>D $img</p><p>$img</p><p>$img $img E</p>",
             "img{float:left;width:16px;height:16px}")
+        assertEquals(listOf("A  B", " C", "D ", "  E"), f.pages.single().lines.map { visible(listOf(it)) })
         assertEquals("A \uFFFC B\uFFFC CD \uFFFC\uFFFC \uFFFC E", f.source)
-        assertEquals(listOf(2, 5, 10, 11, 11, 13), f.pages.flatMap { it.images }.map { it.anchorOffset })
+        val images = f.pages.flatMap { it.images }
+        assertEquals(listOf(2, 5, 10, 11, 11, 13), images.map { it.anchorOffset })
+        assertEquals(8f, images[4].rect.left - images[3].rect.right)
+        assertEquals(0f, images[5].rect.left - images[4].rect.right)
+        assertSource(f)
+    }
+
+    @Test
+    fun 段中浮图不拆行且命中原文位置保持在图前文字之后() {
+        val img = "<img src='dot.png'/>"
+        for (side in listOf("left", "right")) {
+            val f = fixture("<p>甲😀$img<span>乙</span></p><p>丙丁</p>",
+                "img{float:$side;width:40px;height:48px}")
+            val page = f.pages.single()
+            val image = page.images.single()
+            assertEquals(3, image.anchorOffset)
+            assertEquals("甲😀\uFFFC乙丙丁", f.source)
+            assertEquals("甲😀乙", visible(page.lines.take(1)))
+            assertEquals(0f, image.rect.top)
+            assertEquals(if (side == "left") 40f else 0f, page.lines.first().rect.left)
+            assertEquals(3, page.hitTest(image.rect.center, ChapterCfiIndex(f.chapter))?.offset)
+            assertEquals(listOf(image.rect), page.boundsForRange(3, 4))
+            assertSource(f)
+        }
+    }
+
+    @Test
+    fun 段内先安放浮图再按正文指定侧清除() {
+        val img = "<img src='dot.png'/>"
+        val f = fixture("<p class='both'>${img}甲</p><p class='right'>${img}乙</p><p class='both'>丙</p>",
+            "img{float:left;margin:2px 4px 6px 0;width:70px;height:48px}.both{clear:both}.right{clear:right}")
+        val page = f.pages.single()
+        assertEquals(listOf(0f, 74f, 0f), page.lines.map { it.rect.left })
+        assertEquals(listOf(56f, 80f, 136f), page.lines.map { it.rect.top })
+        assertEquals(listOf(2f, 82f), page.images.map { it.rect.top })
         assertSource(f)
     }
 
