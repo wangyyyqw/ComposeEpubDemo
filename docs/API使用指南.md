@@ -106,6 +106,8 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
 
 固定宽度、定位坐标、边框宽度和图片尺寸保持原值。阅读模式下，横排普通文字框及正文、表格中的行内标签在文字超出指定高度或最大高度时按内容增高。正文行内标签增高后若超过整页，会独立成框分页，保留宽度、底色和边框。`box-decoration-break: clone` 会在每页重复上下装饰，`slice` 只在首尾封边。定位、浮动和显式裁剪的盒子保留作者高度，仍可能裁字或与后文重叠。
 
+普通 `inline-block` 采用基线对齐时，`overflow: visible` 使用内部末行基线。设置 `hidden`、`clip`、`scroll` 或 `auto` 时，基线落在下外边距边缘，再应用 `vertical-align` 偏移。即使内容未溢出，也按同一规则对齐。
+
 横排正文和表格中的静态 `inline-flex` 标签支持多层行内文字、图片、伪元素、`inline-block` 和嵌套弹性标签。子项可用 `align-self` 单独居中、靠边或拉伸。横向容器支持 `align-items: baseline` 和 `align-self: first baseline`，按每行的共同基线放置大小字号、图片与嵌套卡片。需要独立块排版或定位的子树继续使用块级布局。
 
 正文中的 `inline-flex` 保留弹性布局。固定像素内边距和 `gap` 不随阅读字号放大，`em` 按各层标签的最终字号计算，表格内沿用书内字号。嵌套标签先分配宽度，再按内容区计算百分比图片。例如标签分得 120px，左右各有 4px 内边距且无边框，宽度为 50% 的图片占 56px。自动宽度按实际字宽累加，保留小数。

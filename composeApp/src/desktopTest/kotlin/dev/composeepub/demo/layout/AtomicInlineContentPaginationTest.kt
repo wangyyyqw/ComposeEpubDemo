@@ -749,6 +749,27 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 普通裁剪盒基线按下外边距和垂直偏移计算且不受内部行数影响() {
+        for ((overflow, height, shift) in listOf(Triple("hidden", 14, 0), Triple("clip", 14, 3),
+            Triple("auto", 64, -5), Triple("scroll", 64, 0))) {
+            val css = "overflow:$overflow;height:${height}px;margin:3px 4px 7px;vertical-align:${shift}px"
+            val body = "<p>前<span class='atom' style='$css'>甲</span>后</p>" +
+                "<p>前<span class='atom' style='$css'>甲<br/>乙</span>后</p>"
+            render(body, height = 240) { _, pages, source, _ ->
+                val page = pages.single()
+                assertEquals(2, page.lines.size)
+                assertEquals(2, page.inlineBoxes.size)
+                for ((host, box) in page.lines.zip(page.inlineBoxes)) {
+                    assertEquals(height + 10f, box.rect.height, .01f)
+                    assertEquals(box.rect.bottom + 7f + shift, host.baseline, .01f)
+                }
+                assertEquals(page.lines.first().rect.height, page.lines.last().rect.height, .01f)
+                assertEquals(source, page.sourceText)
+            }
+        }
+    }
+
+    @Test
     fun `声明矮盒使用同一内容裁剪限制绘制字符图片命中与滚动复制`() {
         render("<p>前<span class='atom' style='width:30px;height:14px;overflow:hidden'>甲乙丙<img src='missing.png' style='width:13px;height:9px'/>丁</span>后</p>") { chapter, pages, source, _ ->
             val page = pages.single()

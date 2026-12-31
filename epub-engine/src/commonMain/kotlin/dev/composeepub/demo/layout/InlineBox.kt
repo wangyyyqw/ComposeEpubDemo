@@ -7,6 +7,7 @@ import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssFlexDirection
 import dev.composeepub.demo.css.CssFlexWrap
 import dev.composeepub.demo.css.CssJustifyContent
+import dev.composeepub.demo.css.CssOverflow
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssWhiteSpace
@@ -34,8 +35,12 @@ internal data class InlineBox(
 ) {
     val outerWidth get() = (marginLeft + width + marginRight).coerceAtLeast(0f)
     val outerHeight get() = (marginTop + height + marginBottom).coerceAtLeast(0f)
-    val ascent get() = if (alignment.align == CssVerticalAlign.Baseline) (content?.baseline?.plus(marginTop) ?: outerHeight) - alignment.shift
-        else alignment.ascent(outerHeight)
+    val ascent get() = when {
+        alignment.align != CssVerticalAlign.Baseline -> alignment.ascent(outerHeight)
+        // 普通裁剪盒以底部外边距边缘对齐，内部末行即使越界也不改变宿主行基线。
+        content == null || !style.isInlineFlex && style.overflow != CssOverflow.Visible -> outerHeight - alignment.shift
+        else -> marginTop + content.baseline - alignment.shift
+    }
 
     fun placed(left: Float, baseline: Float, line: LineBox): MeasuredInlineBox {
         val top = when (alignment.align) {
