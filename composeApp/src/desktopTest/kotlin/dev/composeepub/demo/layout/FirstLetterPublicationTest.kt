@@ -129,7 +129,7 @@ class FirstLetterPublicationTest {
         val cap = pages.flatMap { it.lines }.single { it.textLayout.layoutInput.text.text == "首" }
         assertTrue(abs(cap.rect.height - 54.4f) < .25f)
         val capStyle = cap.textLayout.layoutInput.text.spanStyles.lastOrNull { it.start <= 0 && it.end >= 1 }
-        assertTrue(capStyle?.item?.fontSize?.value?.let { abs(it - 18.0625f) < .01f } == true)
+        assertTrue(capStyle?.item?.fontSize?.value?.let { abs(it - 17f) < .01f } == true)
         assertTrue(pages.all { it.firstCfi != null && it.endCfi != null })
     }
 
@@ -265,7 +265,7 @@ class FirstLetterPublicationTest {
         val controls = listOf(
             Triple("", Color.Black, 46.24f),
             Triple("p::first-letter{color:red}", Color.Red, 46.24f),
-            Triple("p::first-letter{color:red;font-size:32px}", Color.Red, 34f),
+            Triple("p::first-letter{color:red;font-size:32px}", Color.Red, 32f),
         )
         for ((pseudo, color, fontSize) in controls) {
             val chapter = EpubChapter(0, path, EpubElement("html", emptyMap(), listOf(

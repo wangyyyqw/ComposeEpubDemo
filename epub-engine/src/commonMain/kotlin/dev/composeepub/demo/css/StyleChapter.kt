@@ -684,13 +684,10 @@ private class ChapterStyler(
         }
         checkCancellation()
         val letter = node.firstLetterStyle?.let { current ->
-            val cascade = readerStyles[path to StyledElementSource.FirstLetter]?.cascade
-            if (line != null && cascade != null) return@let readerLineChild(cascade, line).style
-                .copy(hasExplicitFontSize = current.hasExplicitFontSize)
-            val declaration = cascade?.winner(CssProperty.LineHeight)
-            if (declaration == null || declaration.inherits(CssProperty.LineHeight)) {
-                current.copy(lineHeight = used?.resolve(current.fontSize))
-            } else current
+            val cascade = readerStyles[path to StyledElementSource.FirstLetter]?.cascade ?: return@let current
+            // 首字继承最终首行样式。没有首行规则时，改用已应用阅读字号和行高的段落。
+            val base = line ?: entry?.computed?.copy(style = normal, lineHeight = used) ?: return@let current
+            readerLineChild(cascade, base).style.copy(hasExplicitFontSize = current.hasExplicitFontSize)
         }
         if (diagnostics != null && entry != null) {
             traceStyle(path, node.source, checkNotNull(entry.cascade), entry.computed.style, style, text)

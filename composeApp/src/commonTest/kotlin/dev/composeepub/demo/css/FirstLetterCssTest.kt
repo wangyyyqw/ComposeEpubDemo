@@ -37,11 +37,25 @@ class FirstLetterCssTest {
     }
 
     @Test
-    fun `首字的根字号与固定字号均跟随阅读基准`() {
+    fun 首字继承已覆盖的正文字号且首行存在时以首行为基准() {
+        val reader = CssReaderStyle(fontSize = 22f, lineHeightMultiplier = 1.6f)
+        fun size(rule: String): Float {
+            val p = styled("body{font-size:16px}$rule", reader).find("p")
+            return assertNotNull(p.firstLetterStyle).fontSize
+        }
+        assertEquals(22f, size("p::first-letter{color:red}"), .01f)
+        assertEquals(44f, size("p::first-letter{font-size:2em}"), .01f)
+        assertEquals(22f, size("p{font-size:.8em}p::first-letter{font-size:inherit}"), .01f)
+        assertEquals(17.6f, size("p:first-child{font-size:.8em}p::first-letter{font-size:inherit}"), .01f)
+        assertEquals(41.25f, size("p::first-line{font-size:125%}p::first-letter{font-size:1.5em}"), .01f)
+    }
+
+    @Test
+    fun `首字按阅读根字号计算相对长度且固定像素保持原值`() {
         val rem = styled("p::first-letter{font-size:2rem;color:#ff0000}", reader = CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 1.6f))
         assertEquals(34f, assertNotNull(rem.find("p").firstLetterStyle).fontSize)
         val same = styled("p{initial-letter:2}p::first-letter{font-size:17px;color:#ff0000}", reader = CssReaderStyle(fontSize = 17f, lineHeightMultiplier = 1.6f))
-        assertEquals(18.0625f, assertNotNull(same.find("p").firstLetterStyle).fontSize)
+        assertEquals(17f, assertNotNull(same.find("p").firstLetterStyle).fontSize)
     }
 
     private fun styled(css: String, reader: CssReaderStyle? = null): StyledElement {
