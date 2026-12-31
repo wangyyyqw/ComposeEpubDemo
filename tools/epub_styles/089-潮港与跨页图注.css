@@ -1,0 +1,9 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { font-size: 16px; color: #19374c; }
+h2 { font-size: 22px; line-height: 32px; margin-bottom: 10px; }
+
+.log { background: #e7f1f0; padding: 12px; line-height: 26px; border-left: 4px solid #15616b; }
+figure { margin: 12px 0 0; padding: 8px; background: #fbefda; }
+figure img { display: block; width: 180px; height: 125px; margin: 0 auto; }
+figcaption { text-align: center; font: 14px/22px serif; color: #8e391c; margin-top: 8px; }
+p { margin-top: 12px; text-indent: 0; }

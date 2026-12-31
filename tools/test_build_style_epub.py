@@ -122,7 +122,7 @@ class StyleBookTest(unittest.TestCase):
             self.assertIn("EPUB/016/Images/sunrise.png", archive.namelist())
 
     def test_only_explicit_spine_properties(self):
-        self.assertEqual(85, build(self.book))
+        self.assertEqual(90, build(self.book))
         with ZipFile(self.book) as archive:
             opf = ElementTree.fromstring(archive.read(OPF))
             flags = {item.get("idref"): item.get("properties") for item in opf.iterfind(".//{*}itemref")

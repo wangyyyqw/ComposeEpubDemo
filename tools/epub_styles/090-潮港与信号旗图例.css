@@ -1,0 +1,14 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { font-size: 16px; color: #19374c; }
+h2 { font-size: 22px; line-height: 32px; margin-bottom: 10px; }
+
+.flags { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.flag { background: #e7f1f0; border: 2px solid #15616b; padding: 10px; }
+.stop { background: #fcf0db; border-color: #af4c23; }
+.head { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid #689f99; }
+.head img { width: 18px; height: 18px; }
+b { font-size: 16px; line-height: 24px; }
+.legend { display: grid; grid-template-columns: 2fr 1fr; gap: 4px; margin-top: 8px; }
+.legend span { padding: 4px; background: white; text-align: center; font-size: 14px; line-height: 20px; }
+.legend .all { grid-column: 1 / -1; color: white; background: #19374c; }
+p { font-size: 14px; margin-top: 14px; line-height: 22px; }

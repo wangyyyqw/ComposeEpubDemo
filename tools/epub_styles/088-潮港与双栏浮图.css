@@ -1,0 +1,10 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { font-size: 16px; color: #19374c; }
+h2 { font-size: 22px; line-height: 32px; margin-bottom: 10px; }
+
+.report { column-count: 2; column-gap: 20px; column-rule: 2px solid #58928e; }
+.report p { font-size: 16px; line-height: 24px; text-indent: 0; break-inside: avoid; }
+.report img { width: 40%; height: auto; }
+.sun { float: left; margin: 0 6px 4px 0; }
+.hill { float: right; margin: 0 0 4px 6px; background: #dcebe6; }
+.tail { clear: both; border-top: 2px solid #15616b; padding-top: 8px; margin-top: 12px; text-align: right; }

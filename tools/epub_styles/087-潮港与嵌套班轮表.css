@@ -1,0 +1,14 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { font-size: 16px; color: #19374c; }
+h2 { font-size: 22px; line-height: 32px; margin-bottom: 10px; }
+
+table { width: 100%; table-layout: fixed; border-spacing: 0; font: 15px/22px serif; }
+th, td { padding: 5px 8px; text-align: left; vertical-align: top; }
+th { color: white; background: #18394e; }
+td { background: #edf3f0; border-bottom: 1px solid #a2bab7; }
+.berth { width: 54px; }
+.inner th { background: #176970; }
+.inner td { background: #fffbf1; }
+.inner th:first-child { width: 66px; }
+.inner td + td { color: #953813; }
+.tail { line-height: 24px; text-align: right; margin-top: 10px; }

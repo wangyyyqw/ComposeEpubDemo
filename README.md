@@ -300,6 +300,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 083 | 山邮与嵌套图文卡 · [CSS](tools/epub_styles/083-山邮与嵌套图文卡.css) · [HTML](tools/epub_styles/083-山邮与嵌套图文卡.html) | 双列网格内嵌弹性标题、等宽山脊图和图注。核对图标是否完整、图文间距和底部班次表的对齐。 |
 | 084 | 山邮与网格内强制换页 · [CSS](tools/epub_styles/084-山邮与网格内强制换页.css) · [HTML](tools/epub_styles/084-山邮与网格内强制换页.html) | 秋信前强制分页。检查春夏、秋冬各占一行，通栏寄语跟随对应行，续页顶部没有多余行距。 |
 | 085 | 山邮与长卷竖排续页 · [CSS](tools/epub_styles/085-山邮与长卷竖排续页.css) · [HTML](tools/epub_styles/085-山邮与长卷竖排续页.html) | 二十列竖排长卷按框内净宽分页。查看续页边框和首列位置，卷尾收印恢复横排。 |
+| 086 | 潮港与竖排灯标 · [CSS](tools/epub_styles/086-潮港与竖排灯标.css) · [HTML](tools/epub_styles/086-潮港与竖排灯标.html) | 混合字向竖排拼音、正立假名、数字合排和局部正立字母。查看注音是否沿基字居中。 |
+| 087 | 潮港与嵌套班轮表 · [CSS](tools/epub_styles/087-潮港与嵌套班轮表.css) · [HTML](tools/epub_styles/087-潮港与嵌套班轮表.html) | 外表的码头和内表的班轮共用续页。核对两层表头、16 个班次、末行和尾注。 |
+| 088 | 潮港与双栏浮图 · [CSS](tools/epub_styles/088-潮港与双栏浮图.css) · [HTML](tools/epub_styles/088-潮港与双栏浮图.html) | 两栏各有一幅 40% 宽的浮图，分别靠左和靠右。检查绕排外边距、分隔线与栏后落款。 |
+| 089 | 潮港与跨页图注 · [CSS](tools/epub_styles/089-潮港与跨页图注.css) · [HTML](tools/epub_styles/089-潮港与跨页图注.html) | 页底只放得下插图时，能在一页内完整显示的图组携题注移到下一页。 |
+| 090 | 潮港与信号旗图例 · [CSS](tools/epub_styles/090-潮港与信号旗图例.css) · [HTML](tools/epub_styles/090-潮港与信号旗图例.html) | 网格内嵌弹性标题、两倍列宽和通栏尾项。对比图标位置、内外边框及文字命中。 |
 
 ### 回归与对照采集
 

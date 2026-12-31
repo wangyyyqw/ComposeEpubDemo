@@ -1,0 +1,14 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { font-size: 16px; color: #19374c; }
+h2 { font-size: 22px; line-height: 32px; margin-bottom: 10px; }
+
+.lights {
+  writing-mode: vertical-rl; text-orientation: mixed; height: 258px;
+  margin: 0 auto; width: 240px; padding: 16px;
+  background: #e7f1f0; border-top: 4px solid #15616b;
+  font: 20px/40px serif;
+}
+rt { font-size: 10px; color: #b63f17; }
+.tower { text-orientation: upright; }
+.number { text-combine-upright: all; }
+p { margin-top: 12px; font-size: 14px; text-align: center; line-height: 22px; }
