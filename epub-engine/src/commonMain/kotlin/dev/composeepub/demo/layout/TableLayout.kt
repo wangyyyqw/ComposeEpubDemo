@@ -66,7 +66,15 @@ internal data class MeasuredTable(
     val startOffset: Int,
     val endOffset: Int,
     val flexBackdrop: CssStyle? = null,
-)
+) {
+    // 网格的 row 已经合并跨行和逆序项目。分页点只能放在完整行组之间，不能把同一行拆开。
+    val gridBreaks: Set<Int> = if (element.style.display != CssDisplay.Grid) emptySet() else buildSet {
+        for (cell in cells) {
+            if (cell.style.breakBefore) add(cell.row)
+            if (cell.style.breakAfter) add(cell.row + 1)
+        }
+    }
+}
 
 internal data class MeasuredTableCaption(
     val style: CssStyle,

@@ -323,6 +323,30 @@ class GridChromeTest {
         assertEquals(image.rect.right + 6f, label.rect.left, .01f)
     }
 
+    @Test
+    fun 网格内强制分页移动整行且不在续页留下行距() {
+        val body = "<section><div>A</div><div>B</div><div>C</div><div>D</div></section>"
+        for (rule in listOf("div:nth-child(4){break-before:page}", "div:first-child{break-after:page}",
+            "div:nth-child(2){duokan-page-break-after:always}div:nth-child(3){page-break-before:always}")) {
+            val pages = render(body, "grid-template-columns:1fr 1fr;gap:12px", extra = rule)
+            assertEquals(listOf("AB", "CD"), pages.map { it.sourceText }, rule)
+            for (page in pages) {
+                assertEquals(listOf(0f, 126f), page.backgrounds.map { it.rect.left })
+                assertTrue(page.backgrounds.all { it.rect.top == 0f })
+            }
+        }
+    }
+
+    @Test
+    fun 首尾网格项的分页传递到容器外且不生成空白页() {
+        val grid = "<section><div>A</div><div>B</div></section>"
+        val rule = "div:first-child{break-before:page}div:last-child{break-after:page}"
+        val css = "grid-template-columns:1fr 1fr"
+        assertEquals("AB", render(grid, css, extra = rule).single().sourceText)
+        val pages = render("<p>前</p>$grid<p>后</p>", css, extra = rule)
+        assertEquals(listOf("前", "AB", "后"), pages.map { it.sourceText })
+    }
+
     // Chrome 在 240px 宽容器中的实际边框盒，保留子像素；每项依次为左、上、宽、高。
     private fun checkGrid(css: String, styles: List<String>, vararg expected: List<Float>) {
         val items = styles.mapIndexed { i, style -> "<div style='$style'>${'A' + i}</div>" }.joinToString("")

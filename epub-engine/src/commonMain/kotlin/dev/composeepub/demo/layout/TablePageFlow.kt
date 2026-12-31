@@ -64,7 +64,7 @@ internal class TablePageFlow(
         var end = row
         for (candidate in first..last) {
             checkCancellation()
-            if (candidate > row + 1 && table.rows[candidate - 1].continuation) break
+            if (candidate > row + 1 && (candidate - 1 in table.gridBreaks || table.rows[candidate - 1].continuation)) break
             val bottom = if (table.element.style.display == CssDisplay.Grid) table.groupBottom(candidate) else rows[candidate]
             val size = overhead + (bottom - top) + if (candidate == last) bottomCaption else 0f
             if (size + (if (candidate == last) tail(size) else 0f) > available) break

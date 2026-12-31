@@ -600,6 +600,7 @@ private class ChapterFlow(
         if (list) preparedBox.lastListItem = node.children.lastOrNull {
             it is StyledElement && it.style.display != CssDisplay.None
         } as? StyledElement
+        if (table != null && 0 in table.gridBreaks) prepared.breakPage()
         prepared.block(preparedBox) {
             if (preparedGallery != null) {
                 prepared.gallery(preparedGallery)
@@ -619,6 +620,7 @@ private class ChapterFlow(
                 content(node.centeredFlexFallback(), childBox)
             }
         }
+        if (table != null && table.rows.size in table.gridBreaks) prepared.breakPage()
     }
 
     private fun pageBand(node: StyledElement, activeBox: BlockBox, bleed: CssBleed): PageBand {
