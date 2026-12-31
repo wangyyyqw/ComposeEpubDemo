@@ -728,9 +728,8 @@ internal class ParagraphLayout(
             checkCancellation()
             if (right && index != 0) return@mapIndexed measured
             val line = measured.line
-            // 纯图行已按占位框实际下沿分行。原生行首可能全部为零，重查会把图片分给末行。
-            val imagesOnly = measured.images.isNotEmpty() && measured.boxes.isEmpty() && measured.sourceText.isEmpty()
-            val rect = if (imagesOnly) line.rect else line.textLayout.lineRect(
+            // 纯占位行已经按实际下沿分行。原生行首可能全部为零，重查会把各行的占位都分给末行。
+            val rect = if (measured.placeholderBounds) line.rect else line.textLayout.lineRect(
                 if (line.textLayout.lineCount == 1) 0 else index, line.layoutOrigin.x, checkCancellation,
                 trimWhitespace = css.whiteSpace == CssWhiteSpace.Normal, usePlaceholders = true,
             ).let { it.copy(right = it.right + (line.hyphenTail?.advance ?: 0f)) }
@@ -1392,6 +1391,7 @@ internal data class MeasuredLine(
     val line: ReaderLine, val images: List<ReaderImage>, val sourceText: String, val box: LineBox,
     val rubies: List<MeasuredRuby> = emptyList(),
     val boxes: List<MeasuredInlineBox> = emptyList(),
+    val placeholderBounds: Boolean = false,
     /** 原段布局边界，最终 TLR 切片归零后仍供字符样式、注音和占位查找。 */
     val paragraphStart: Int = line.layoutStart,
     val paragraphEnd: Int = line.layoutEnd,
@@ -1515,9 +1515,15 @@ private class LineSources(
             val until = minOf(paragraphEnd, range.end)
             if (from < until) AnnotatedString.Range(range.item, from - paragraphStart, until - paragraphStart) else null
         } else sourceStyles
-        val rect = if (!vertical && images.isNotEmpty() && boxes.isEmpty() && paragraph.sourceText.isEmpty()) {
-            Rect(left + images.minOf { it.left }, layout.getLineTop(index),
-                left + images.maxOf { it.left + it.item.outerWidth }, layout.getLineBottom(index))
+        val onlyObjects = !vertical && (images.isNotEmpty() || boxes.isNotEmpty()) &&
+            (start until end).all { layout.layoutInput.text[it] == '\uFFFC' ||
+                css.whiteSpace == CssWhiteSpace.Normal && layout.layoutInput.text[it] == ' ' }
+        val rect = if (onlyObjects) {
+            val first = minOf(images.minOfOrNull { it.left } ?: Float.POSITIVE_INFINITY,
+                boxes.minOfOrNull { it.second } ?: Float.POSITIVE_INFINITY)
+            val lastEdge = maxOf(images.maxOfOrNull { it.left + it.item.outerWidth } ?: Float.NEGATIVE_INFINITY,
+                boxes.maxOfOrNull { it.second + it.first.outerWidth } ?: Float.NEGATIVE_INFINITY)
+            Rect(left + first, layout.getLineTop(index), left + lastEdge, layout.getLineBottom(index))
         } else {
             val usePlaceholders = boxes.isNotEmpty() || !vertical && images.isNotEmpty()
             val bounds = spaced?.bounds
@@ -1566,7 +1572,7 @@ private class LineSources(
             }
         }
         return MeasuredLine(line, images.map { it.place(line.baseline, box, cfi) }, sourceText, box,
-            boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) },
+            boxes = boxes.map { (item, left) -> item.placed(left, line.baseline, box) }, placeholderBounds = onlyObjects,
             paragraphStart = paragraphStart,
             paragraphEnd = paragraphEnd,
             flowStart = paragraph.layoutMap?.sourceAt(paragraphStart) ?: paragraphStart,

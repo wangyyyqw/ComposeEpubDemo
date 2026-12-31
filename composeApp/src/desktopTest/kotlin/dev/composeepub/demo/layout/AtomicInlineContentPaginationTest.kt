@@ -148,6 +148,20 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 纯行内盒分行居中时各行独立计算占宽和命中() {
+        val labels = "甲乙丙".map { "<span class='atom'>$it</span>" }.joinToString("")
+        render("<p style='text-align:center'>$labels</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals("甲乙丙", page.sourceText)
+            val boxes = page.inlineBoxes.map { it.rect }
+            assertEquals(listOf(32f, 114f, 73f), boxes.map { it.left })
+            assertTrue(boxes.last().top >= boxes.first().bottom)
+            assertEquals(listOf(164f, 82f), page.lines.map { it.rect.width })
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun 单字底色在窄行换行且不影响后续正文位置() {
         val title = "内容简介".map { "<span style='background:gray;padding:0 4px;margin-left:2px'>$it</span>" }.joinToString("")
         val body = "<p style='font-size:20px'>$title</p><p>正文</p>"
