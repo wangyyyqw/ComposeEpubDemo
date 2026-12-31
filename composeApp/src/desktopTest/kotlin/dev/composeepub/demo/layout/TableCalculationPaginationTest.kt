@@ -24,6 +24,18 @@ import okio.ByteString.Companion.toByteString
 
 class TableCalculationPaginationTest {
     @Test
+    fun 固定列区分可求值和混合百分比的比较函数() {
+        for ((width, expected) in listOf("clamp(56px, 16%, 80px)" to 160f, "min(10%, 20%)" to 32f,
+            "min(110px, max(144px, 72px))" to 110f)) {
+            val body = "<table><colgroup><col style='width:$width'/><col/></colgroup>" +
+                "<tr><td>甲</td><td>乙</td></tr></table>"
+            render(body, "table{width:100%;table-layout:fixed;border-spacing:0}", "甲乙") { _, pages ->
+                assertEquals(expected, cells(pages).first().width, .01f, width)
+            }
+        }
+    }
+
+    @Test
     fun 满宽表格默认包含左右边框并尊重作者显式盒模型() {
         val body = "<table><tr><td>甲</td><td>乙</td></tr></table>"
         for ((sizing, right) in listOf("" to 320f, "box-sizing:content-box" to 322f)) {

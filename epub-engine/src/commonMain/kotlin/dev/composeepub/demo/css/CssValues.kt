@@ -365,9 +365,10 @@ internal fun cssRatio(value: String): Float? {
 
 private fun ratioNumber(token: String): Double? {
     val number = token.cssTrim()
-    if (number.startsWith("calc(")) {
-        if (number.drop(5).any { it.isLetter() || it == '%' }) return null
-        return parseCssCalculation(number)?.evaluate(0f, 0f, 0f)?.coerceAtLeast(0f)?.toDouble()
+    if (number.startsCssMath()) {
+        val expression = parseCssCalculation(number) ?: return null
+        if (expression.hasLength || expression.hasPercent) return null
+        return expression.evaluate(0f, 0f, 0f)?.coerceAtLeast(0f)?.toDouble()
     }
     if (!CSS_NUMBER.matches(number) || number.endsWith('.') || ".e" in number) return null
     return number.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
@@ -999,7 +1000,7 @@ private val ABSOLUTE_UNITS = mapOf("px" to 1f, "in" to 96f, "pt" to 96f / 72f, "
 
 internal fun cssMeasure(raw: String, allowNumber: Boolean = false, fontSize: Boolean = false): CssMeasure? {
     val value = raw.trim().lowercase()
-    if (value.startsWith("calc(")) {
+    if (value.startsCssMath()) {
         val expression = parseCssCalculation(value) ?: return null
         val number = allowNumber && expression.lengthPower == 0 && !expression.hasPercent
         if (!number && expression.lengthPower != 1) return null

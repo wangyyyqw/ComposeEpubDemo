@@ -13,6 +13,45 @@ import kotlin.test.assertSame
 
 class CssCalculationTest {
     @Test
+    fun 比较函数按所在盒宽和字号重算并允许上下限倒置() {
+        val style = styleChapter(chapter("""
+            html { font-size:20px }
+            p { --inset:clamp(12px, 1em, 24px); font-size:clamp(14px, 75%, 18px);
+                width:min(420px, 100% - 2 * var(--inset)); line-height:max(1, 1.5, 1.2);
+                text-indent:calc(min(60%, 180px) - 8px); letter-spacing:clamp(2px, 1px, 0px) }
+        """.trimIndent())).paragraph().style
+        assertEquals(15f, style.fontSize)
+        assertEquals(22.5f, style.lineHeight)
+        assertEquals(290f, style.resolveBoxWidth(320f))
+        assertEquals(420f, style.resolveBoxWidth(600f))
+        assertEquals(112f, style.textIndentLength.resolve(200f))
+        assertEquals(172f, style.textIndentLength.resolve(600f))
+        assertEquals(2f, style.letterSpacing)
+    }
+
+    @Test
+    fun 比较函数拒绝无效参数且保留上一条声明() {
+        for (bad in listOf("min()", "clamp(1px,2px)", "max(1px,)", "max(2px, 1)",
+            "min(30px, 6px + 1)", "clamp(1px, 2px, 3px, 4px)", "max(1px) + min(2px)")) {
+            val style = styleChapter(chapter("p{width:42px;width:$bad}")).paragraph().style
+            assertEquals(CssLength(42f), style.width, bad)
+        }
+    }
+
+    @Test
+    fun 背景定位比较函数保留非线性和零剩余空间() {
+        val style = styleChapter(chapter("""
+            p { font-size:16px; background-position:right clamp(8px, 50%, 5em) top max(5px, 10%) }
+        """.trimIndent())).paragraph().style
+        val position = style.backgroundPosition
+        assertEquals(-8f, position.x.resolve(0f))
+        assertEquals(50f, position.x.resolve(100f))
+        assertEquals(320f, position.x.resolve(400f))
+        assertEquals(5f, position.y.resolve(0f))
+        assertEquals(30f, position.y.resolve(300f))
+    }
+
+    @Test
     fun 长度计算支持符号指数嵌套和可约分的单位() {
         for ((raw, expected) in listOf(
             "calc(12px / 2 / 3)" to 2f,

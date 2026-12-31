@@ -476,6 +476,8 @@ private fun columnWidthDeclarations(
 
 private fun StyledElement.fixedWidth(reference: Float): FixedTableColumnWidth? =
     style.width?.let { width ->
+        // Chrome 不用混合百分比和长度的比较函数分配列宽。纯百分比及视口已确定的长度仍可用。
+        if (width.calculation?.mixedComparison == true) return null
         width.resolveOrNull(reference)?.let { value ->
             FixedTableColumnWidth(value, width.unit == CssLengthUnit.Percent, width.takeIf { it.calculation != null })
         }

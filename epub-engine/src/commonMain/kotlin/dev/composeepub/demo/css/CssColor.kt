@@ -100,7 +100,7 @@ private fun colorChannels(body: String, legacy: Boolean): List<String>? {
         channels += when {
             token.isEmpty() -> return null
             !legacy && token == "none" -> "0"
-            token.startsWith("calc(") -> calculatedChannel(token) ?: return null
+            token.startsCssMath() -> calculatedChannel(token) ?: return null
             else -> token
         }
         cursor.skipSpace()
@@ -115,12 +115,7 @@ private fun colorChannels(body: String, legacy: Boolean): List<String>? {
 
 private fun calculatedChannel(token: String): String? {
     val expression = parseCssCalculation(token) ?: return null
-    fun numeric(part: CssCalcExpression): Boolean = when (part) {
-        is CssCalcExpression.Number -> part.unit.isEmpty() || part.unit == "%"
-        is CssCalcExpression.Operation -> numeric(part.left) && numeric(part.right)
-        else -> false
-    }
-    if (!numeric(expression) || expression.lengthPower !in 0..1) return null
+    if (expression.hasLength || expression.lengthPower !in 0..1) return null
     val value = expression.evaluate(0f, 0f, 100f) ?: return null
     return if (expression.lengthPower == 1) "$value%" else value.toString()
 }

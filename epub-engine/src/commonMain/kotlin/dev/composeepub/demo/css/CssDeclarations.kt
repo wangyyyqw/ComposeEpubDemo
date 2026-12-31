@@ -179,7 +179,7 @@ private fun expandBranch(
     name: String, value: String, important: Boolean, basePath: String?, resourcePaths: EpubResourcePaths?,
 ): List<CssDeclaration> {
     val declarations = expandPlainDeclaration(name, value, important, basePath, resourcePaths)
-    if ("calc(" !in value.lowercase() && !CONTEXTUAL_UNIT.containsMatchIn(value)) return declarations
+    if (!value.containsCssMath() && !CONTEXTUAL_UNIT.containsMatchIn(value)) return declarations
     return declarations.map { declaration ->
         if (declaration.property in CONTEXTUAL_LENGTHS || declaration.value is CssGradient) {
             declaration.copy(value = CssContextualValue(name, value, basePath, resourcePaths))
@@ -1041,6 +1041,7 @@ private fun parseBackgroundPositionAxis(value: String, horizontal: Boolean): Css
 /** 图片恰好等宽或等高时，剩余空间为零也要保留固定的边缘偏移。 */
 private data class BackgroundOffset(val fraction: Float, val pixels: Float) : CssCalcExpression {
     override val hasPercent: Boolean get() = true
+    override val needsBase = false
     override fun evaluate(font: Float, root: Float, percent: Float): Float = percent * fraction + pixels
 }
 
@@ -1055,9 +1056,25 @@ private fun positionOffset(percent: Float, pixels: Float): CssLength {
     return CssLength(percent, CssLengthUnit.Percent, calculation)
 }
 
+// 比较函数会随剩余空间改变分支，不能用两次采样拟合成直线。零剩余空间也有确定偏移。
+private data class PositionFunction(val expression: CssCalcExpression, val farEdge: Boolean) : CssCalcExpression {
+    override val hasPercent = true
+    override val needsBase = false
+    override fun evaluate(font: Float, root: Float, percent: Float): Float? {
+        val offset = expression.evaluate(font, root, percent) ?: return null
+        return if (farEdge) percent - offset else offset
+    }
+}
+
 private fun positionLength(token: String, farEdge: Boolean = false): CssLength? {
-    val length = backgroundLength(token) ?: return null
+    val measure = cssMeasure(token) ?: return null
+    val length = measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT)
     if (length.calculation == null) return if (farEdge) fromFarEdge(length) else length
+    if (length.calculation.mixedComparison) {
+        val expression = checkNotNull(measure.calculation)
+        val position = PositionFunction(expression, farEdge)
+        return CssLength(0f, CssLengthUnit.Px, CssCalculation(position, GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT))
+    }
     // calc 在通用长度语义中将零基准视为未知，定位时按线性区间拆出像素常量。
     val start = length.resolveOrNull(100f) ?: return null
     val slope = (length.resolveOrNull(200f) ?: return null) - start
@@ -1325,7 +1342,7 @@ private fun radialLength(word: String): CssLength? {
     if (measure.value < 0f) return null
     if (measure.calculation?.hasPercent == true) {
         // Chrome 接受纯百分比计算，拒绝在同一半径中相加的百分比与长度。
-        if (measure.calculation.mixesRadialUnits()) return null
+        if (measure.calculation.hasLength && measure.calculation.hasComparison || measure.calculation.mixesRadialUnits()) return null
         return CssLength(measure.value, CssLengthUnit.Percent)
     }
     val length = measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT)
