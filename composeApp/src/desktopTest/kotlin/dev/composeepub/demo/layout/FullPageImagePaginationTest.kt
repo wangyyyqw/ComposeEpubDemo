@@ -400,6 +400,48 @@ class FullPageImagePaginationTest {
     }
 
     @Test
+    fun 窄版直引仅同目录声明封面铺满整纸() {
+        val original = "OPS/plate.jpeg"
+        val paper = Rect(-10f, -80f, 350f, 720f)
+        val portrait = ImageBitmap(1080, 2400)
+        for (src in listOf("plate~slim.jpeg", "plate~slim.png", "other/plate~slim.jpeg", "extra~slim.jpeg")) {
+            val key = "OPS/$src"
+            val book = svgTitlePage(image = mapOf("xlink:href" to src)).copy(
+                resourcePaths = EpubResourcePaths(listOf(original, key), declaredCoverPath = original))
+            val page = paginate(book) { portrait }.single()
+            val image = page.images.single()
+            assertEquals(key, image.resourcePath)
+            assertEquals(src.startsWith("plate~slim."), page.isCssFullPageImage)
+            if (page.isCssFullPageImage) assertEquals(paper, image.bitmapDestination(portrait, paper))
+            else {
+                assertNull(image.fullPagePaint)
+                val rect = image.bitmapDestination(portrait, paper)
+                assertEquals(.45f, rect.width / rect.height, .001f)
+            }
+        }
+    }
+
+    @Test
+    fun 窄版直引普通插图保留比例和对齐() {
+        val portrait = ImageBitmap(1080, 2400)
+        fun image(fit: String): ReaderImage {
+            val book = svgTitlePage(image = mapOf("xlink:href" to "plate~slim.jpeg", "preserveAspectRatio" to fit))
+            val page = paginate(book) { portrait }.single()
+            assertFalse(page.fullPageArtwork)
+            return page.images.single()
+        }
+        val centered = image("xMidYMid meet")
+        val rect = centered.bitmapDestination(portrait, null)
+        assertEquals(centered.contentRect.height * .45f, rect.width, .01f)
+        assertEquals(centered.contentRect.center.x, rect.center.x, .01f)
+        val fill = image("none")
+        assertEquals(fill.contentRect, fill.bitmapDestination(portrait, null))
+        val crop = image("xMaxYMax slice")
+        assertEquals(crop.contentRect.bottom, crop.bitmapDestination(portrait, null).bottom, .01f)
+        assertTrue(crop.bitmapDestination(portrait, null).height > crop.contentRect.height)
+    }
+
+    @Test
     fun 直接引用已声明的窄版封面也拉伸铺满整纸() {
         val path = "OPS/plate~slim.jpeg"
         val book = svgTitlePage(image = mapOf("xlink:href" to "plate~slim.jpeg")).copy(

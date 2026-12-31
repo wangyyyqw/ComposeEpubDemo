@@ -161,16 +161,21 @@ class FullscreenVariantResourceSessionTest {
     }
 
     @Test
-    fun 窗口适配保留原图且直引窄版不隐式全屏() {
+    fun 窗口适配保留原图且直引声明封面的同名窄版铺满整纸() {
         fixture(coverEntries(flags = "duokan-page-fitwindow duokan-page-fullscreen")) { book, resources ->
             val image = pages(book, prepare(book, resources)).single().images.single()
             assertEquals("OPS/cover.png", image.resourcePath)
             assertTrue(assertNotNull(image.fullPagePaint).contain)
         }
-        fixture(coverEntries(svgCover.replace("cover.png", "cover~slim.png"))) { book, resources ->
-            val image = pages(book, prepare(book, resources)).single().images.single()
-            assertNull(image.fullPagePaint)
+        val entries = coverEntries(svgCover.replace("cover.png", "cover~slim.png"))
+        entries["OPS/cover~slim.png"] = png(720, 1600, 0xff7353a5.toInt())
+        fixture(entries) { book, resources ->
+            val page = pages(book, prepare(book, resources)).single()
+            val image = page.images.single()
+            assertTrue(page.fullPageArtwork)
+            assertTrue(assertNotNull(image.fullPagePaint).fill)
             assertEquals("OPS/cover~slim.png", image.resourcePath)
+            assertEquals(0xff7353a5.toInt(), paint(page).getRGB(0, 0))
         }
     }
 

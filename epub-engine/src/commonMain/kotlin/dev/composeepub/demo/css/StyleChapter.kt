@@ -954,9 +954,29 @@ private fun CssElementContext.mediaPoster(): String? = when (tag) {
 private val SIZE_ATTRIBUTES = setOf("img", "image", "svg", "video", "canvas", "object", "embed", "iframe", "input", "table", "td", "th")
 private val ALIGN_ATTRIBUTES = setOf("p", "div", "table", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6")
 
+private val svgAlignment = Regex("""x(min|mid|max)y(min|mid|max)(?:\s+(meet|slice))?""")
+
+/** SVG 图像的默认值是居中等比容纳。表现提示可被作者的 CSS 覆盖。 */
+private fun MutableList<CssDeclaration>.addSvgImageHints(attributes: Map<String, String>) {
+    val value = attributes.entries.firstOrNull { it.key.equals("preserveAspectRatio", true) }
+        ?.value?.trim()?.lowercase()
+    if (value == "none") return
+    val alignment = value?.let(svgAlignment::matchEntire)?.groupValues
+    val fit = if (alignment?.get(3) == "slice") CssObjectFit.Cover else CssObjectFit.Contain
+    add(CssDeclaration(CssProperty.ObjectFit, fit))
+    if (alignment == null) return
+    fun offset(axis: String) = CssLength(when (axis) {
+        "min" -> 0f
+        "max" -> 100f
+        else -> 50f
+    }, CssLengthUnit.Percent)
+    add(CssDeclaration(CssProperty.ObjectPosition, CssObjectPosition(offset(alignment[1]), offset(alignment[2]))))
+}
+
 private fun presentationalHints(context: CssElementContext): List<CssDeclaration> = buildList {
     val attributes = context.element.attributes
     attributes["dir"]?.lowercase()?.let(::cssDirection)?.let { add(CssDeclaration(CssProperty.Direction, it)) }
+    if (context.tag == "image") addSvgImageHints(attributes)
     if (context.tag == "video") add(CssDeclaration(CssProperty.ObjectFit, CssObjectFit.Contain))
     if (context.tag in ALIGN_ATTRIBUTES) {
         attributes["align"]?.lowercase()?.let(::cssTextAlign)?.let { add(CssDeclaration(CssProperty.TextAlign, it)) }

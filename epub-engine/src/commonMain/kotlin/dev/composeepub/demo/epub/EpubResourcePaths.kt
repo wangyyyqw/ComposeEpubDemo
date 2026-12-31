@@ -19,12 +19,18 @@ class EpubResourcePaths internal constructor(
     internal fun matchPathCase(path: String): String? =
         if (path in exact) path else lowercase[path.lowercase()]?.singleOrNull()
 
-    /** 封面必须指向声明的归档文件，不能用跨目录的同名插图代替。 */
+    /** 封面可直接引用声明资源的同目录窄版，不能用跨目录的同名插图代替。 */
     internal fun matchesDeclaredCover(basePath: String, href: String): Boolean {
         val cover = declaredCoverPath ?: return false
         val path = resolveEpubPath(basePath, href) ?: return false
-        if (path != cover && aliases[path] != cover) return false
-        return (resolveEpubImageForDisplay(basePath, href, this) as? EpubImageReference.Archive)?.key == cover
+        val key = if (path == cover || aliases[path] == cover) cover else {
+            val stem = path.substringBeforeLast('.', "")
+            val suffix = "~slim"
+            if (!stem.endsWith(suffix, ignoreCase = true) || stem.dropLast(suffix.length) != cover.substringBeforeLast('.')) return false
+            if (path !in exact || cover !in exact) return false
+            path
+        }
+        return (resolveEpubImageForDisplay(basePath, href, this) as? EpubImageReference.Archive)?.key == key
     }
 
     /** 多看窄版只查同目录同名文件，允许扩展名大小写不同，不按文件名跨目录恢复。 */

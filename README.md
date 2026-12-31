@@ -286,6 +286,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 069 | 三边虚线与底部圆角 · [CSS](tools/epub_styles/069-三边虚线与底部圆角.css) · [HTML](tools/epub_styles/069-三边虚线与底部圆角.html) | 卡片贴版心顶部，顶边开放。左右和底部的虚线沿两个 15px 下圆角绘制，保留米色背景与阴影。居中短段的 14px、11px 相邻默认外边距折叠为 14px，末段下边距仍为 5px。 |
 | 070 | 行内脚注缺图 · [CSS](tools/epub_styles/070-行内脚注缺图.css) · [HTML](tools/epub_styles/070-行内脚注缺图.html) | 原章无外部 CSS。带注文的 `img.qqreader-footnote` 缺图时使用半个字号的行内上标，点击显示 `alt` 注文。句号紧跟注号，下一段正常衔接。有图时保留原图，普通缺图仍按原规则占位。 |
 | 071 | 浮动首字与连续注音 · [CSS](tools/epub_styles/071-浮动首字与连续注音.css) · [HTML](tools/epub_styles/071-浮动首字与连续注音.html) | 364px 版心、20px 阅读字号下，左浮动首字 56px，行高 50.4px，右距 11.2px。前两行绕排，恢复全宽时拼音避让上一行，正文无截断。保留标题 3em 上距和四句居中诗文。 |
+| 072 | SVG 直引窄版封面 · [CSS](tools/epub_styles/072-SVG直引窄版封面.css) · [HTML](tools/epub_styles/072-SVG直引窄版封面.html) | OPF 声明 005 的 `cover.png`，独立 SVG 直接引用同目录 `cover~slim.png`。1080×1440 视框不压扁窄版，橙色封面铺满整纸，无阅读边距和状态栏。非封面 SVG 的 image 默认等比居中，遵循自身的 `preserveAspectRatio`。 |
 
 ### 回归与对照采集
 
