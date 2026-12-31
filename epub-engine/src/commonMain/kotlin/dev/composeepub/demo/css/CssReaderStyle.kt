@@ -296,6 +296,8 @@ internal class CssReaderScope(
         fun side(index: Int, current: CssLength): CssLength {
             val physical = MARGINS.physical[index]
             val logical = MARGINS.logical[axes.logicalAtPhysical(index)]
+            val declaration = cascade.unscaledWinner(physical, logical)
+            val measure = declaration?.value as? CssMeasure
             if (spacing != null && (index == 0 || index == 2)) {
                 // 正文段距按目标元素判断，祖先选择器不算自身限定。纯图行仅覆盖通用清零。
                 val reset = when {
@@ -304,9 +306,11 @@ internal class CssReaderScope(
                     else -> false
                 }
                 if (!cascade.hasAuthorWinner(physical, logical) ||
-                    reset && cascade.unscaledWinner(physical, logical)?.important != true) return CssLength(spacing)
+                    reset && declaration?.important != true) return CssLength(spacing)
+                // 开启阅读段距后仍胜出的书内声明按作者字号解算。
+                if (paragraphFont != null && measure != null) return measure.length(paragraphFont.size, paragraphFont.root)
             }
-            val measure = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure ?: return current
+            if (measure == null) return current
             if (columnSize != null && (measure.unit == CssUnit.Em || measure.unit == CssUnit.Rem)) {
                 return columnMargin(measure, columnSize)
             }
