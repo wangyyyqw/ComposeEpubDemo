@@ -305,6 +305,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 088 | 潮港与双栏浮图 · [CSS](tools/epub_styles/088-潮港与双栏浮图.css) · [HTML](tools/epub_styles/088-潮港与双栏浮图.html) | 两栏各有一幅 40% 宽的浮图，分别靠左和靠右。检查绕排外边距、分隔线与栏后落款。 |
 | 089 | 潮港与跨页图注 · [CSS](tools/epub_styles/089-潮港与跨页图注.css) · [HTML](tools/epub_styles/089-潮港与跨页图注.html) | 页底只放得下插图时，能在一页内完整显示的图组携题注移到下一页。 |
 | 090 | 潮港与信号旗图例 · [CSS](tools/epub_styles/090-潮港与信号旗图例.css) · [HTML](tools/epub_styles/090-潮港与信号旗图例.html) | 网格内嵌弹性标题、两倍列宽和通栏尾项。对比图标位置、内外边框及文字命中。 |
+| 091 | 光谱与圆角取景窗 · [CSS](tools/epub_styles/091-光谱与圆角取景窗.css) · [HTML](tools/epub_styles/091-光谱与圆角取景窗.html) | 同图使用不同的 object-position 纵向焦点。检查非对称内边距和各角的椭圆半径。 |
+| 092 | 光谱与三层圆角底色 · [CSS](tools/epub_styles/092-光谱与三层圆角底色.css) · [HTML](tools/epub_styles/092-光谱与三层圆角底色.html) | 底色分别延伸到边框、内沿和内容区。通过虚线间隙和角点核对三种背景裁剪范围。 |
+| 093 | 光谱与折光渐变 · [CSS](tools/epub_styles/093-光谱与折光渐变.css) · [HTML](tools/epub_styles/093-光谱与折光渐变.html) | 对比朝角点的双色渐变、四片重复渐变和固定角度。切换横屏检查各条交界线的方向。 |
+| 094 | 光谱与叠印花纹 · [CSS](tools/epub_styles/094-光谱与叠印花纹.css) · [HTML](tools/epub_styles/094-光谱与叠印花纹.html) | 条纹和底色使用不同的定位与裁剪区域。检查百分比圆角、条纹起点和空隙中的底色。 |
+| 095 | 光谱与跨页样片 · [CSS](tools/epub_styles/095-光谱与跨页样片.css) · [HTML](tools/epub_styles/095-光谱与跨页样片.html) | 没有子块的正文显式声明逐页复制装饰。检查圆角框、内边距、浅色内容区和十八个连续编号。 |
 
 ### 回归与对照采集
 
