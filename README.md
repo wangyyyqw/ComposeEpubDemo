@@ -375,6 +375,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 158 | 锦匣与余幅 · [CSS](tools/epub_styles/158-锦匣与余幅.css) · [HTML](tools/epub_styles/158-锦匣与余幅.html) | 用固定列宽核对小数比例列在定宽子项之后分配余幅的结果。 |
 | 159 | 锦匣与等分 · [CSS](tools/epub_styles/159-锦匣与等分.css) · [HTML](tools/epub_styles/159-锦匣与等分.html) | 比较带边框和内距的主签在比例列与定宽列中的右边缘。 |
 | 160 | 锦匣与窄格 · [CSS](tools/epub_styles/160-锦匣与窄格.css) · [HTML](tools/epub_styles/160-锦匣与窄格.html) | 比较默认比例列和可缩至零的比例列对相邻色块遮挡的影响。 |
+| 161 | 夜渡与潮次 · [CSS](tools/epub_styles/161-夜渡与潮次.css) · [HTML](tools/epub_styles/161-夜渡与潮次.html) | 核查反向纵列的视觉顺序、原文顺序与均匀分布。 |
+| 162 | 夜渡与候船 · [CSS](tools/epub_styles/162-夜渡与候船.css) · [HTML](tools/epub_styles/162-夜渡与候船.html) | 将固定边距、单侧自动边距和双侧居中放在一列中比较。 |
+| 163 | 夜渡与泊位 · [CSS](tools/epub_styles/163-夜渡与泊位.css) · [HTML](tools/epub_styles/163-夜渡与泊位.html) | 交叉轴从右到左，观察反向主轴上的边框和对齐位置。 |
+| 164 | 夜渡与帆影 · [CSS](tools/epub_styles/164-夜渡与帆影.css) · [HTML](tools/epub_styles/164-夜渡与帆影.html) | 在反向纵列中放入图文混排，检查星标、文字和锚点。 |
+| 165 | 夜渡与长航 · [CSS](tools/epub_styles/165-夜渡与长航.css) · [HTML](tools/epub_styles/165-夜渡与长航.html) | 用十七站长卷检查超页反向纵列保留原文顺序和连续分页。 |
 
 ### 回归与对照采集
 
