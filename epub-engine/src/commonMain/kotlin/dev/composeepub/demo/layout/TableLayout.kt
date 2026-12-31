@@ -6,6 +6,7 @@ import dev.composeepub.demo.css.CssBorderCollapse
 import dev.composeepub.demo.css.CssBoxAxis
 import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssCaptionSide
+import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssLengthUnit
@@ -203,12 +204,13 @@ internal class TableLayout(
                 val content = prepared.layout(contentWidth, paragraphs, checkCancellation)
                 val style = rows[slot.row].cells[slot.cellIndex].node.style
                 val align = style.cellAlignment(slot.height - prepared.paintVerticalInset - content.height)
-                val delta = Offset(
-                    slot.rect.left + prepared.contentLeft,
-                    slot.rect.top + prepared.contentTop + align,
-                )
+                // 列声明、跨行占位和原文都按逻辑顺序处理，仅在放置时从右沿量起。
+                val rect = if (table.style.direction == CssDirection.Rtl) {
+                    slot.rect.copy(left = grid.tableWidth - slot.rect.right, right = grid.tableWidth - slot.rect.left)
+                } else slot.rect
+                val delta = Offset(rect.left + prepared.contentLeft, rect.top + prepared.contentTop + align)
                 measuredCells += MeasuredTableCell(
-                    slot.row, slot.cellIndex, slot.colspan, slot.rowspan, slot.rect,
+                    slot.row, slot.cellIndex, slot.colspan, slot.rowspan, rect,
                     style,
                     content.lines.map { it.translated(delta) },
                     prepared.content.startOffset, prepared.content.endOffset,

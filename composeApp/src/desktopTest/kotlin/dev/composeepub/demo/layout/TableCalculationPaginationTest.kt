@@ -213,6 +213,27 @@ class TableCalculationPaginationTest {
     }
 
     @Test
+    fun 右起表格只翻转格位且跨行合并与原文命中一致() {
+        val css = "table{width:280px;table-layout:fixed;direction:rtl;border-spacing:4px}"
+        val body = """<table><colgroup><col style="width:60px"/><col style="width:80px"/><col/></colgroup>
+            <tr><th colspan="2">驿路</th><th>宿</th></tr>
+            <tr><td rowspan="2">甲</td><td>东</td><td>渡口</td></tr>
+            <tr><td colspan="2">西</td></tr></table>"""
+        render(body, css, "驿路宿甲东渡口西") { chapter, pages ->
+            val page = pages.single()
+            val rects = cells(pages)
+            assertEquals(listOf(132f, 4f, 216f, 132f, 4f, 4f), rects.map { it.left })
+            assertEquals(listOf(144f, 124f, 60f, 80f, 124f, 208f), rects.map { it.width })
+            val line = page.tableLines.single { it.textLayout.layoutInput.text.text == "甲" }
+            assertTrue(rects[2].contains(line.rect.center))
+            val index = ChapterCfiIndex(chapter)
+            val hit = assertNotNull(page.hitTest(line.rect.center, index))
+            assertEquals(3, hit.offset)
+            assertEquals(hit.point, index.resolve(assertNotNull(hit.cfi)))
+        }
+    }
+
+    @Test
     fun 竖排单元格按列宽参与自动分列且按书写方向换列() {
         val body = "<table><tr><td>甲乙丙丁</td><td>末</td></tr></table>"
         for ((mode, left) in listOf("vertical-rl" to listOf(20f, 0f), "vertical-lr" to listOf(0f, 20f))) {
