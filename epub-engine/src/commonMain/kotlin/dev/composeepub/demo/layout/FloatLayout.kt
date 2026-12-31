@@ -38,7 +38,8 @@ internal fun StyledElement.hasOnlyTextFloatInlines(checkCancellation: () -> Unit
                 css.transforms.isEmpty() && css.filters.isEmpty() && css.backdropFilters.isEmpty() &&
                 css.backgroundLayers.all { it.gradient != null && it.url == null } && css.borderImage == null &&
                 css.border.horizontal + css.border.vertical == 0f &&
-                listOf(css.padding.top, css.padding.right, css.padding.bottom, css.padding.left).all { it.value == 0f } &&
+                (style.float != CssFloat.None || listOf(css.padding.top, css.padding.right,
+                    css.padding.bottom, css.padding.left).all { it.value == 0f }) &&
                 !child.isImage() && child.tag !in setOf("ruby", "rt", "rtc", "rp") &&
                 child.hasOnlyTextFloatInlines(checkCancellation)
         }

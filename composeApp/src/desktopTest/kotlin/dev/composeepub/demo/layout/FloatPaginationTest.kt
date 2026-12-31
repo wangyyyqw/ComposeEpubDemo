@@ -27,6 +27,30 @@ class FloatPaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 负外边距浮动标签计入子元素内边距且与正文首行对齐() {
+        val body = "<p class='row'><span class='label'><span>甲乙</span>:</span>丙丁</p>"
+        val css = "html,body{margin:0}p{line-height:1.7em}.row{font-size:.9em;margin:0 0 0 5em}" +
+            ".label{float:left;margin-left:-4em;border-left:3px double green;padding-left:2px}" +
+            ".label span{background:green;color:white;padding:2px 5px}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter, CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f),
+                baseFontSize = 16f, baseLineHeight = null)
+            val page = paginateChapter(chapter, styled, 320, 400, measurer, trimTextEdges = false).single()
+            val label = page.backgrounds.single { it.color == Color(0xff008000) }.rect
+            val frame = page.borders.single().rect
+            val text = page.lines.last().rect
+            assertEquals("甲乙:丙丁", page.sourceText)
+            assertEquals(frame.top, text.top, .01f)
+            assertEquals(28.8f, text.height, .01f)
+            assertEquals(90f, text.left, .01f)
+            assertEquals(18f, frame.left, .01f)
+            assertEquals(frame.left + 5f, label.left, .01f)
+            assertTrue(frame.right > label.right && frame.right <= text.left)
+        }
+    }
+
+    @Test
     fun 固定高框内单字宽浮动列不随正文行高溢出底框() {
         val body = "<div class='frame'>" +
             "<p>甲乙丙丁戊己</p><p>庚辛壬癸子丑</p><p>寅卯辰巳午未</p><p>申酉戌亥</p></div>"

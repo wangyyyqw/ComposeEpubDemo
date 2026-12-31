@@ -1329,12 +1329,14 @@ private fun StyledElement.isCenteredVerticalText(): Boolean =
 private fun StyledElement.isInlineTextLabel(block: StyledElement, width: Float): Boolean {
     if (style.display != CssDisplay.Inline || style.visibility != CssVisibility.Visible ||
         style.direction != CssDirection.Ltr) return false
-    val padded = style.backgroundColor != null &&
-        style.padding.left.resolve(width) + style.padding.right.resolve(width) > 0f
+    val horizontalPadding = style.padding.left.resolve(width) + style.padding.right.resolve(width)
+    val padded = horizontalPadding > 0f && (style.backgroundColor != null || block.style.float != CssFloat.None)
     if (!padded && style.border.horizontal + style.border.vertical <= 0f) return false
     val text = children.singleOrNull() as? StyledText ?: return false
     if (text.sourcePath == null || text.text.isBlank()) return false
-    if (padded && style.border.left.effectiveWidth > 0f && style.border.right.effectiveWidth > 0f) return true
+    // 浮动内的文字标签连同左右留白一起参与固有宽度，后续标点仍在同一行。
+    if (padded && (block.style.float != CssFloat.None ||
+            style.border.left.effectiveWidth > 0f && style.border.right.effectiveWidth > 0f)) return true
     return block.children.all {
         it === this || it is StyledText && it.text.isBlank() ||
             it is StyledElement && (it.tag == "br" || it.flowRole(0) != FlowRole.Inline)

@@ -241,7 +241,12 @@ internal fun StyledElement.isProseBlock(): Boolean {
             is StyledText -> if (child.text.isNotBlank()) text = true
             is StyledElement -> {
                 if (child.style.display == CssDisplay.None) continue
-                if (child.tag == "br" || child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None) return false
+                if (child.tag == "br" || child.style.display != CssDisplay.Inline) return false
+                // 行内浮动文字不占正文流，仍须有实际正文才覆盖阅读行高。
+                if (child.style.float != CssFloat.None) {
+                    if (!child.hasInlineTextOnly()) return false
+                    continue
+                }
                 if (child.children.isNotEmpty()) text = true
             }
         }

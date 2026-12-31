@@ -280,6 +280,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 063 | 右全屏封面与原图裁切 · [CSS](tools/epub_styles/063-右全屏封面与原图裁切.css) · [HTML](tools/epub_styles/063-右全屏封面与原图裁切.html) · [书脊](tools/epub_styles/063-右全屏封面与原图裁切.properties) | 《晋末长剑》封面含空 h2 和宽度 100% 的图片。样书与 060 使用同一张自制原图，核对左右裁切方向相反。即使保留比例低于 92%，右边缘仍贴纸面，左侧允许裁切，隐藏阅读状态栏。 |
 | 064 | 普通全屏窄版保留比例 · [CSS](tools/epub_styles/064-普通全屏窄版保留比例.css) · [HTML](tools/epub_styles/064-普通全屏窄版保留比例.html) · [书脊](tools/epub_styles/064-普通全屏窄版保留比例.properties) | 《“太空漫游”四部曲》用 SVG 引用 OPF 封面。720×1280 窄版在 720×1600 纸面上纵向拉伸 25%，中英文标题与分隔线应完整。样书复用 005 的 540×1200 窄版，在 360×640 和 360×800 纸面均应铺满四角并隐藏阅读状态栏。 |
 | 065 | 直引窄版封面 · [CSS](tools/epub_styles/065-直引窄版封面.css) · [HTML](tools/epub_styles/065-直引窄版封面.html) | 与 064 对照。独立 img 直接引用 005 的窄版，使用 alt 封面语义和 100% 最大宽高约束。核对宽高分别贴合纸面，没有悬浮背景和阅读状态栏。 |
+| 066 | 负外边距浮动标签 · [CSS](tools/epub_styles/066-负外边距浮动标签.css) · [HTML](tools/epub_styles/066-负外边距浮动标签.html) | 保留标题 25% 上边距。左浮动以 -4.5em 回移，双线边框、绿色子标签的内边距和冒号计入固有宽度。核对七组标签与正文首行同行，续行对齐正文，正文使用阅读行高。 |
 
 ### 回归与对照采集
 
