@@ -420,6 +420,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 203 | 墨影与内沿 · [CSS](tools/epub_styles/203-墨影与内沿.css) · [HTML](tools/epub_styles/203-墨影与内沿.html) | 检查非对称圆角盒中的内阴影和分片边缘。 |
 | 204 | 墨影与回纹 · [CSS](tools/epub_styles/204-墨影与回纹.css) · [HTML](tools/epub_styles/204-墨影与回纹.html) | 在显式克隆的多页框上比较虚线与内距。 |
 | 205 | 墨影与双痕 · [CSS](tools/epub_styles/205-墨影与双痕.css) · [HTML](tools/epub_styles/205-墨影与双痕.html) | 核对圆角双线轮廓的宽度、间隙和同心偏移。 |
+| 206 | 渡簿与水位 · [CSS](tools/epub_styles/206-渡簿与水位.css) · [HTML](tools/epub_styles/206-渡簿与水位.html) | 在相同列组下对照自动与固定布局的百分比列宽。 |
+| 207 | 渡簿与泊位 · [CSS](tools/epub_styles/207-渡簿与泊位.css) · [HTML](tools/epub_styles/207-渡簿与泊位.html) | 核查定长首格在内容盒和边框盒下分配的余量。 |
+| 208 | 渡簿与潮汐 · [CSS](tools/epub_styles/208-渡簿与潮汐.css) · [HTML](tools/epub_styles/208-渡簿与潮汐.html) | 检查首行百分比与像素混合时的内距计算。 |
+| 209 | 渡簿与沿程 · [CSS](tools/epub_styles/209-渡簿与沿程.css) · [HTML](tools/epub_styles/209-渡簿与沿程.html) | 在跨列表头上区分列净宽和合并后的真实宽度。 |
+| 210 | 渡簿与往返 · [CSS](tools/epub_styles/210-渡簿与往返.css) · [HTML](tools/epub_styles/210-渡簿与往返.html) | 跨页追踪带间距的百分比列、表头与原文。 |
 
 ### 回归与对照采集
 

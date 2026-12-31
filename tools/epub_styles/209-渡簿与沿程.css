@@ -1,0 +1,8 @@
+html, body, h2, p, table, th, td { margin: 0; padding: 0; }
+body { color: #193d45; font: 16px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 14px; }
+table { width: 276px; margin: 0 auto 18px; background: #eceddf; border-spacing: 6px 3px; }
+th, td { text-align: left; font: 16px/24px serif; padding: 3px 7px; background: #c3dfda; }
+th { background: #215659; color: white; }
+td:last-child { background: #f5debc; }
+.second { table-layout: fixed; }
