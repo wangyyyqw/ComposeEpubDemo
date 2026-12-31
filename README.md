@@ -455,6 +455,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 238 | 门笺与右起 · [CSS](tools/epub_styles/238-门笺与右起.css) · [HTML](tools/epub_styles/238-门笺与右起.html) | 右起容器中定位左起标题，核对过约束方向与垂直居中。 |
 | 239 | 门笺与长幅 · [CSS](tools/epub_styles/239-门笺与长幅.css) · [HTML](tools/epub_styles/239-门笺与长幅.html) | 不同盒模型下给定上下偏移，比较两张自动高度题签的底边。 |
 | 240 | 门笺与合扉 · [CSS](tools/epub_styles/240-门笺与合扉.css) · [HTML](tools/epub_styles/240-门笺与合扉.html) | 百分比偏移与最大宽高叠加，复核圆角题签的最后位置。 |
+| 241 | 染笺与衬纸 · [CSS](tools/epub_styles/241-染笺与衬纸.css) · [HTML](tools/epub_styles/241-染笺与衬纸.html) | 自动高度正文框下铺设四边定位的圆角底色，检查负层级。 |
+| 242 | 染笺与暗线 · [CSS](tools/epub_styles/242-染笺与暗线.css) · [HTML](tools/epub_styles/242-染笺与暗线.html) | 将伪元素虚线边框与底色叠合，复核两层圆角和正文位置。 |
+| 243 | 染笺与留窗 · [CSS](tools/epub_styles/243-染笺与留窗.css) · [HTML](tools/epub_styles/243-染笺与留窗.html) | 按最终父框宽高计算百分比偏移，绘制线性渐变衬纸。 |
+| 244 | 染笺与续边 · [CSS](tools/epub_styles/244-染笺与续边.css) · [HTML](tools/epub_styles/244-染笺与续边.html) | 底纹和外框逐页完整复制，检查跨页留白与段落连续性。 |
+| 245 | 染笺与连色 · [CSS](tools/epub_styles/245-染笺与连色.css) · [HTML](tools/epub_styles/245-染笺与连色.html) | 底纹随外框连续切片，核对续页顶端、末端和原文位置。 |
 
 ### 回归与对照采集
 
