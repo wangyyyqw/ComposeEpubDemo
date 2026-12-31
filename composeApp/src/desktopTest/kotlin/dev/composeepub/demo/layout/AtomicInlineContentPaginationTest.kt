@@ -47,8 +47,8 @@ class AtomicInlineContentPaginationTest {
             val rect = page.backgrounds.single().rect
             val glyphs = page.boundsForRange(0, 5)
             assertEquals(220f, rect.right, 1f)
-            assertEquals(6.75f, glyphs.first().left - rect.left, .1f)
-            assertEquals(6.75f, rect.right - glyphs.last().right, .1f)
+            assertEquals(6f, glyphs.first().left - rect.left, .1f)
+            assertEquals(6f, rect.right - glyphs.last().right, .1f)
             assertLeafHits(chapter, pages, source)
         }
     }
@@ -70,8 +70,8 @@ class AtomicInlineContentPaginationTest {
             assertTrue(badge.roundedBox != null)
             val start = source.indexOf("宁缺")
             val glyphs = page.boundsForRange(start, start + 2)
-            assertEquals(21.65f, glyphs.first().left - badge.rect.left, .1f)
-            assertEquals(21.65f, badge.rect.right - glyphs.last().right, .1f)
+            assertEquals(19.4f, glyphs.first().left - badge.rect.left, .1f)
+            assertEquals(19.4f, badge.rect.right - glyphs.last().right, .1f)
             assertLeafHits(chapter, pages, source)
         }
     }
@@ -87,10 +87,10 @@ class AtomicInlineContentPaginationTest {
             assertNotNull(frame.roundedBox)
             assertEquals(frame.rect, page.backgrounds.single().rect)
             fun glyph(index: Int) = page.boundsForRange(index, index + 1).single()
-            assertEquals(3.375f, frame.rect.left - glyph(0).right, .1f)
-            assertEquals(5.5f, glyph(1).left - frame.rect.left, .1f)
-            assertEquals(5.5f, frame.rect.right - glyph(4).right, .1f)
-            assertEquals(3.375f, glyph(5).left - frame.rect.right, .1f)
+            assertEquals(3f, frame.rect.left - glyph(0).right, .1f)
+            assertEquals(5f, glyph(1).left - frame.rect.left, .1f)
+            assertEquals(5f, frame.rect.right - glyph(4).right, .1f)
+            assertEquals(3f, glyph(5).left - frame.rect.right, .1f)
             val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
             val pixels = ImageIO.read(raster(page, paint, zoom = 2).inputStream())
             val y = (frame.rect.center.y * 2).toInt()
@@ -121,12 +121,13 @@ class AtomicInlineContentPaginationTest {
             assertEquals(source, page.paperDescription().text)
             val boxes = page.backgrounds.map { it.rect }.sortedBy { it.left }
             assertEquals(4, boxes.size)
-            for ((left, right) in boxes.zipWithNext()) assertEquals(2.25f, right.left - left.right, .1f)
-            assertEquals(222.25f, boxes.first().left + boxes.last().right, 1f)
+            // 短题保留 20px，标签间隔为 .1em，左右内距为 .2em。
+            for ((left, right) in boxes.zipWithNext()) assertEquals(2f, right.left - left.right, .1f)
+            assertEquals(222f, boxes.first().left + boxes.last().right, 1f)
             for ((i, box) in boxes.withIndex()) {
                 val glyph = page.boundsForRange(i, i + 1).single()
-                assertEquals(4.5f, glyph.left - box.left, .1f)
-                assertEquals(4.5f, box.right - glyph.right, .1f)
+                assertEquals(4f, glyph.left - box.left, .1f)
+                assertEquals(4f, box.right - glyph.right, .1f)
             }
             assertLeafHits(chapter, pages, source)
         }
@@ -135,14 +136,20 @@ class AtomicInlineContentPaginationTest {
     @Test
     fun 单字底色在窄行换行且不影响后续正文位置() {
         val title = "内容简介".map { "<span style='background:gray;padding:0 4px;margin-left:2px'>$it</span>" }.joinToString("")
-        render("<p style='font-size:20px'>$title</p><p>正文</p>", width = 65) { chapter, pages, source, _ ->
-            val page = pages.single()
-            val boxes = page.backgrounds.map { it.rect }
-            assertEquals("内容简介正文", page.sourceText)
-            assertEquals("内\n容\n简\n介\n正文", page.paperDescription().text)
-            assertEquals(4, boxes.size)
-            for ((first, next) in boxes.zipWithNext()) assertTrue(next.top >= first.bottom)
-            assertLeafHits(chapter, pages, source)
+        val body = "<p style='font-size:20px'>$title</p><p>正文</p>"
+        for ((width, heading) in listOf(65 to "内容\n简介", 55 to "内\n容\n简\n介")) {
+            render(body, width = width) { chapter, pages, source, _ ->
+                val page = pages.single()
+                val boxes = page.backgrounds.map { it.rect }
+                assertEquals("内容简介正文", page.sourceText)
+                assertEquals("$heading\n正文", page.paperDescription().text)
+                assertEquals(4, boxes.size)
+                for ((first, next) in boxes.zipWithNext()) {
+                    if (next.top == first.top) assertEquals(2f, next.left - first.right, .1f)
+                    else assertTrue(next.top >= first.bottom)
+                }
+                assertLeafHits(chapter, pages, source)
+            }
         }
     }
 
