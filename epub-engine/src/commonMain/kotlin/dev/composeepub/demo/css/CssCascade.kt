@@ -989,12 +989,13 @@ internal class CssStyleComputer(
     }
 
     private fun borderRadiusClip(): CssClipPath? {
-        if (radiusProperties.none { cascade.winner(it) != null }) return null
+        if (radiusProperties.none { cascade.winner(it) != null } &&
+            logicalRadii.none { cascade.winner(it) != null }) return null
         val zero = CssLength(0f)
         val x = mutableListOf<CssLength>()
         val y = mutableListOf<CssLength>()
         for ((index, property) in radiusProperties.withIndex()) {
-            val raw = cascade.winner(property)?.value
+            val raw = cascade.winner(property, axes.logicalCorner(index))?.value
             val parent = inherited.borderRadiusClip.takeIf { raw == CssKeyword.Inherit }
             val radius = raw as? CssCornerRadius
             x += radius?.x?.elementLength() ?: parent?.insetRadiiX?.get(index) ?: zero
@@ -1161,6 +1162,10 @@ internal val PADDINGS = InsetGroup(
     listOf(PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd),
 )
 
+private val logicalRadii = listOf(
+    BorderStartStartRadius, BorderStartEndRadius, BorderEndStartRadius, BorderEndEndRadius,
+)
+
 internal class CssAxes(direction: CssDirection, writingMode: CssWritingMode) {
     val vertical = writingMode != CssWritingMode.HorizontalTb
     private val reversed = direction == CssDirection.Rtl
@@ -1183,6 +1188,13 @@ internal class CssAxes(direction: CssDirection, writingMode: CssWritingMode) {
         opposite(blockStart) -> 1
         inlineStart -> 2
         else -> 3
+    }
+
+    // 左上角起顺时针编号，每角由相邻两边决定。逻辑边 0、1 是块轴，2、3 是行内轴。
+    fun logicalCorner(index: Int): CssProperty {
+        val a = logicalAtPhysical(index)
+        val b = logicalAtPhysical((index + 3) % 4)
+        return logicalRadii[2 * minOf(a, b) + (maxOf(a, b) - 2)]
     }
 
     private fun opposite(side: Int): Int = (side + 2) % 4

@@ -444,7 +444,8 @@ private fun parseLonghand(
     Color -> cssColor(lower, preserveModern = true)
     WebkitTextFillColor, BackgroundColor, TextDecorationColor, TextEmphasisColor -> cssColor(lower)
     BackgroundImage -> parseBackgroundImage(value, basePath, resourcePaths)
-    BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius ->
+    BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
+    BorderStartStartRadius, BorderStartEndRadius, BorderEndStartRadius, BorderEndEndRadius ->
         parseCornerRadius(lower)
     BackgroundOrigin -> backgroundOrigin(lower)
     BackgroundClip -> backgroundClip(lower)

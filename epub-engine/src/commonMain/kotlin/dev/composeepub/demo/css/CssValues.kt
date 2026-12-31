@@ -34,6 +34,7 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     Width, Height, InlineSize, BlockSize,
     MinWidth, MaxWidth, MinHeight, MaxHeight, MinInlineSize, MaxInlineSize, MinBlockSize, MaxBlockSize, BoxSizing,
     BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius,
+    BorderStartStartRadius, BorderStartEndRadius, BorderEndStartRadius, BorderEndEndRadius,
     BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth,
     BorderBlockStartWidth, BorderBlockEndWidth, BorderInlineStartWidth, BorderInlineEndWidth,
     BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle,

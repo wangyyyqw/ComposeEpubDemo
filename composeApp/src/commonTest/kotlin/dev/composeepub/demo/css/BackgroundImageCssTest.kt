@@ -358,6 +358,29 @@ class BackgroundImageCssTest {
         assertEquals(false, styled(".box {border-radius:0}").find("div").style.hasBorderRadius)
     }
 
+    @Test
+    fun 双向横竖排按块轴和行内轴确定四角且椭圆半径不互换() {
+        val modes = listOf("horizontal-tb" to listOf(1, 2, 4, 3), "vertical-rl" to listOf(3, 1, 2, 4),
+            "vertical-lr" to listOf(1, 3, 4, 2))
+        for ((mode, ltr) in modes) for (rtl in listOf(false, true)) {
+            val css = """.box { writing-mode:$mode; direction:${if (rtl) "rtl" else "ltr"};
+                --edge:1px 11px; border-start-start-radius:var(--edge); border-start-end-radius:2px 12px;
+                border-end-start-radius:3px 13px; border-end-end-radius:4px 14px }"""
+            val clip = assertNotNull(styled(css).find("div").style.borderRadiusClip)
+            val values = if (!rtl) ltr else ltr.map { if (it % 2 == 1) it + 1 else it - 1 }
+            assertEquals(values, clip.insetRadiiX.map { it.value.toInt() })
+            assertEquals(values.map { it + 10 }, clip.insetRadiiY.map { it.value.toInt() })
+        }
+    }
+
+    @Test
+    fun 逻辑圆角和物理圆角按声明次序及重要性竞争() {
+        val css = """.box { writing-mode:vertical-rl; border-start-start-radius:10px!important;
+            border-radius:2px; border-end-end-radius:3px; border-bottom-left-radius:5px }"""
+        val clip = assertNotNull(styled(css).find("div").style.borderRadiusClip)
+        assertEquals(listOf(2f, 10f, 2f, 5f), clip.insetRadiiX.map { it.value })
+    }
+
     private fun styled(css: String): StyledElement =
         styleChapter(chapter(css), baseFontSize = 16f, baseLineHeight = null)
 
