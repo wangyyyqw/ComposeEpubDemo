@@ -198,6 +198,34 @@ class FlexPaginationTest {
     }
 
     @Test
+    fun 反向换行从底部排列且原文与点击仍按文档顺序() {
+        val rule = ".row{display:flex;flex-flow:row wrap-reverse;gap:10px;height:160px}" +
+            ".item{width:150px;height:30px;flex:none;background:red}"
+        for ((align, tops) in listOf("flex-start" to listOf(130f, 130f, 90f, 90f),
+            "flex-end" to listOf(40f, 40f, 0f, 0f))) {
+            val chapter = chapter(rule + ".row{align-content:$align}", "甲", "乙", "丙", "丁")
+            val page = pages(chapter).single()
+            assertEquals("甲乙丙丁", page.sourceText)
+            assertEquals(tops, page.backgrounds.map { it.rect.top })
+            val index = ChapterCfiIndex(chapter)
+            for (line in page.tableLines) {
+                val hit = assertNotNull(page.hitTest(line.rect.center, index))
+                assertEquals(line.sourceRuns.first().domPath, hit.point.sourcePath)
+            }
+        }
+    }
+
+    @Test
+    fun 超页反向换行不把末行当作第一页的原文() {
+        val rule = ".row{display:flex;flex-flow:row wrap-reverse;gap:10px}" +
+            ".item{width:150px;height:120px;flex:none;background:red}"
+        val result = pages(chapter(rule, "甲", "乙", "丙", "丁", "戊", "己"))
+        assertEquals(listOf("甲乙丙丁", "戊己"), result.map { it.sourceText })
+        assertEquals(listOf(0, 4), result.map { it.firstOffset })
+        assertEquals(listOf(4, 6), result.map { it.endOffset })
+    }
+
+    @Test
     fun 纵向主轴的自动边距在伸缩之后均分余高并优先于对齐() {
         val base = ".row{display:flex;flex-direction:column;height:130px;row-gap:5px;justify-content:center}" +
             ".item{height:20px;flex:none;background:red}"

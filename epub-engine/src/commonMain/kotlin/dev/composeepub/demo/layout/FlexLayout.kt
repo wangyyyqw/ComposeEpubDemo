@@ -317,8 +317,6 @@ internal class FlexLayout(
     ): MeasuredTable? {
         val style = element.style
         if (items.isEmpty()) return null
-        val startOffset = items.first().content.startOffset
-        val offset = items.last().content.endOffset
         val gap = style.columnGap.coerceAtLeast(0f)
         val rowGap = style.rowGap.coerceAtLeast(0f)
         val rows = flexRows(items.map { FlexSize(it, vertical = false) }, style, box.width, gap)
@@ -337,13 +335,22 @@ internal class FlexLayout(
         val natural = bands.sumOf { it.height.toDouble() }.toFloat() + rowGap * (rows.size - 1)
         val height = maxOf(natural, if (style.height != null) box.height else style.resolveBoxHeight(containingWidth, natural, box.height))
         val measured = positionRows(painted.style, bands, height - natural, rowGap)
-        val cells = rows.flatMapIndexed { index, row -> rowCells(row, measured[index], index, box.width) }
-        val end = measured.last().top + measured.last().height
+        // 只反向定位整行。倒置行列表会让尾行先消费原文，超页时尤其会破坏页间偏移。
+        val reverse = !style.isInlineFlex && style.flexWrap == CssFlexWrap.WrapReverse &&
+            height <= viewportHeight - box.pageInsets + .01f
+        val cells = rows.flatMapIndexed { index, row ->
+            val band = if (reverse) measured[index].mirrored(height) else measured[index]
+            rowCells(row, band, if (reverse) 0 else index, box.width)
+        }
+        val groups = if (reverse) listOf(MeasuredTableRow(painted.style, 0f, height)) else measured
+        val end = groups.last().top + groups.last().height
         return MeasuredTable(
-            painted, box.width, height, listOf(0f), listOf(0f) + measured.drop(1).map { it.top } + end,
-            measured.map { it.height }, measured, cells, null, 0, 0f, startOffset, offset,
+            painted, box.width, height, listOf(0f), listOf(0f) + groups.drop(1).map { it.top } + end,
+            groups.map { it.height }, groups, cells, null, 0, 0f, cells.first().startOffset, cells.last().endOffset,
         )
     }
+
+    private fun MeasuredTableRow.mirrored(container: Float) = copy(top = container - top - height)
 
     private fun StyledElement.forFlexCells() = copy(style = style.copy(
         display = if (style.display == CssDisplay.Grid) CssDisplay.Grid else CssDisplay.Flex,
@@ -468,7 +475,7 @@ internal class FlexLayout(
         val cells = sizes.mapIndexed { index, size ->
             checkCancellation()
             val band = bands[index]
-            val row = if (reverse) band.copy(top = height - band.top - band.height) else band
+            val row = if (reverse) band.mirrored(height) else band
             val rect = columnRect(size.item, widths[index], row, box.width)
             measuredCell(size.item, rect, if (reverse) 0 else index, if (reverse) index else 0, widths[index])
         }
@@ -601,7 +608,7 @@ internal class FlexLayout(
             row += item
         }
         if (row.isNotEmpty()) rows += row
-        return if (!style.isInlineFlex && style.flexWrap == CssFlexWrap.WrapReverse) rows.reversed() else rows
+        return rows
     }
 
     /** 整行共用一次分配。每轮固定越界的子项，仅在其余子项间重新分配空间。 */
