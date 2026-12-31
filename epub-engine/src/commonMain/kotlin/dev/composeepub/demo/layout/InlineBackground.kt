@@ -30,10 +30,16 @@ internal data class InlineBackgroundRun(
         val y = baseline.y + offset + (lineAscent.roundToInt() - lineAscent)
         val padding = style.padding
         val border = style.border
+        // 已参与断行的首尾字框包含内边距和边框，底色只需扣除外边距。
+        val reserved = layout.layoutInput.text.hasStringAnnotations(INLINE_INSET, start, end)
+        val left = if (reserved) -maxOf(0f, style.margin.left.resolve(width))
+            else padding.left.resolve(width) + border.left.effectiveWidth
+        val right = if (reserved) -maxOf(0f, style.margin.right.resolve(width))
+            else padding.right.resolve(width) + border.right.effectiveWidth
         return Rect(
-            x + content.left - if (first) padding.left.resolve(width) + border.left.effectiveWidth else 0f,
+            x + content.left - if (first) left else 0f,
             y - ascent.roundToInt() - padding.top.resolve(width) - border.top.effectiveWidth,
-            x + content.right + if (last) padding.right.resolve(width) + border.right.effectiveWidth else 0f,
+            x + content.right + if (last) right else 0f,
             y + descent.roundToInt() + padding.bottom.resolve(width) + border.bottom.effectiveWidth,
         )
     }

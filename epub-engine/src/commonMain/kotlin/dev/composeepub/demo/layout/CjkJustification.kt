@@ -80,6 +80,7 @@ internal class CjkJustification(
         val slack = width - measured.offsetX - line.rect.width
         if (!slack.isFinite() || slack <= .01f) return measured
         val input = line.textLayout.layoutInput
+        if (input.text.hasStringAnnotations(INLINE_INSET, line.layoutStart, line.layoutEnd)) return measured
         val text = line.originalDisplayText ?: input.text.subSequence(line.layoutStart, line.layoutEnd)
         if (text.text.indices.count { index -> checkCancellation(); text.text.justifyCodePointAt(index).isProseHan() } < 12) return measured
         val locked = line.spacing?.lockedGaps.orEmpty()

@@ -75,7 +75,7 @@ internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boo
         display != CssDisplay.ListItem && display != CssDisplay.Table && display != CssDisplay.Flex
 
 /** 仅在本次章节构流内复用。键包含实际字串、跨度和字体，禁止用字号推测回退字体范围。 */
-internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f) {
+internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f, val projectRuns: Boolean = false) {
     private data class Key(val text: AnnotatedString, val style: TextStyle, val direction: LayoutDirection,
                            val familyProbe: Boolean = false)
     private data class LineMetrics(
@@ -163,15 +163,16 @@ internal class TextLineMetrics(
     private val strutSample by lazy { AnnotatedString(fontSample(baseFont, text.text)) }
     private class Strut(val extents: FontExtents, val baseline: LinePaintBaseline?)
 
+    private val strutFont by lazy { natural(strutSample) }
     private val strut by lazy {
         val sample = strutSample
-        val font = natural(sample)
+        val font = strutFont
         val extents = leading(sample, css.lineHeight, font)
         val baseline = css.lineHeight?.let { LinePaintBaseline(it, font.ascent, font.descent, extents.ascent.roundToInt()) }
         Strut(extents, baseline)
     }
     private val mixedStrut by lazy {
-        natural(strutSample).inlineHeight(checkNotNull(css.lineHeight), metrics.devicePixelRatio)
+        strutFont.inlineHeight(checkNotNull(css.lineHeight), metrics.devicePixelRatio)
     }
     private val familyStrut by lazy {
         natural(strutSample, familyProbe = true).inlineHeight(checkNotNull(css.lineHeight), 1f)
@@ -211,13 +212,14 @@ internal class TextLineMetrics(
         val base = when (mix) {
             MetricMix.Size -> mixedStrut
             MetricMix.Family -> familyStrut
-            null -> strut.extents
+            MetricMix.NativeFamily, null -> strut.extents
         }
         var used = base
         var shifted: FontExtents? = null
         var content = FontExtents(0f, 0f)
         val lineText = if (trimTextEdges && !hasRuby) sourceText(start, end) else null
-        var canTrim = lineText?.text?.any { it != '\uFFFC' && !it.isWhitespace() } == true
+        var canTrim = lineText != null && !lineText.hasStringAnnotations(INLINE_INSET, 0, lineText.length) &&
+            lineText.text.any { it != '\uFFFC' && !it.isWhitespace() }
         for (run in runs) {
             val from = maxOf(start, run.start)
             val until = minOf(end, run.end)
@@ -237,6 +239,8 @@ internal class TextLineMetrics(
         }
         // normal 需要合并回退字体的上下沿。显式行高已由段落和各个跨度提供。
         val baseHeight = when {
+            // 同字号换族先合并真实基线两侧的范围，再按整行取整并恢复接近的 CSS 小数行高。
+            mix == MetricMix.NativeFamily -> used.height(css.lineHeight)
             mixed -> used.ascent + used.descent
             hasInlineBox && css.lineHeight == null -> maxOf(used.height(null), natural(inlineText(start, end)).height(null))
             else -> used.height(css.lineHeight)
@@ -277,7 +281,7 @@ internal class TextLineMetrics(
         )
     }
 
-    private enum class MetricMix { Size, Family }
+    private enum class MetricMix { Size, Family, NativeFamily }
 
     private fun metricMix(runs: List<AnnotatedString.Range<InlineStyle>>, start: Int, end: Int): MetricMix? {
         if (css.lineHeight == null || css.writingMode != CssWritingMode.HorizontalTb) return null
@@ -288,19 +292,25 @@ internal class TextLineMetrics(
             val item = run.item
             if (run.start >= end || run.end <= start || item.isImage || item.lineHeight == null) continue
             if (item.computedFontSize != css.fontSize || item.lineHeight != css.lineHeight) return MetricMix.Size
-            val declared = item.spacingCss ?: continue
-            val family = item.span.fontFamily ?: continue
-            if (family != baseFont.fontFamily && declared.fontFamilies != css.fontFamilies) mix = MetricMix.Family
+            if (item.changesFamily()) mix = MetricMix.Family
         }
+        if (mix == MetricMix.Family && metrics.projectRuns && !strutFont.shaped) return MetricMix.NativeFamily
         return mix
     }
 
-    /** 显式行高使用首选字体，回退字形的真实范围仍用于内容边界和裁边。 */
+    private fun InlineStyle.changesFamily(): Boolean = span.fontFamily != null && span.fontFamily != baseFont.fontFamily &&
+        spacingCss != null && spacingCss.fontFamilies != css.fontFamilies
+
+    /** 同一行按字号和实际使用的字族选择基线度量。 */
     private fun runBox(
         item: InlineStyle, fragment: AnnotatedString, raw: FontExtents, base: FontExtents, mix: MetricMix?,
     ): FontExtents {
         if (css.lineHeight != null && item.spacingCss?.sameLineFont(css) == true) return base
-        if (mix == null || item.lineHeight == null) return leading(fragment, item.lineHeight, raw)
+        if (mix == null || mix == MetricMix.NativeFamily || item.lineHeight == null) return leading(fragment, item.lineHeight, raw)
+        // 同行有其他字号时，换族的正文仍按实际字形度量，避免用首选字体的拉丁字母代替回退汉字。
+        if (mix == MetricMix.Size && metrics.projectRuns && item.computedFontSize == css.fontSize && item.changesFamily()) {
+            return raw.inlineHeight(item.lineHeight, metrics.devicePixelRatio)
+        }
         val font = if (item.baselineOffset == 0f) item.span else item.span.copy(baselineShift = null)
         // 同字号换族时，两个字体各自按 CSS 像素分配行距，再合并基线两侧的最大值。
         val familyProbe = mix == MetricMix.Family

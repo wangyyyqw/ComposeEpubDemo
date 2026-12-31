@@ -24,6 +24,8 @@ import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.superscriptShift
 import kotlin.jvm.JvmOverloads
 
+internal const val INLINE_INSET = "inline-inset"
+
 /** 只在行内构流期间保留祖先。每层相对父级计算一次偏移，文字和替换盒共享累计值。 */
 internal class InlineScope(
     private val node: StyledElement,
@@ -268,6 +270,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     private var previousLayoutStyle: InlineStyle? = null
     private var previousSourceCharacter = false
     private val spacingExtras = mutableMapOf<Int, Float>()
+    private var textInsets: MutableMap<Int, Float>? = null
     private val sourceText = StringBuilder()
     private val spans = mutableListOf<AnnotatedString.Range<InlineStyle>>()
     private val sourceRuns = mutableListOf<SourceRun>()
@@ -304,6 +307,19 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
     }
 
     fun openInlineMark() = emitSpace()
+
+    fun openTextInset(): Int {
+        emitSpace()
+        return text.length
+    }
+
+    // 按元素的真实起止位置累加，不随内层样式、字体回退或换行重复占宽。
+    fun closeTextInset(start: Int, before: Float, after: Float) {
+        if (text.length <= start) return
+        val widths = textInsets ?: mutableMapOf<Int, Float>().also { textInsets = it }
+        if (before > 0f) widths[start] = (widths[start] ?: 0f) + before
+        if (after > 0f) widths[text.lastIndex] = (widths[text.lastIndex] ?: 0f) + after
+    }
 
     /** 盒内尾空白不流向盒外；盒后空白拥有独立的原文与 DOM 来源。 */
     fun endInlineBox() {
@@ -431,6 +447,36 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         append('\uFFFC', style.copy(isImage = true), null, 0, 0)
     }
 
+    private fun addSpacing(
+        builder: AnnotatedString.Builder, finishedSpans: List<AnnotatedString.Range<InlineStyle>>, autospaceAllowed: Boolean,
+    ) {
+        val extras = when {
+            !autospaceAllowed && textInsets == null -> return
+            !autospaceAllowed -> mutableMapOf()
+            textInsets == null -> spacingExtras
+            else -> spacingExtras.toMutableMap()
+        }
+        // 首尾可能落在同一字簇。只调整字距，保留布局串和原文之间的映射。
+        val ends = textInsets?.let { widths ->
+            val boundaries = justifyGraphemeBoundaries(text.toString()) {}
+            val limits = mutableMapOf<Int, Int>()
+            for ((index, extra) in widths) {
+                val found = boundaries.binarySearch(index)
+                val from = if (found < 0) -found - 2 else found
+                val start = boundaries[from]
+                limits[start] = boundaries[from + 1]
+                extras[start] = (extras[start] ?: 0f) + extra
+            }
+            for ((start, end) in limits) builder.addStringAnnotation(INLINE_INSET, "", start, end)
+            limits
+        }
+        for ((offset, extra) in extras) {
+            val base = finishedSpans.lastOrNull { offset >= it.start && offset < it.end }?.item?.span ?: SpanStyle()
+            val current = base.letterSpacing.takeIf { it.isSp }?.value ?: 0f
+            builder.addStyle(base.copy(letterSpacing = (current + extra).sp), offset, ends?.get(offset) ?: (offset + 1))
+        }
+    }
+
     fun finish(preserveObjectSources: Boolean = false): InlineParagraph {
         closeSpan()
         closePaint()
@@ -439,11 +485,7 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
             AnnotatedString.Range(it.item.copy(autospace = false, autospaceSpacing = 0f), it.start, it.end)
         }
         val builder = AnnotatedString.Builder(AnnotatedString(text.toString(), finishedSpans.map { AnnotatedString.Range(it.item.span, it.start, it.end) }))
-        for ((offset, extra) in if (autospaceAllowed) spacingExtras else emptyMap()) {
-            val base = finishedSpans.lastOrNull { offset >= it.start && offset < it.end }?.item?.span ?: SpanStyle()
-            val current = base.letterSpacing.takeIf { it.isSp }?.value ?: 0f
-            builder.addStyle(base.copy(letterSpacing = (current + extra).sp), offset, offset + 1)
-        }
+        addSpacing(builder, finishedSpans, autospaceAllowed)
         for (range in paintSpans) builder.addReaderPaint(range.item, range.start, range.end)
         if (!verticalParagraph) builder.addCssDecorations(finishedSpans)
         for (range in finishedSpans) builder.addTextShadowLayers(range.item.spacingCss, range.start, range.end)

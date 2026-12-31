@@ -205,6 +205,38 @@ class TextTransformPublicationTest {
         assertSource(f)
     }
 
+    @Test
+    fun 等宽代码首尾留白参与断行且底色不含外边距() {
+        val body = "<p>AA<code>../</code>BB</p>"
+        val plain = fixture(body).pages.single().lines.single().rect.width
+        val code = fixture("<p><code>../</code></p>").pages.single().lines.single().rect.width
+        val css = "code{padding:0 7px;margin:0 3px;background:#ccc}"
+        val f = fixture(body, css)
+        val page = f.pages.single()
+        assertEquals(plain + 20f, page.lines.single().rect.width, .05f)
+        assertEquals(code + 14f, page.backgrounds.single().rect.width, .05f)
+        assertSource(f)
+        val narrow = fixture(body, css, width = plain.toInt() + 1)
+        assertTrue(narrow.pages.single().lines.size > 1)
+        assertEquals("AA../BB", visible(narrow.pages.single().lines))
+        assertSource(narrow)
+        val standalone = fixture("<p><code>../</code></p>", css)
+        assertEquals("../", visible(standalone.pages.single().lines))
+        assertSource(standalone)
+    }
+
+    @Test
+    fun 嵌套行内留白跨行只在各自首尾计入一次() {
+        val text = "x".repeat(35)
+        val plain = fixture("<p>$text</p>", width = 800).pages.single().lines.single().rect.width
+        val f = fixture("<p><span><span>$text</span></span></p>", "span{padding:0 9px 0 3px}", width = 105)
+        val lines = f.pages.single().lines
+        assertTrue(lines.size > 2)
+        assertEquals(text, visible(lines))
+        assertEquals(plain + 24f, lines.sumOf { it.rect.width.toDouble() }.toFloat(), .1f)
+        assertSource(f)
+    }
+
     private data class Fixture(val chapter: EpubChapter, val styled: StyledElement, val pages: List<ReaderPage>) {
         val source get() = pages.joinToString("") { it.sourceText }
     }

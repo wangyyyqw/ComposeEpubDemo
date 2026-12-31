@@ -77,7 +77,7 @@ internal class ParagraphLayout(
     private val fontFamilies = mutableMapOf<Pair<List<String>, Float>, FontFamily>()
     private val emphasisMarks = mutableMapOf<EmphasisMarkKey, ReaderEmphasisMark>()
     private val metricSamples = mutableMapOf<MetricFontKey, String>()
-    private val metricsCache = ChapterTextMetrics(devicePixelRatio)
+    private val metricsCache = ChapterTextMetrics(devicePixelRatio, projectRuns)
     private val punctuationWidths = linkedMapOf<Pair<String, TextStyle>, Float>()
     private var lineMeasurer: TextMeasurer? = null
     private val justification = CjkJustification(measurer, checkCancellation)

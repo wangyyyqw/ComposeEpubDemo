@@ -1230,7 +1230,10 @@ private class ChapterFlow(
                         }
                     }
                 }
+                // 无边框的行内代码随正文折行，单字或独占一段时也保留文字来源。
                 rubyDepth == 0 && block.style.writingMode == CssWritingMode.HorizontalTb &&
+                    !(layoutContract == ChapterLayoutContract.FrozenPublication && node.tag == "code" &&
+                        style.border.horizontal + style.border.vertical == 0f) &&
                     (current.background?.css === style && node.isSpacedGrapheme(box.width, checkCancellation) ||
                         inlineDepth == 0 && node.isInlineTextLabel(block, box.width)) -> {
                     val outer = inline()
@@ -1305,7 +1308,17 @@ private class ChapterFlow(
         }
 
         private suspend fun visitChildren(node: StyledElement, background: UInt?, inlineDepth: Int) {
+            val style = node.style
+            val horizontal = layoutContract == ChapterLayoutContract.FrozenPublication &&
+                block.style.writingMode == CssWritingMode.HorizontalTb && style.display == CssDisplay.Inline
+            val before = if (horizontal) maxOf(0f, style.margin.left.resolve(box.width)) +
+                style.padding.left.resolve(box.width) + style.border.left.effectiveWidth else 0f
+            val after = if (horizontal) maxOf(0f, style.margin.right.resolve(box.width)) +
+                style.padding.right.resolve(box.width) + style.border.right.effectiveWidth else 0f
+            val owner = if (before > 0f || after > 0f) inline() else null
+            val start = owner?.openTextInset()
             node.children.forEach { child -> visit(child, node, background, inlineDepth + 1) }
+            if (start != null && owner === content) owner.closeTextInset(start, before, after)
         }
 
         // 只合并绘制样式；CSS 计算值仍保留每个元素自己发起的装饰，none 不撤销祖先的线。
