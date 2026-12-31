@@ -27,6 +27,20 @@ class GradientCssTest {
     }
 
     @Test
+    fun 混合长度色标在复制和比较时保留原计算式() {
+        fun gradient(stop: String) = assertNotNull(styled(
+            ".box{background-image:linear-gradient(red $stop,blue)}",
+        ).find("div").style.backgroundGradient as? CssLinearGradient)
+        val first = gradient("calc(50% - 10px)")
+        assertEquals(first, first.copy(stops = first.stops.toList()))
+        assertEquals(first, gradient("calc(50% - 10px)"))
+        assertEquals(3, setOf(first, gradient("calc(50% - 20px)"), gradient("0px")).size)
+        val explicit = first.stops.toMutableList()
+        explicit[0] = explicit[0].copy(position = .25f)
+        assertEquals(gradient("25%"), first.copy(stops = explicit))
+    }
+
+    @Test
     fun 渐变识别颜色函数边界且无效色标不覆盖已有声明() {
         val css = ".box {background-image: linear-gradient(rgb(1,2,3)40%,yellow);"
         for (bad in listOf("red,wrong,blue", "10% red,blue", "red 0 20% 80%,blue", "red 10% blue,teal", "red,blue 20 30")) {

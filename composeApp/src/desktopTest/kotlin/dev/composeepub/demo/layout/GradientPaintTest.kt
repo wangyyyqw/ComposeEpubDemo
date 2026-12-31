@@ -253,6 +253,31 @@ class GradientPaintTest {
     }
 
     @Test
+    fun 色标和中点按渐变线或单个瓦片的实际尺寸计算() {
+        fun sample(value: String, x: Int) = Color(paint(pages(
+            ".box{height:160px;color:red;background:$value}",
+        ).single()).getRGB(x, 80))
+        val edge = "calc(50% - 10px)"
+        val split = "linear-gradient(90deg,currentColor 0 $edge,blue $edge)"
+        for (width in listOf(80, 120, 240)) {
+            val tiled = "$split 0 0 / ${width}px 100% repeat-x"
+            assertEquals(Color.Red, sample(tiled, width / 2 - 11))
+            assertEquals(Color.Blue, sample(tiled, width / 2 - 10))
+        }
+        val hint = "linear-gradient(90deg,red,min(30%, 60px),blue)"
+        assertEquals(.5f, sample(hint, 60).red, .015f)
+        val mixed = "linear-gradient(90deg,red 0 calc(25% - 10px),calc(50% + 5px),blue calc(75% + 10px) 100%)"
+        assertEquals(Color.Red, sample(mixed, 49))
+        assertEquals(.5f, sample(mixed, 125).red, .015f)
+        assertEquals(Color.Blue, sample(mixed, 190))
+        val ring = "radial-gradient(circle 100px at left center,red $edge,blue $edge)"
+        assertEquals(Color.Red, sample(ring, 39))
+        assertEquals(Color.Blue, sample(ring, 40))
+        val dial = "conic-gradient(red 0 calc(100% / 4),blue calc(100% / 4))"
+        assertEquals(Color.Blue, sample(dial, 180))
+    }
+
+    @Test
     fun 渐变空间和提示改变中间色且不改变两端() {
         fun sample(value: String, x: Int = 119) = Color(paint(pages(".box{height:160px;background:$value}").single()).getRGB(x, 80))
         fun near(expected: Color, actual: Color) {

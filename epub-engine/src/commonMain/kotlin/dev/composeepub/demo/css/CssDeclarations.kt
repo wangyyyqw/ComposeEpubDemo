@@ -1156,10 +1156,11 @@ private fun parseGradient(value: String): CssGradient? {
     return radialGradient(prelude, stops, repeating)
 }
 
-/** 颜色与双位置在同一次解析中写入。仅为提示、超域色和 currentColor 记录附加位置。 */
+/** 颜色与双位置在同一次解析中写入。混合长度和提示等到渐变线确定后再求值。 */
 private class GradientStopParser(val angular: Boolean, count: Int) {
     private val stops = ArrayList<CssGradientStop>(count)
     private var hints: MutableMap<Int, CssGradientStop>? = null
+    private var calculations: MutableMap<Int, CssCalculation>? = null
     private var wide: MutableMap<Int, InkColor>? = null
     private var modern = false
     private var current: MutableList<Int>? = null
@@ -1192,8 +1193,8 @@ private class GradientStopParser(val angular: Boolean, count: Int) {
             CssKeyword.CurrentColor -> 0xFF000000u
             else -> return false
         }
-        val first = if (words.size == 1) CssGradientStop(color) else gradientStop(color, words[1], angular) ?: return false
-        val second = if (words.size < 3) null else gradientStop(color, words[2], angular) ?: return false
+        val first = if (words.size == 1) CssGradientStop(color) else gradientStop(color, words[1]) ?: return false
+        val second = if (words.size < 3) null else gradientStop(color, words[2], offset = 1) ?: return false
         if (value == CssKeyword.CurrentColor) {
             val indices = current ?: mutableListOf<Int>().also { current = it }
             indices.add(stops.size)
@@ -1212,6 +1213,27 @@ private class GradientStopParser(val angular: Boolean, count: Int) {
         return true
     }
 
+    private fun gradientStop(color: UInt, token: String, offset: Int = 0): CssGradientStop? {
+        if (angular && !token.endsWith('%')) {
+            val text = token.lowercase()
+            if (!text.startsCssMath()) {
+                val degrees = gradientAngle(text) ?: return null
+                return CssGradientStop(color, position = degrees / 360f)
+            }
+        }
+        val measure = cssMeasure(token) ?: return null
+        if (measure.unit == CssUnit.Percent) return CssGradientStop(color, position = measure.value / 100f)
+        val length = measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT)
+        if (measure.calculation?.hasLength == false && measure.calculation.hasPercent) {
+            return CssGradientStop(color, position = length.resolve(1f))
+        }
+        if (angular) return null
+        val expression = length.calculation ?: return CssGradientStop(color, positionPx = length.value)
+        val map = calculations ?: mutableMapOf<Int, CssCalculation>().also { calculations = it }
+        map[stops.size + hints.orEmpty().size + offset] = expression
+        return CssGradientStop(color)
+    }
+
     private fun CssGradientStop.after(first: CssGradientStop): CssGradientStop = when {
         first.position != null && position != null && position < first.position -> first
         first.positionPx != null && positionPx != null && positionPx < first.positionPx -> first
@@ -1223,31 +1245,21 @@ private class GradientStopParser(val angular: Boolean, count: Int) {
             val part = parts[index]
             if (addColor(part)) continue
             if (stops.isEmpty() || index == parts.lastIndex) return null
-            val hint = gradientStop(0u, part, angular) ?: return null
+            val hint = gradientStop(0u, part) ?: return null
             val positions = hints ?: mutableMapOf<Int, CssGradientStop>().also { hints = it }
             if (positions.put(stops.size, hint) != null) return null
         }
         if (stops.isEmpty()) return null
         val mode = interpolation ?: if (modern) GradientMix.Oklab else GradientMix.Srgb
-        if (mode == GradientMix.Srgb && hints == null && wide == null && current == null) return stops
+        if (mode == GradientMix.Srgb && hints == null && calculations == null && wide == null && current == null) return stops
         val references = current?.let { CurrentColorStops(it, interpolation == null) }
-        return InterpolatedStops(stops, mode, hints.orEmpty(), wide.orEmpty(), references)
+        val positions = GradientPositions(hints.orEmpty(), calculations.orEmpty())
+        return InterpolatedStops(stops, mode, positions, wide.orEmpty(), references)
     }
 }
 
 private fun gradientAngle(token: String): Float? =
     cssAngleDegrees(token)?.takeIf { it == 0f || token.last().isLetter() }
-
-private fun gradientStop(color: UInt, token: String, angular: Boolean): CssGradientStop? {
-    if (angular && !token.endsWith('%')) {
-        val degrees = gradientAngle(token.lowercase()) ?: return null
-        return CssGradientStop(color, position = degrees / 360f)
-    }
-    val measure = cssMeasure(token) ?: return null
-    if (measure.unit == CssUnit.Percent) return CssGradientStop(color, position = measure.value / 100f)
-    val px = measure.length(GRADIENT_ROOT_FONT, GRADIENT_ROOT_FONT).value
-    return CssGradientStop(color, positionPx = px)
-}
 
 private fun linearGradient(prelude: String, stops: List<CssGradientStop>, repeating: Boolean): CssLinearGradient? {
     if (prelude.isEmpty()) return CssLinearGradient(180f, stops, repeating)

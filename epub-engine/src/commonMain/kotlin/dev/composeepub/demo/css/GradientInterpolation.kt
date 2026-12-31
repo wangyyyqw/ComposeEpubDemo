@@ -41,13 +41,13 @@ internal fun List<CssGradientStop>.stopDistances(extent: Float): FloatArray {
 internal fun List<CssGradientStop>.sameStops(other: List<CssGradientStop>): Boolean {
     if (this === other) return true
     if (this !is InterpolatedStops) return other !is InterpolatedStops && this == other
-    return other is InterpolatedStops && space == other.space && hints == other.hints &&
+    return other is InterpolatedStops && space == other.space && positions == other.positions &&
         wide == other.wide && current == other.current && this == other
 }
 
 internal fun List<CssGradientStop>.gradientHash(): Int {
     if (this !is InterpolatedStops) return hashCode()
-    val hash = ((hashCode() * 31 + space.hashCode()) * 31 + hints.hashCode()) * 31 + wide.hashCode()
+    val hash = ((hashCode() * 31 + space.hashCode()) * 31 + positions.hashCode()) * 31 + wide.hashCode()
     return if (current == null) hash else hash * 31 + current.hashCode()
 }
 
@@ -64,31 +64,67 @@ internal fun CssGradient.resolveCurrentColor(color: UInt?, modern: CssModernColo
         raw.wide.toMutableMap().also { colors -> for (i in refs.indices) colors[i] = ink }
     } ?: raw.wide
     val space = if (refs.autoSpace && modern != null) GradientMix.Oklab else raw.space
-    val result = if (space == GradientMix.Srgb && raw.hints.isEmpty() && wide.isEmpty()) resolved
-        else InterpolatedStops(resolved, space, raw.hints, wide)
+    val result = if (space == GradientMix.Srgb && raw.positions.isEmpty && wide.isEmpty()) resolved
+        else InterpolatedStops(resolved, space, raw.positions, wide)
     return withStops(result)
 }
 
 /** 复制时沿用插值方式。数量变化后，旧提示和超域颜色的下标不再对应新色标。 */
 internal fun List<CssGradientStop>.withMixOf(source: List<CssGradientStop>): List<CssGradientStop> {
     if (source !is InterpolatedStops || this is InterpolatedStops || source.current != null) return this
-    if (size != source.size) return InterpolatedStops(this, source.space, emptyMap(), emptyMap())
+    if (size != source.size) return InterpolatedStops(this, source.space, GradientPositions(), emptyMap())
     val retained = source.wide.filterKeys { this[it].color == source[it].color }
-    return InterpolatedStops(this, source.space, source.hints, retained)
+    val positions = source.positions.forCopy(this)
+    return if (source.space == GradientMix.Srgb && positions.isEmpty && retained.isEmpty()) this
+        else InterpolatedStops(this, source.space, positions, retained)
+}
+
+/** 提示记录在下一色标之前。计算式按含提示的原始顺序编号，双位置色标各占一个位置。 */
+internal data class GradientPositions(
+    val hints: Map<Int, CssGradientStop> = emptyMap(),
+    val calculations: Map<Int, CssCalculation> = emptyMap(),
+) {
+    val isEmpty get() = hints.isEmpty() && calculations.isEmpty()
+
+    fun forCopy(stops: List<CssGradientStop>): GradientPositions {
+        if (calculations.isEmpty()) return this
+        val retained = calculations.toMutableMap()
+        var index = 0
+        for (i in stops.indices) {
+            if (i in hints) index++
+            if (stops[i].position != null || stops[i].positionPx != null) retained.remove(index)
+            index++
+        }
+        return copy(calculations = retained)
+    }
+
+    fun distances(stops: List<CssGradientStop>, extent: Float): FloatArray {
+        if (isEmpty) return stops.stopDistances(extent)
+        val entries = ArrayList<CssGradientStop>(stops.size + hints.size)
+        for (i in stops.indices) {
+            hints[i]?.let { entries.add(it) }
+            entries.add(stops[i])
+        }
+        for ((index, calculation) in calculations) {
+            entries[index] = entries[index].copy(positionPx = calculation.resolve(extent))
+        }
+        return entries.stopDistances(extent)
+    }
 }
 
 /** 提示以下一个作者色标的下标为键。纯相对位置只需首次绘制时取样，混合长度依实际渐变线解析。 */
 internal class InterpolatedStops(
     private val source: List<CssGradientStop>,
     val space: GradientMix,
-    val hints: Map<Int, CssGradientStop>,
+    val positions: GradientPositions,
     val wide: Map<Int, Color>,
     val current: CurrentColorStops? = null,
 ) : AbstractList<CssGradientStop>() {
     override val size: Int get() = source.size
     override fun get(index: Int): CssGradientStop = source[index]
 
-    private val relative = none { it.positionPx != null } && hints.values.none { it.positionPx != null }
+    private val relative = positions.calculations.isEmpty() && none { it.positionPx != null } &&
+        positions.hints.values.none { it.positionPx != null }
     private class Sampled(val extent: Float, val stops: List<CssGradientStop>)
 
     @Volatile
@@ -101,20 +137,14 @@ internal class InterpolatedStops(
     }
 
     private fun expand(extent: Float): List<CssGradientStop> {
-        val entries = if (hints.isEmpty()) source else buildList {
-            for (i in source.indices) {
-                hints[i]?.let { add(it) }
-                add(source[i])
-            }
-        }
-        val distances = entries.stopDistances(extent)
+        val distances = positions.distances(source, extent)
         val scale = if (extent == 0f) 1f else extent
         val result = ArrayList<CssGradientStop>(size)
         var index = 0
         var start = distances[0] / scale
         result.add(CssGradientStop(first().color, start))
         for (i in 1 until size) {
-            val hint = if (i in hints) distances[++index] / scale else null
+            val hint = if (i in positions.hints) distances[++index] / scale else null
             val end = distances[++index] / scale
             if (end > start && result.size < MAX_SAMPLED_STOPS) {
                 val midpoint = if (hint == null) .5f else (hint - start) / (end - start)
