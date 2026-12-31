@@ -1044,6 +1044,9 @@ private fun ReaderPage.hasOpaqueFloatBase(slice: ReaderTextSlice): Boolean {
     }
 }
 
+private fun ReaderTextSlice.hasIndependentDecorations(paint: ReaderPagePaint?): Boolean =
+    layout.lineCount == 1 && tableSources.isEmpty() && paint?.underlines?.get(layout)?.any { it.cssLine != null } == true
+
 private fun DrawScope.drawReaderTextSlice(
     step: ReaderPaintStep.Text, viewportWidth: Int, paint: ReaderPagePaint?, inkBlend: BlendMode,
 ) {
@@ -1051,13 +1054,15 @@ private fun DrawScope.drawReaderTextSlice(
     val clipped = step.clip != ReaderPaintStep.TextClip.None
     if (clipped) {
         val clipBandOnly = step.clip == ReaderPaintStep.TextClip.Band
+        // 单独塑形的一行不含邻页文字。装饰线可伸出行带，外层仍按作者裁剪与纸面边界限制。
+        val extend = slice.hasIndependentDecorations(paint)
         // 旋转超大裁剪矩形会丢失行带精度。横向覆盖布局和视口，并为移回页内的墨迹留出余量。
         clipRect(
             left = if (clipBandOnly || slice.marginEdges.left) minOf(0f, slice.origin.x) - viewportWidth else 0f,
-            top = slice.top,
+            top = if (extend) minOf(0f, slice.top) else slice.top,
             right = if (clipBandOnly || slice.marginEdges.right) maxOf(viewportWidth.toFloat(), slice.origin.x + slice.layout.size.width) + viewportWidth
                 else viewportWidth.toFloat(),
-            bottom = slice.bottom,
+            bottom = if (extend) maxOf(size.height, slice.bottom) else slice.bottom,
         ) {
             drawReaderTextInk(slice, paint, inkBlend, clipped, step.opaqueBase)
         }
@@ -1087,19 +1092,28 @@ internal fun DrawScope.drawReaderTextInk(
     val blend = if (opaqueBase) BlendMode.SrcAtop else inkBlend
     val shadows = if (paint == null) layout.textShadowPaint() else paint.shadows[slice.layout]
     val strokes = paint?.underlines?.get(slice.layout)
+    val extend = clipped && slice.hasIndependentDecorations(paint)
     fun drawStrokes(behind: Boolean) {
         strokes?.forEach {
             if (it.behindText != behind) return@forEach
             val rect = it.paintRect(origin, density)
-            if (!clipped || (rect.top < slice.bottom && rect.bottom > slice.top)) {
+            if (!clipped || extend || (rect.top < slice.bottom && rect.bottom > slice.top)) {
                 drawCssDecoration(rect, it, inkBlend)
             }
         }
     }
-    val foreground = shadows?.drawShadows(this, origin, blend) ?: layout
+    // 仅放开装饰线，阴影和字形仍按原来的行带绘制。
+    var foreground = layout
+    if (shadows != null) clipGlyphs(slice, extend) { foreground = shadows.drawShadows(this, origin, blend) }
     drawStrokes(true)
-    withTextStyleCache { drawText(foreground, topLeft = origin, blendMode = blend) }
+    clipGlyphs(slice, extend) { withTextStyleCache { drawText(foreground, topLeft = origin, blendMode = blend) } }
     drawStrokes(false)
+}
+
+private inline fun DrawScope.clipGlyphs(slice: ReaderTextSlice, extend: Boolean, draw: DrawScope.() -> Unit) {
+    if (!extend) return draw()
+    clipRect(minOf(0f, slice.origin.x) - size.width, slice.top,
+        maxOf(size.width, slice.origin.x + slice.layout.size.width) + size.width, slice.bottom, block = draw)
 }
 
 private fun DrawScope.drawReaderLineDecorations(

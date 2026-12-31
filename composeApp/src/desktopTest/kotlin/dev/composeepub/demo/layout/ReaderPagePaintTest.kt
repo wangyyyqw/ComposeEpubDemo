@@ -1,14 +1,24 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import dev.composeepub.demo.css.CssTextDecorationLine
+import dev.composeepub.demo.css.CssTextDecorationStyle
 import dev.composeepub.demo.css.styleChapter
 import dev.composeepub.demo.epub.EpubChapter
 import dev.composeepub.demo.epub.EpubElement
@@ -598,6 +608,46 @@ class ReaderPagePaintTest {
         assertEquals(listOf(3f, 5f), lines.map { it.rect.height })
         assertTrue(lines.all { it.color == Color.Red && it.style.name == "Wavy" })
         assertTrue(pixels(paint(page, prepared), Color.Red) > 0)
+    }
+
+    @Test
+    fun 独立文字行的双线允许越过行底且仍服从作者裁剪() {
+        fun rows(overflow: String): List<Int> {
+            val page = pages(chapter("p{overflow:$overflow;line-height:24px;height:24px}",
+                paragraph(span("text-decoration:underline double red 2px;text-underline-offset:12px", "ABCD")))).single()
+            val image = paint(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black)))
+            return (0 until image.height).filter { y -> image.getRGB(5, y) == Color.Red.toArgb() }
+        }
+        val visible = rows("visible")
+        assertEquals(4, visible.size)
+        assertTrue(visible.first() >= 24)
+        assertTrue(rows("hidden").isEmpty())
+    }
+
+    @Test
+    fun 细点线的线段与空隙等长() {
+        val page = pages(chapter("", paragraph(span("text-decoration:underline dotted red 1px", "ABCDEFG")))).single()
+        val image = paint(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black)))
+        val red = (0 until 60).filter { x -> (0 until 32).any { y -> image.getRGB(x, y) == Color.Red.toArgb() } }
+        assertEquals((0 until 60 step 2).toList(), red)
+    }
+
+    @Test
+    fun 三倍屏的粗点与虚线按设备线宽分配完整两端() {
+        fun segments(style: CssTextDecorationStyle): Int {
+            val image = ImageBitmap(300, 12)
+            val rect = Rect(0f, 1f, 100f, 3f)
+            val line = ReaderUnderline(0, 5, rect, Color.Red, style, CssTextDecorationLine.Underline)
+            CanvasDrawScope().draw(Density(3f), LayoutDirection.Ltr, Canvas(image), Size(300f, 12f)) {
+                scale(density, pivot = Offset.Zero) { drawCssDecoration(rect, line, BlendMode.SrcOver) }
+            }
+            val pixels = image.toPixelMap()
+            fun ink(x: Int) = pixels[x, 6].alpha > .5f
+            assertTrue(ink(0) && ink(299))
+            return (0 until 300).count { ink(it) && (it == 0 || !ink(it - 1)) }
+        }
+        assertEquals(26, segments(CssTextDecorationStyle.Dotted))
+        assertEquals(17, segments(CssTextDecorationStyle.Dashed))
     }
 
     @Test

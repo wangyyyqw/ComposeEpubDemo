@@ -136,10 +136,10 @@ internal fun DrawScope.drawBoxOutline(background: ReaderBackground, prepared: Bo
     else clipRect(clip.left, clip.top, clip.right, clip.bottom) { drawOutlineStroke(background, prepared) }
 }
 
-internal fun CssBorderSide.dashIntervals(density: Float = 1f): FloatArray {
-    val width = effectiveWidth
-    return if (width * density < 3f) floatArrayOf(width * 3f, width * 2f) else floatArrayOf(width * 2f, width)
-}
+internal fun CssBorderSide.dashIntervals(density: Float = 1f): FloatArray = dashIntervals(effectiveWidth, density)
+
+internal fun dashIntervals(width: Float, density: Float): FloatArray =
+    if (width * density < 3f) floatArrayOf(width * 3f, width * 2f) else floatArrayOf(width * 2f, width)
 
 /** 闭合边框均分最接近的整周期，轮廓与跨页片段保留原有整周期数。 */
 internal fun Path.closedPeriod(period: Float, nearest: Boolean = true): Float {

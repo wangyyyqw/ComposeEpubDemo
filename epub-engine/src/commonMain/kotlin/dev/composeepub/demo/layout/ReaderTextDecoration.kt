@@ -167,7 +167,6 @@ internal fun ReaderUnderline.paintRect(origin: Offset, density: Float): Rect {
 internal fun DrawScope.drawCssDecoration(rect: Rect, line: ReaderUnderline, blend: BlendMode) {
     if (line.cssLine == null) return drawReaderDecoration(rect, line.color, blend)
     val width = rect.height
-    val center = rect.center.y
     when (line.style) {
         CssTextDecorationStyle.Solid -> drawRect(line.color, rect.topLeft, rect.size, blendMode = blend)
         CssTextDecorationStyle.Double -> {
@@ -180,13 +179,28 @@ internal fun DrawScope.drawCssDecoration(rect: Rect, line: ReaderUnderline, blen
             }
             drawRect(line.color, rect.topLeft + Offset(0f, shift / density), rect.size, blendMode = blend)
         }
-        CssTextDecorationStyle.Dashed, CssTextDecorationStyle.Dotted -> {
-            val dash = if (line.style == CssTextDecorationStyle.Dashed) width * 3 else width
-            drawLine(line.color, Offset(rect.left, center), Offset(rect.right, center), width,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, width * 2)), blendMode = blend)
-        }
+        CssTextDecorationStyle.Dashed, CssTextDecorationStyle.Dotted -> drawPatternDecoration(rect, line, blend)
         CssTextDecorationStyle.Wavy -> drawWavyDecoration(rect, line, blend)
     }
+}
+
+private fun DrawScope.drawPatternDecoration(rect: Rect, line: ReaderUnderline, blend: BlendMode) {
+    val width = line.deviceThickness(density) / density
+    val dotted = line.style == CssTextDecorationStyle.Dotted
+    val intervals = if (dotted) floatArrayOf(width, width) else dashIntervals(width, density)
+    val distance = rect.width - intervals[0]
+    val gaps = (distance / (intervals[0] + intervals[1])).roundToInt()
+    // 细点保持等长的实段与空隙。粗点使用圆形，两端各放一枚，余量按间隙平分。
+    if (dotted && width * density > 3f && gaps > 0) {
+        val path = Path().apply {
+            moveTo(rect.left + width / 2f, rect.center.y)
+            lineTo(rect.right, rect.center.y)
+        }
+        return drawRoundDots(path, width, line.color, blend, distance / gaps)
+    }
+    if (!dotted && gaps > 0) intervals[1] = distance / gaps - intervals[0]
+    val effect = if (intervals[1] > 0f && (dotted || gaps > 0)) PathEffect.dashPathEffect(intervals) else null
+    drawLine(line.color, rect.centerLeft, rect.centerRight, width, pathEffect = effect, blendMode = blend)
 }
 
 private fun DrawScope.drawWavyDecoration(rect: Rect, line: ReaderUnderline, blend: BlendMode) {
