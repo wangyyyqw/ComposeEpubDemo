@@ -1120,27 +1120,28 @@ internal class PageComposer(
         val after = endings.sumOf { it.insetBottom.toDouble() }.toFloat()
         val available = (height - used).coerceAtLeast(0f)
         val content = maxOf(initial.maxOf { it.line.rect.height }, specifiedHeight ?: 0f)
-        val usableWidth = minOf(width.toFloat(), measured.box.width)
-        val wide = initial.sumOf { it.line.rect.width.toDouble() } > usableWidth + .01f
-        if (!wide && content <= available + 2f) {
-            return listOf(PreparedSlice(initial, before + content + after, before, after, false))
-        }
         // 横排中的独立竖排框按净宽换页。克隆时仅首片消费前文段距，每片保留框内留白。
         val frame = activeBands.lastOrNull()?.box?.takeIf {
             it in endings && it.verticalEvents == 1 && !it.hasBlockChild && it.node.style.clonesDecoration()
         }
+        val totalWidth = initial.sumOf { it.line.rect.width.toDouble() }
         if (frame != null && before + content + after <= height + 2f) {
+            val usableWidth = minOf(width.toFloat(), measured.box.width)
             return verticalChunks(initial, usableWidth).mapIndexed { index, chunk ->
                 val top = if (index == 0) before else frame.insetTop
                 val bottom = if (chunk.last() === initial.last()) after else frame.insetBottom
                 PreparedSlice(chunk, top + content + bottom, top, bottom, false)
             }
         }
+        // 普通长章维持正式入口按整页重分列的约定。
+        if (totalWidth <= width + 2f && content <= available + 2f) {
+            return listOf(PreparedSlice(initial, before + content + after, before, after, false))
+        }
         val length = measured.publicationColumnLength(available, before)
         val columns = measured.measurePublicationColumn(length)
         if (columns.isEmpty()) return emptyList()
         val extent = minOf(available, before + columns.maxOf { it.line.rect.height } + after)
-        return verticalChunks(columns, usableWidth).map { PreparedSlice(it, extent, 0f, 0f, true) }
+        return verticalChunks(columns, width.toFloat()).map { PreparedSlice(it, extent, 0f, 0f, true) }
     }
 
     private fun publicationPendingTop(): Float = activeBands.sumOf {
