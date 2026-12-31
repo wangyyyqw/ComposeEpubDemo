@@ -155,6 +155,44 @@ class CssReaderAuthorLineHeightC17Test {
         }
     }
 
+    @Test
+    fun 通用段落固定字号与缩进只对居中短段保留字号并清除通用缩进() {
+        val html = "<p class='center'><b>署名</b></p><p class='center local'>作者</p><p>正文</p>"
+        val css = "p{font-size:16px;text-indent:2em;line-height:130%}.center{text-align:center}.local{text-indent:1em}"
+        withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+            val reader = CssReaderStyle(fontSize = 20f, paragraphSpacing = 10f)
+            val root = styleChapter(book.loadChapter(0), reader, 16f, null)
+            val body = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
+            val (label, local, prose) = body.children.filterIsInstance<StyledElement>().map { it.style }
+            assertEquals(16f, label.fontSize)
+            assertEquals(0f, label.textIndent)
+            assertEquals(20.8f, assertNotNull(label.lineHeight), .01f)
+            assertEquals(16f, label.margin.bottom.value)
+            assertEquals(16f, local.textIndent)
+            assertEquals(20f, prose.fontSize)
+            assertEquals(40f, prose.textIndent)
+        }
+    }
+
+    @Test
+    fun 通用段落行高覆盖适用于带框长正文且保留相对字号与局部声明() {
+        val text = "文字".repeat(25)
+        val html = "<p>短句</p><p>$text</p><p class='local'>$text</p>"
+        val css = "p{line-height:130%;font-size:.75em;padding-left:10px;border-left:5px solid gray}" +
+            ".local{line-height:1.4}"
+        withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+            val root = styleChapter(book.loadChapter(0), CssReaderStyle(fontSize = 20f), 16f, null)
+            val body = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
+            val (label, prose, local) = body.children.filterIsInstance<StyledElement>().map { it.style }
+            assertEquals(19.5f, assertNotNull(label.lineHeight), .01f)
+            assertEquals(15f, prose.fontSize)
+            assertEquals(24f, assertNotNull(prose.lineHeight), .01f)
+            assertEquals(10f, prose.padding.left.value)
+            assertEquals(5f, prose.border.horizontal)
+            assertEquals(21f, assertNotNull(local.lineHeight), .01f)
+        }
+    }
+
     private fun reader(lineHeight: Float? = null) = CssReaderStyle(
         fontSize = 18f, lineHeightMultiplier = lineHeight, justifyUnspecifiedProse = false,
     )

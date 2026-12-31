@@ -57,9 +57,14 @@ internal class CssReaderScope(
     private val tight: Boolean = parent?.tight == true || css.hasTightLineHeight
     private val compact = parent?.tight == true && css.isSmallRelativeTo(parent.css)
     private val prose = ordinary && !compact && element.isProseBlock()
+    private val shortParagraph = element.tag == "p" && element.isShortDisplayText()
+    private val centeredLabel = ordinary && shortParagraph && css.textAlign == CssTextAlign.Center
+    // 长段的边框和横向内边距只影响盒模型，应用阅读行高时不改写局部字号。
+    private val framedProse = ordinary && !compact && !prose && !shortParagraph && element.tag == "p" &&
+        element.isProseBlock(allowFrame = true)
     private val proseDiv = prose && element.tag == "div"
     private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
-        css.display == CssDisplay.Block && (imageRow || proseDiv || element.tag == "p" && !element.isShortDisplayText())
+        css.display == CssDisplay.Block && (imageRow || proseDiv || element.tag == "p" && !shortParagraph)
     }
     // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
     private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
@@ -68,6 +73,7 @@ internal class CssReaderScope(
     // 文档基准被固定字号截断时，沿相对字号链恢复阅读比例。局部固定字号和 rem 不再叠乘。
     private val scale: Float = when {
         reader.fontSize == null || css.fontSize <= 0f -> 1f
+        centeredLabel && fontMeasure?.unit == CssUnit.Px -> 1f
         element.tag in PROSE_BASES && fontMeasure?.unit == CssUnit.Px && !cascade.hasScopedWinner(CssProperty.FontSize) ->
             reader.fontSize / css.fontSize
         fontMeasure != null && fontMeasure.unit != CssUnit.Em && fontMeasure.unit != CssUnit.Percent -> 1f
@@ -99,7 +105,11 @@ internal class CssReaderScope(
     fun textStyle(): CssReaderTextStyle {
         val margin = readerMargins()
         val size = readingSize ?: css.fontSize
-        val indent = if (size == css.fontSize) css.textIndentLength else readerIndent(size)
+        val indent = when {
+            centeredLabel && !cascade.hasScopedWinner(CssProperty.TextIndent) -> CssLength(0f)
+            size == css.fontSize -> css.textIndentLength
+            else -> readerIndent(size)
+        }
         val basis = if (component) componentBox(size) else css
         val resolved = basis.copy(width = textWidth?.length(size, 0f) ?: basis.width,
             margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
@@ -110,7 +120,7 @@ internal class CssReaderScope(
             authoredProseCompact = compact, authoredProseStructured = false)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
-        val height = reader.overrideHeight.takeIf { (prose || breakRow) && !keepLineHeight }
+        val height = reader.overrideHeight.takeIf { (prose || framedProse || breakRow) && !keepLineHeight }
         val measure = lineDeclaration?.value as? CssMeasure
         val local = if (component && measure != null && (lineUnit == CssUnit.Percent || lineUnit == CssUnit.Em)) {
             CssLocalLineHeight(CssLineHeight(measure.length(size, 0f).resolve(size), proportional = false))
@@ -295,10 +305,10 @@ private fun StyledElement.isWideSpaceParagraph(): Boolean {
 }
 
 /** 只覆盖普通文本块，外层容器、居中标题和纯图片段落不参与正文排版。 */
-internal fun StyledElement.isProseBlock(): Boolean {
+internal fun StyledElement.isProseBlock(allowFrame: Boolean = false): Boolean {
     if (tag != "p" && tag != "div" || style.whiteSpace != CssWhiteSpace.Normal ||
         style.textAlign == CssTextAlign.Center || style.textAlign == CssTextAlign.Right ||
-        style.border.horizontal > 0f || style.padding.left.value > 0f || style.padding.right.value > 0f
+        !allowFrame && (style.border.horizontal > 0f || style.padding.left.value > 0f || style.padding.right.value > 0f)
     ) return false
     var text = false
     for (child in children) {

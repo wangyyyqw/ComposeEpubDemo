@@ -1,0 +1,57 @@
+/* 原书 rzcpzy、fhst 分别来自 rzcpzy.ttf、fhst.ttf。样书保留字体栈并使用本机回退。 */
+body {
+  padding: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  line-height: 130%;
+  text-align: justify;
+  font-family: "DK-SONGTI";
+}
+.intro {
+  text-align: center;
+  text-indent: 0;
+  duokan-text-indent: 0;
+  duokan-bleed: lefttopright;
+}
+.intro .responsive-image {
+  width: 100%;
+}
+h2 {
+  text-align: center;
+  font-size: 1.15em;
+  color: #564f47;
+  font-family: 'rzcpzy';
+  letter-spacing: 5px;
+  line-height: 1.1em;
+  padding: 0em;
+  margin: 0.5em auto 1.4em auto;
+  text-shadow: 0 1px 1px #fff;
+  margin-bottom: 2em;
+}
+.shuoming {
+  margin-top: 30px;
+}
+p {
+  text-align: justify;
+  text-indent: 2em;
+  font-family: "SimSun", "Songti SC", serif;
+  font-size: 16px;
+  duokan-text-indent: 2em;
+  line-height: 130%;
+  margin-right: 0;
+  margin-left: 0;
+}
+p.cr {
+  font-family: "kt","楷体","Kaiti","仿宋",sans-serif;
+  margin: 1.5em 0 0;
+  padding: 5px 0px 5px 10px;
+  text-indent: 0em;
+  duokan-text-indent: 0em;
+  border-left: 5px solid #a9b5c1;
+  font-size: 0.75em;
+  margin-top: 20px;
+}
+p.author {
+  text-align: center;
+  font-family: 'fhst', sans-serif;
+}
