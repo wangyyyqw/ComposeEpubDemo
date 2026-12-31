@@ -248,7 +248,9 @@ internal suspend fun paginateChapterCooperatively(
                 rect = geometry.rect, bitmap = bitmap, drawRect = geometry.drawRect, drawMissingPlaceholder = false,
                 fullPagePaint = ReaderFullPageImagePaint(display.contain, display.horizontalAlignment, display.fill,
                     floating = display.mode == FullPageImageDecisionMode.FloatingCover && display.contain,
-                    standaloneSize = standaloneSize),
+                    standaloneSize = standaloneSize,
+                    duokanSlim = display.mode == FullPageImageDecisionMode.ExplicitOpfFlag &&
+                        flags.fullScreen && !flags.fitWindow && primary != null && resourcePath?.isSlimImagePath() == true),
             )
             val page = chapter.artworkPage(styledRoot, IntSize(viewportWidth, viewportHeight), image)
             checkCancellation()

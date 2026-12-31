@@ -153,6 +153,35 @@ class FullPageImagePaginationTest {
     }
 
     @Test
+    fun 多看全屏非主封面仅在窄图成功解码时隐藏阅读状态栏() {
+        val original = "OPS/plate.jpeg"
+        val slim = "OPS/plate~slim.jpeg"
+        val book = svgTitlePage().copy(
+            spineProperties = EpubSpineProperties(listOf("duokan-page-fullscreen")),
+            resourcePaths = EpubResourcePaths(listOf(original, slim), declaredCoverPath = "OPS/other.jpg"),
+        )
+        val root = styleChapter(book)
+        val decision = assertNotNull(decideFullPageImage(book, root))
+        val paper = Rect(0f, 0f, 720f, 1600f)
+        val variant = assertNotNull(fullscreenImageVariant(book, decision, original, IntSize(360, 700), paper))
+        fun page(decoded: ImageBitmap?) = paginateChapterWithImageMetadata(
+            book, root, 360, 700, measurer, checkCancellation = {}, paperBounds = paper,
+            fullscreenVariant = variant, imageMetadataFor = {
+                EpubImageMetadata(it, true, true, if (it == slim) IntSize(1080, 2400) else IntSize(1000, 1333))
+            }, imageFor = { if (it == slim) decoded else ImageBitmap(75, 100) },
+        ).single()
+        val narrow = ImageBitmap(45, 100)
+        val selected = page(narrow)
+        assertTrue(selected.hidesReaderStatus)
+        assertFalse(selected.isStandaloneImage)
+        assertEquals(slim, selected.images.single().resourcePath)
+        assertEquals(paper, selected.images.single().bitmapDestination(narrow, paper))
+        val fallback = page(null)
+        assertEquals(original, fallback.images.single().resourcePath)
+        assertFalse(fallback.hidesReaderStatus)
+    }
+
+    @Test
     fun 多看全屏封面优先窄版并在解码失败后重新判断原图() {
         val original = "OPS/plate.jpeg"
         val slim = "OPS/plate~slim.png"

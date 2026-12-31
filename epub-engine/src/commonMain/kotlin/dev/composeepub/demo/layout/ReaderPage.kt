@@ -108,6 +108,9 @@ class ReaderPage internal constructor(
     val isStandaloneImage: Boolean get() = images.singleOrNull()?.fullPagePaint?.standaloneSize != null
     /** 单个背景盒铺满纸面时沿用正文布局，隐藏阅读器角标。 */
     val isStandaloneBackground = backgrounds.any { it.standalone }
+    /** 多看全屏窄图也占满纸面，隐藏角标无需改变图片的布局模式。 */
+    val hidesReaderStatus: Boolean get() = isStandaloneBackground || isStandaloneImage ||
+        images.singleOrNull()?.fullPagePaint?.duokanSlim == true
     val isCssFullPageImage: Boolean get() = isStandaloneImage && images.single().fullPagePaint?.floating != true
 
     internal var excludedPointerPaths: Set<List<Int>> = emptySet()
@@ -476,6 +479,7 @@ internal data class ReaderFullPageImagePaint(
     val floating: Boolean = false,
     /** 单图铺页保留原图尺寸，避免采样取整改变宽高比。 */
     val standaloneSize: IntSize? = null,
+    val duokanSlim: Boolean = false,
 )
 
 internal data class ReaderBackground(
