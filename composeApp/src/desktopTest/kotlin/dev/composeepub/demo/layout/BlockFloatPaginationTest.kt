@@ -436,15 +436,37 @@ class BlockFloatPaginationTest {
     }
 
     @Test
-    fun `分页指令和无显式宽度的块子树仍走普通流`() {
-        for (css in listOf(".float {float:left}",
-            ".float {float:left;width:96px} .float p {break-before:page}")) {
-            render("<div class='float'><p>ONE</p><p>TWO</p></div><p>$bodyText</p>", css) { chapter, pages ->
-                val following = pages.flatMap { it.lines }.filter { it.firstOffset >= 6 }
-                assertTrue(following.isNotEmpty())
-                assertTrue(following.all { it.rect.left < .5f })
-                assertSources(chapter, pages, "ONETWO$bodyText")
-            }
+    fun 旋转块与负外边距插图按固有宽度右浮动并在末尾清除() {
+        val body = "<div class='pic'><img src='cover.png'/></div>" +
+            "<div class='col'><p>A</p><p>BBB</p></div><div class='col'><p>C</p></div><p class='end'>Z</p>"
+        val css = ".pic,.col{float:right}.pic{margin-top:-12px;padding-top:12px;border-left:2px solid black}" +
+            "img{height:60px}.col{transform:rotate(-5deg);margin-right:6px}.end{clear:both}"
+        render(body, css, 100, ImageBitmap(40, 80)) { _, pages ->
+            val page = pages.single()
+            val image = page.images.single().rect
+            assertEquals(290f, image.left, .01f)
+            assertEquals(0f, image.top, .01f)
+            assertEquals(60f, image.height, .01f)
+            assertEquals(-12f, page.borders.single().rect.top, .01f)
+            assertTrue(page.borders.single().marginEdges.top)
+            val columns = page.paintGroups.filter { it.transforms.isNotEmpty() }.map { it.borderBox }.sortedBy { it.left }
+            assertEquals(2, columns.size)
+            assertEquals(282f, columns.last().right, .01f)
+            assertEquals(columns.last().left - 6f, columns.first().right, .01f)
+            assertTrue(columns.last().width > columns.first().width)
+            assertTrue(page.lines.last().rect.top >= image.bottom)
+            assertEquals("ABBBCZ", page.sourceText)
+        }
+    }
+
+    @Test
+    fun 分页指令的块子树仍走普通流() {
+        val css = ".float {float:left;width:96px} .float p {break-before:page}"
+        render("<div class='float'><p>ONE</p><p>TWO</p></div><p>$bodyText</p>", css) { chapter, pages ->
+            val following = pages.flatMap { it.lines }.filter { it.firstOffset >= 6 }
+            assertTrue(following.isNotEmpty())
+            assertTrue(following.all { it.rect.left < .5f })
+            assertSources(chapter, pages, "ONETWO$bodyText")
         }
     }
 

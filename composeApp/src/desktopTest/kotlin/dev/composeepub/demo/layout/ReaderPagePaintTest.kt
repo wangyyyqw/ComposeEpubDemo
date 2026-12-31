@@ -248,6 +248,16 @@ class ReaderPagePaintTest {
     }
 
     @Test
+    fun 白底上有对比阴影的显式白字保留原色() {
+        val page = pages(chapter("p { color:white; text-shadow:0 0 5px blue }", paragraph(EpubText("A")))).single()
+        val layout = page.textSlices.single().layout
+        val day = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+        assertSame(layout, day.layoutFor(layout))
+        val ink = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black, true))
+        assertNotSame(layout, ink.layoutFor(layout))
+    }
+
+    @Test
     fun `真实body页底启用显式色保留块背景与用户纸底不能冒充`() {
         val body = chapter("body { background: black }", paragraph(span("color: black", "B")))
         val page = pages(body).single()

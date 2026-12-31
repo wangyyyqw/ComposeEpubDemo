@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import dev.composeepub.demo.css.CssBleed
+import dev.composeepub.demo.css.CssInsets
 import dev.composeepub.demo.css.defaultBleed
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.StyledElement
@@ -51,12 +52,12 @@ internal fun CssBleed.atSides(start: Float, end: Float, width: Int): CssBleed =
     if ((left && start > .01f) || (right && end < width - .01f)) copy(left = false, right = false) else this
 
 /** 负外边距仅放宽对应侧的裁剪，不拉伸背景，也不让续页重画首片顶边。 */
-internal fun PageBand.marginEdges(rect: Rect, width: Int): CssBleed {
+internal fun CssInsets.marginEdges(rect: Rect, width: Int): CssBleed {
     if (rect.left >= 0f && rect.right <= width && rect.top >= 0f) return noBleed
     return CssBleed(
-        left = rect.left < 0f && margin.left.resolve(width.toFloat()) < 0f,
-        right = rect.right > width && margin.right.resolve(width.toFloat()) < 0f,
-        top = rect.top < 0f && margin.top.resolve(width.toFloat()) < 0f,
+        left = rect.left < 0f && left.resolve(width.toFloat()) < 0f,
+        right = rect.right > width && right.resolve(width.toFloat()) < 0f,
+        top = rect.top < 0f && top.resolve(width.toFloat()) < 0f,
     )
 }
 

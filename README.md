@@ -281,6 +281,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 064 | 普通全屏窄版保留比例 · [CSS](tools/epub_styles/064-普通全屏窄版保留比例.css) · [HTML](tools/epub_styles/064-普通全屏窄版保留比例.html) · [书脊](tools/epub_styles/064-普通全屏窄版保留比例.properties) | 《“太空漫游”四部曲》用 SVG 引用 OPF 封面。720×1280 窄版在 720×1600 纸面上纵向拉伸 25%，中英文标题与分隔线应完整。样书复用 005 的 540×1200 窄版，在 360×640 和 360×800 纸面均应铺满四角并隐藏阅读状态栏。 |
 | 065 | 直引窄版封面 · [CSS](tools/epub_styles/065-直引窄版封面.css) · [HTML](tools/epub_styles/065-直引窄版封面.html) | 与 064 对照。独立 img 直接引用 005 的窄版，使用 alt 封面语义和 100% 最大宽高约束。核对宽高分别贴合纸面，没有悬浮背景和阅读状态栏。 |
 | 066 | 负外边距浮动标签 · [CSS](tools/epub_styles/066-负外边距浮动标签.css) · [HTML](tools/epub_styles/066-负外边距浮动标签.html) | 保留标题 25% 上边距。左浮动以 -4.5em 回移，双线边框、绿色子标签的内边距和冒号计入固有宽度。核对七组标签与正文首行同行，续行对齐正文，正文使用阅读行高。 |
+| 067 | 旋转块与图片右浮动 · [CSS](tools/epub_styles/067-旋转块与图片右浮动.css) · [HTML](tools/epub_styles/067-旋转块与图片右浮动.html) | 插图高 6em，负上外边距与内边距抵消，左边框向上延伸。四列按最宽子块收缩，右浮动后旋转 −5°。核对白字蓝影、黄色大字和 clear: both 后的署名位置。 |
 
 ### 回归与对照采集
 

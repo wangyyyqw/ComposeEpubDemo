@@ -226,6 +226,10 @@ private fun AnnotatedString.paintText(
             it.start <= start && it.end >= end && (it.item.color.isSpecified || it.item.brush != null)
         }?.item
         if (foreground?.brush is ReaderTextGradient || foreground?.color?.alpha == 0f) continue
+        // 作者用阴影衬托同色文字时保留原色，墨水模式仍按主题绘制。
+        if (!palette.inkMode && foreground?.color == palette.background && foreground.shadow?.let {
+                it.blurRadius > 0f && it.color.alpha > 0f && it.color != foreground.color
+            } == true) continue
         // 不跨原跨度合并：后启动的字体、字号或字重跨度会再次覆盖宽颜色跨度。
         builder.addStyle(style, start, end)
     }

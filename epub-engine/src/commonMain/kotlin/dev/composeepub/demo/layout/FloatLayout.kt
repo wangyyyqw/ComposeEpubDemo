@@ -6,6 +6,7 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssTransformKind
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
@@ -18,7 +19,7 @@ internal fun StyledElement.supportsBasicTextFloat(): Boolean {
     return style.display in setOf(CssDisplay.Block, CssDisplay.Inline, CssDisplay.InlineBlock) && style.direction == CssDirection.Ltr &&
         style.writingMode == CssWritingMode.HorizontalTb && style.clear == CssClear.None &&
         style.whiteSpace == CssWhiteSpace.Normal &&
-        style.initialLetterLines == null && style.clipPath == null && style.transforms.isEmpty() &&
+        style.initialLetterLines == null && style.clipPath == null && style.transforms.all { it.kind == CssTransformKind.Rotate } &&
         style.filters.isEmpty() && style.backdropFilters.isEmpty() &&
         style.mixBlendMode == CssMixBlendMode.Normal && source == StyledElementSource.Document
 }
@@ -83,8 +84,8 @@ internal fun StyledElement.hasOrdinaryFloatBlocks(width: Float, checkCancellatio
 
 internal fun StyledElement.canFloatAsBlock(width: Float, singleImage: Boolean, checkCancellation: () -> Unit): Boolean {
     if (style.position != CssPosition.Static || style.breakBefore || style.breakAfter || style.breakAfterAvoid) return false
-    val declared = (style.width ?: style.maxWidth)?.resolveOrNull(width) ?: return false
-    if (declared <= 0f) return false
+    val declared = (style.width ?: style.maxWidth)?.resolveOrNull(width)
+    if (declared != null && declared <= 0f) return false
     return singleImage || style.columnCount != null || style.columnWidth != null ||
         children.any { it is StyledElement && (it.style.display == CssDisplay.Block || it.style.display == CssDisplay.Table) } ||
         hasInlineImage(checkCancellation) || hasOnlyTextFloatInlines(checkCancellation)

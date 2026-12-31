@@ -791,7 +791,7 @@ internal class PageComposer(
         )
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
         val margins = if (rect.left < 0f || rect.right > width)
-            activeBands.lastOrNull()?.band?.marginEdges(rect, width)?.copy(top = false) ?: noBleed
+            activeBands.lastOrNull()?.band?.margin?.marginEdges(rect, width)?.copy(top = false) ?: noBleed
         else noBleed
         addTextSlice(line.copy(paintGroupId = groupId, paintOrder = order), origin, delta.y, measured, margins)
         draft.appendSource(measured.sourceText)
@@ -815,7 +815,7 @@ internal class PageComposer(
                 atomic.anchorOffset, atomic.domPath, anchor, bounds, atomic.content != null, boxGroup,
                 contentCfi = atomic.content?.firstCfi, paintOrder = draft.paintOrder,
             )
-            val margins = activeBands.lastOrNull()?.band?.marginEdges(bounds, width) ?: noBleed
+            val margins = activeBands.lastOrNull()?.band?.margin?.marginEdges(bounds, width) ?: noBleed
             addGroupDecoration(atomic.style, owner, clip, marginEdges = margins)
             val content = atomic.content ?: continue
             val contentGroup = content.clip?.let { contentClip ->
@@ -1337,7 +1337,7 @@ internal class PageComposer(
         val clip = if (!bleed.any && style.transforms.isEmpty()) Rect(
             minOf(0f, rect.left), rect.top, maxOf(width.toFloat(), rect.right), rect.bottom,
         ) else null
-        addGroupDecoration(style, owner, clip, bleed)
+        addGroupDecoration(style, owner, clip, bleed, style.margin.marginEdges(rect, width))
     }
 
     private fun placeFloatContent(float: PreparedFloatBox, origin: Offset, groupId: Int) {
@@ -2425,7 +2425,7 @@ internal class PageComposer(
                         range.starts && band === draft.headingBackdrop -> bleed.copy(top = true)
                         else -> bleed
                     },
-                    marginEdges = band.marginEdges(base, width),
+                    marginEdges = band.margin.marginEdges(base, width),
                 )
             }
         } + draft.tableBackgrounds.map { it.shifted(relative.of(it.paintGroupId)) }
@@ -2441,7 +2441,7 @@ internal class PageComposer(
                 scrollRects[band]?.translate(shift),
                 roundedBox = band.backgroundBox?.takeIf { it.radius != null },
                 bleed = band.decorationBleed(base, width),
-                marginEdges = band.marginEdges(base, width),
+                marginEdges = band.margin.marginEdges(base, width),
             )
         } + draft.tableBorders.map { it.shifted(relative.of(it.paintGroupId)) }
         val paintGroups = (draft.bands.mapNotNull { (band, range) ->

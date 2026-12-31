@@ -890,7 +890,6 @@ private class ChapterFlow(
         val right = style.margin.right.resolve(parent.width)
         val bottom = style.margin.bottom.resolve(parent.width)
         val left = style.margin.left.resolve(parent.width)
-        if (top < 0f || right < 0f || left < 0f || !singleImage && bottom < 0f) return false
         val contentWidth = if (style.width != null) style.resolveBoxWidth(parent.width)
             else boundedFloatWidth(node, parent) ?: return false
         val box = BlockBox(node, parent.copy(left = 0f), null, false, contentWidth)
@@ -911,18 +910,25 @@ private class ChapterFlow(
         return true
     }
 
-    /** 仅声明 max-width 的聊天气泡按最长正文段收窄，复杂子树继续回退普通块流。 */
+    /** 自动宽度按未旋转的图片或最宽子块收缩，外边距只计入可用空间。 */
     private suspend fun boundedFloatWidth(node: StyledElement, parent: FlowBox): Float? {
         var maximum = 0f
         for (child in node.children) {
             checkCancellation()
             if (child is StyledText && child.text.isBlank()) continue
-            if (child !is StyledElement || child.style.display != CssDisplay.Block ||
-                child.style.width != null || !child.hasOnlyTextFloatInlines(checkCancellation)) return null
-            val content = BlockContent(child, parent)
-            child.children.forEach { content.visit(it, child, null) }
-            val paragraph = content.takeParagraph() ?: continue
-            val width = paragraphs.intrinsicWidths(paragraph, child.style).maximum
+            if (child !is StyledElement) return null
+            if (child.style.display == CssDisplay.None) continue
+            val width = when {
+                child.isImage() -> images.resolve(child, parent).size.width
+                child.style.display != CssDisplay.Block -> return null
+                child.style.width != null -> child.style.resolveBoxWidth(parent.width)
+                child.hasOnlyTextFloatInlines(checkCancellation) -> {
+                    val content = BlockContent(child, parent)
+                    child.children.forEach { content.visit(it, child, null) }
+                    content.takeParagraph()?.let { paragraphs.intrinsicWidths(it, child.style).maximum } ?: 0f
+                }
+                else -> return null
+            }
             maximum = maxOf(maximum, width + child.style.horizontalExtras(parent.width))
         }
         val available = minOf(parent.width, maximum + node.style.horizontalExtras(parent.width))
