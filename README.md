@@ -390,6 +390,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 173 | 节候与合页 · [CSS](tools/epub_styles/173-节候与合页.css) · [HTML](tools/epub_styles/173-节候与合页.html) | 同时反转主轴和列方向，保留四季题签的原文次序。 |
 | 174 | 节候与雪标 · [CSS](tools/epub_styles/174-节候与雪标.css) · [HTML](tools/epub_styles/174-节候与雪标.html) | 外层从右向左，子项从左向右，观察小图随冬签进入第二列。 |
 | 175 | 节候与流转 · [CSS](tools/epub_styles/175-节候与流转.css) · [HTML](tools/epub_styles/175-节候与流转.html) | 核查拉伸列宽与每列独立伸缩，注意列中不同的分界高度。 |
+| 176 | 潮注与星记 · [CSS](tools/epub_styles/176-潮注与星记.css) · [HTML](tools/epub_styles/176-潮注与星记.html) | 将直接图形注号与两种链接上标嵌套放在同页，核查图片尺寸覆盖。 |
+| 177 | 潮注与异体 · [CSS](tools/epub_styles/177-潮注与异体.css) · [HTML](tools/epub_styles/177-潮注与异体.html) | 比较局部文字、链接与段落字号对注号尺寸和基线的影响。 |
+| 178 | 潮注与长符 · [CSS](tools/epub_styles/178-潮注与长符.css) · [HTML](tools/epub_styles/178-潮注与长符.html) | 让横图、竖图、近方形图使用同一注号占位，核查等比显示。 |
+| 179 | 潮注与笺表 · [CSS](tools/epub_styles/179-潮注与笺表.css) · [HTML](tools/epub_styles/179-潮注与笺表.html) | 比较表格与正文里固定字号文字和普通文字的图形注号。 |
+| 180 | 潮注与回链 · [CSS](tools/epub_styles/180-潮注与回链.css) · [HTML](tools/epub_styles/180-潮注与回链.html) | 组合 EPUB 注释回链、掌阅及 QQ 阅读图形注号，观察锚点和原文。 |
 
 ### 回归与对照采集
 

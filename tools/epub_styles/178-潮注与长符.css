@@ -1,0 +1,8 @@
+html, body, h2, p, section { margin: 0; padding: 0; }
+body { color: #264955; font: 18px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+section { background: #edf4f4; border-left: 4px solid #427b78; padding: 12px; }
+p { margin: 0 0 10px; }
+a { color: #8b4835; }
+img { width: 24px; height: 24px; vertical-align: middle; }
+img { object-fit: contain; }
