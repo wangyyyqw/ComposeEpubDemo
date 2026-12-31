@@ -125,7 +125,7 @@ private class PageHitTest(
     }
 }
 
-/** 取得章内 UTF-16 半开区间覆盖的字形和行内图片框，按原文顺序返回。 */
+/** 取得章内 UTF-16 半开区间覆盖的字形和有原文占位的图片框，按原文顺序返回。 */
 fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
     if (start >= end) return emptyList()
     val viewport = contentBounds
@@ -140,7 +140,8 @@ fun ReaderPage.boundsForRange(start: Int, end: Int): List<Rect> {
         val imagePaths = sourceLines.asSequence().flatMap { it.sourceMarkers.asSequence() }
             .filter { it.kind == ReaderSourceMarkerKind.Image && it.firstOffset in start until end && it.endOffset > it.firstOffset }
             .mapNotNull { it.domPath }.toSet()
-        for (image in images) if (image.domPath in imagePaths) {
+        for (image in images) if (image.domPath in imagePaths ||
+            image.hasFloatMarker && image.anchorOffset in start until end) {
             ordered += image.anchorOffset to visualBounds(image.contentRect, image.paintGroupId)
         }
     }

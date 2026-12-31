@@ -1235,15 +1235,23 @@ internal class PageComposer(
         publishStable()
     }
 
-    /** 浮动图片不推进正文流；宽度含 margin，后续文字按页内占用绕排。 */
-    fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {
-        val (owner, origin, band) = placeFloat(node.style, box, image.size)
+    /** 浮图不增加行高。先确定所在页，再消费混排图片的原文占位。 */
+    fun floatImage(float: PreparedFloatImage) {
+        val node = float.node
+        val image = float.image
+        val (owner, origin, band) = placeFloat(node.style, float.box, image.size)
         val path = node.sourcePath
         val anchor = path?.let { cfi.pointAt(it) }
+        val anchorOffset = if (float.sourceText.startsWith(' ')) offset + 1 else offset
         val created = ReaderImage(
-            offset, path, anchor, image.path, Rect(origin, image.size), image.bitmap, owner.id, draft.nextOrder(),
+            anchorOffset, path, anchor, image.path, Rect(origin, image.size), image.bitmap, owner.id, draft.nextOrder(),
         )
         created.imageFit = image.readerImageFit()
+        if (float.sourceText.isNotEmpty()) {
+            created.hasFloatMarker = true
+            draft.appendSource(float.sourceText)
+            offset += float.sourceText.length
+        }
         draft.images += created
         addGroupDecoration(node.style, owner)
         addFloat(band)

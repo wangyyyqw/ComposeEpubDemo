@@ -433,9 +433,15 @@ data class ReaderImage internal constructor(
 
     /** 图片缩放和偏移不进入主构造，保持已发布的数据类 ABI 与 copy 签名。 */
     internal var imageFit: ReaderImageFit? = null
+    internal var hasFloatMarker = false
+
+    private fun preserveSource(image: ReaderImage): ReaderImage = image.also {
+        it.imageFit = imageFit
+        it.hasFloatMarker = hasFloatMarker
+    }
 
     internal fun withSource(anchorOffset: Int = this.anchorOffset, bitmap: ImageBitmap? = this.bitmap): ReaderImage =
-        copy(anchorOffset = anchorOffset, bitmap = bitmap).also { it.imageFit = imageFit }
+        preserveSource(copy(anchorOffset = anchorOffset, bitmap = bitmap))
 
     /** 仅替换几何与绘制归属，保留图片缩放和偏移。 */
     internal fun withGeometry(
@@ -443,9 +449,9 @@ data class ReaderImage internal constructor(
         drawRect: Rect? = this.drawRect,
         paintGroupId: Int? = this.paintGroupId,
         paintOrder: Int = this.paintOrder,
-    ): ReaderImage = copy(
+    ): ReaderImage = preserveSource(copy(
         rect = rect, drawRect = drawRect, paintGroupId = paintGroupId, paintOrder = paintOrder,
-    ).also { it.imageFit = imageFit }
+    ))
 }
 
 internal data class ReaderImageFit(

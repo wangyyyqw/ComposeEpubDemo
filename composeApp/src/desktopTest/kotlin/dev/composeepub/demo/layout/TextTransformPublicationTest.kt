@@ -129,12 +129,45 @@ class TextTransformPublicationTest {
             "p{text-transform:capitalize}.float{float:left;width:50px;height:50px}", width = 160, height = 90)
         assertTrue(f.pages.size > 1)
         assertEquals("A" + source.drop(1), visible(f.pages.flatMap { it.lines }))
-        assertEquals(source, f.source)
-        assertSource(f, coordinateSource = "\uFFFC$source")
+        assertEquals("\uFFFC$source", f.source)
+        assertSource(f)
         val cap = fixture("<p>abcdefghijk</p>", "p{text-transform:uppercase;initial-letter:2}", width = 180)
         assertEquals("ABCDEFGHIJK", visible(cap.pages.flatMap { it.lines }))
         assertEquals("abcdefghijk", cap.source)
         assertSource(cap)
+    }
+
+    @Test
+    fun 正文浮图各占一个原文位置且跨页命中与章节坐标一致() {
+        val image = "<img src='dot.png'/>"
+        val first = "甲😀乙".repeat(18)
+        val f = fixture("<p>$image$first</p><p class='right'>$image<span>末</span></p><p>$image</p>",
+            "img{float:left;width:24px;height:24px}.right img{float:right}", width = 124, height = 80)
+        assertTrue(f.pages.size > 1)
+        assertEquals("\uFFFC$first\uFFFC末", f.source)
+        assertSource(f)
+        val index = ChapterCfiIndex(f.chapter)
+        val coordinates = ChapterTextCoordinates(f.chapter, f.styled)
+        val images = f.pages.flatMap { it.images }
+        assertEquals(listOf(0, first.length + 1, first.length + 3), images.map { it.anchorOffset })
+        for ((previous, next) in f.pages.zipWithNext()) assertEquals(previous.endOffset, next.firstOffset)
+        for (picture in images.take(2)) {
+            val page = f.pages.single { picture in it.images }
+            val at = picture.anchorOffset
+            assertEquals(picture.cfi, coordinates.cfiForRatio(at.toDouble() / f.source.length))
+            assertEquals(at, page.hitTest(picture.rect.center, index)?.offset)
+            assertEquals(listOf(picture.rect), page.boundsForRange(at, at + 1))
+        }
+    }
+
+    @Test
+    fun 浮图两侧折叠空格与连续浮图各自只占一次原文位置() {
+        val img = "<img src='dot.png'/>"
+        val f = fixture("<p>A  $img B</p><p>$img C</p><p>D $img</p><p>$img</p><p>$img $img E</p>",
+            "img{float:left;width:16px;height:16px}")
+        assertEquals("A \uFFFC B\uFFFC CD \uFFFC\uFFFC \uFFFC E", f.source)
+        assertEquals(listOf(2, 5, 10, 11, 11, 13), f.pages.flatMap { it.images }.map { it.anchorOffset })
+        assertSource(f)
     }
 
     private data class Fixture(val chapter: EpubChapter, val styled: StyledElement, val pages: List<ReaderPage>) {
@@ -157,9 +190,9 @@ class TextTransformPublicationTest {
         it.textLayout.layoutInput.text.text.substring(it.layoutStart, it.layoutEnd)
     }
 
-    private fun assertSource(f: Fixture, coordinateSource: String = f.source) {
+    private fun assertSource(f: Fixture) {
         val cfi = ChapterCfiIndex(f.chapter)
-        assertEquals(coordinateSource, ChapterTextCoordinates(f.chapter, f.styled).text)
+        assertEquals(f.source, ChapterTextCoordinates(f.chapter, f.styled).text)
         assertEquals(0, f.pages.first().firstOffset)
         assertEquals(f.source.length, f.pages.last().endOffset)
         for (page in f.pages) for (line in page.lines + page.tableLines) for (run in line.sourceRuns) {

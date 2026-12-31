@@ -23,6 +23,7 @@ import dev.composeepub.demo.css.canGrowForReaderText
 import dev.composeepub.demo.css.documentBody
 import dev.composeepub.demo.css.isPercentBased
 import dev.composeepub.demo.css.isRubyAnnotation
+import dev.composeepub.demo.position.ChapterTextCoordinates
 
 internal enum class ChapterFitPolicy(val tolerance: Float) {
     Pending(0f), NormalTolerance2(2f), CloneStrict0(0f), FloatStrict0(0f), NestedStrict0(0f),
@@ -121,8 +122,9 @@ internal class PreparedFloatImage(
     val node: StyledElement,
     val image: ResolvedImage,
     val box: FlowBox,
+    val sourceText: String,
 ) : PreparedContent() {
-    override fun consume(pages: PageComposer) = pages.floatImage(node, image, box)
+    override fun consume(pages: PageComposer) = pages.floatImage(this)
 }
 
 internal class PreparedFloatBox(
@@ -264,6 +266,7 @@ internal class PreparedChapterFlow(
     initialOffset: Int = 0,
     private val layoutContract: ChapterLayoutContract = ChapterLayoutContract.RawViewport,
     strictHeight: Boolean = false,
+    val coordinates: Lazy<ChapterTextCoordinates>? = null,
 ) {
     private val soleBodyChild = root.documentBody()?.children?.asSequence()
         ?.filterNot { it is StyledText && it.text.isBlank() }?.singleOrNull() as? StyledElement
@@ -471,7 +474,9 @@ internal class PreparedChapterFlow(
 
     fun floatImage(node: StyledElement, image: ResolvedImage, box: FlowBox) {
         if (image.size.width <= 0f || image.size.height <= 0f) return
-        emitContent(PreparedFloatImage(node, image, box))
+        val source = node.sourcePath?.let { coordinates?.value?.floatSources?.get(it) }.orEmpty()
+        offset += source.length
+        emitContent(PreparedFloatImage(node, image, box, source))
     }
 
     fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size,

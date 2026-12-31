@@ -53,6 +53,7 @@ import dev.composeepub.demo.epub.EpubImageMetadata
 import dev.composeepub.demo.epub.EpubLayoutType
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.ChapterTextCoordinates
 
 /** 测量和分页均使用 CSS 像素。视口或字体变化时重新调用。 */
 fun paginateChapter(
@@ -160,6 +161,7 @@ internal suspend fun paginateChapterCooperatively(
     checkpoint: (suspend () -> Unit)? = null,
     devicePixelRatio: Float = 1f,
     nestedCheckpoint: (suspend () -> Unit)? = null,
+    coordinates: ChapterTextCoordinates? = null,
     imageFor: (String) -> ImageBitmap?,
 ): List<ReaderPage> {
     checkCancellation()
@@ -284,8 +286,14 @@ internal suspend fun paginateChapterCooperatively(
     )
     val height = pageHeight.toFloat()
     val rootBox = FlowBox(0f, pageWidth.toFloat(), height, trimFlowTextEdges, definiteHeight = height)
+    // 会话已准备原文坐标。独立排版仅在遇到实际浮图时建立一次，子页复用同一份。
+    val markers = if (hasFloatFlow && layoutContract == ChapterLayoutContract.FrozenPublication) {
+        lazy(LazyThreadSafetyMode.NONE) {
+            coordinates ?: ChapterTextCoordinates.prepareWithCancellation(chapter, styledRoot, checkCancellation)
+        }
+    } else null
     val prepared = PreparedChapterFlow(flowRoot, pages, checkCancellation, onPreparedFlowUsage,
-        initialOffset = resumeOffset, layoutContract = layoutContract)
+        initialOffset = resumeOffset, layoutContract = layoutContract, coordinates = markers)
     // 画廊、定位块和栏内子布局共享计数，避免每个子块都争用调度锁。
     var nestedBlocksSinceYield = 0
     val nestedYield = nestedCheckpoint?.let { callback ->
@@ -736,7 +744,8 @@ private class ChapterFlow(
             backgroundImageFor = images::backgroundImage, borderImageFor = images::borderImage,
             preservePageStartMargin = true, layoutContract = layoutContract,
         )
-        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, prepared.offset, layoutContract)
+        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, prepared.offset, layoutContract,
+            coordinates = prepared.coordinates)
         try {
             ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
                 viewportWidth, viewportHeight, false, decorations, layoutContract, paper,
@@ -960,7 +969,8 @@ private class ChapterFlow(
             backgroundImageFor = images::backgroundImage, borderImageFor = images::borderImage,
             preservePageStartMargin = true, layoutContract = layoutContract,
         )
-        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract, strictHeight = strictHeight != null)
+        val flow = PreparedChapterFlow(node, pages, checkCancellation, null, offset, layoutContract,
+            strictHeight = strictHeight != null, coordinates = prepared.coordinates)
         try {
             val child = ChapterFlow(chapter, flow, paragraphs, images, markers, checkCancellation, null, cfi,
                 viewportWidth, pageHeight, false, decorations, layoutContract,

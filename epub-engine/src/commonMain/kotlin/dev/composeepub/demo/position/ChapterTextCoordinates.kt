@@ -56,6 +56,9 @@ class ChapterTextCoordinates private constructor(chapter: EpubChapter, data: Coo
             .also { checkCancellation() }
     }
 
+    /** 正文浮图在分页时单独放置，保留其在段内占用的原文及相邻折叠空格。 */
+    internal val floatSources = data.floatSources
+
     fun ratioForCfi(value: String): Double? {
         val point = cfi.resolve(value) ?: elementZeroPoint(value) ?: return null
         if (text.isEmpty()) {
@@ -116,6 +119,7 @@ private data class CoordinateData(
     val sourceRunsOrdered: Boolean,
     val elements: Map<List<Int>, Int>,
     val images: List<List<Int>>,
+    val floatSources: Map<List<Int>, String>,
     val linksByPath: Map<List<Int>, EpubLink>,
     val estimatedBytes: Long,
 )
@@ -161,6 +165,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
     val runs = mutableListOf<CoordinateRun>()
     val elements = mutableMapOf<List<Int>, Int>()
     val images = mutableListOf<List<Int>>()
+    private val floatSources = mutableMapOf<List<Int>, String>()
     private var backgroundPath: List<Int>? = null
     private val linksByPath = index.linksByPath
     private val hidden = index.hidden
@@ -189,7 +194,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
         when {
             node.tag == "br" -> if (visible) block.breakAt(node.sourcePath)
             node.isImageLeaf() -> if (visible) {
-                node.sourcePath?.let { images.add(it); block.imageAt(it, blockLevel) }
+                node.sourcePath?.let { images.add(it); block.imageAt(it, blockLevel, node.style.float != CssFloat.None) }
             }
             else -> node.children.forEach { child ->
                 checkCancellation()
@@ -221,6 +226,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
         }
         if (hasText) {
             checkCancellation()
+            block.floatSources?.let(floatSources::putAll)
             text.appendRange(value, first, end)
             checkCancellation()
             for (run in block.runs) {
@@ -275,8 +281,8 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
             it.estimatedBytes
         }
         checkCancellation()
-        return CoordinateData(value, copiedRuns, sourceRunsOrdered, copiedElements, copiedImages, linksByPath,
-            128L + value.length * 2L + runBytes + elementBytes + imageBytes + linkBytes)
+        return CoordinateData(value, copiedRuns, sourceRunsOrdered, copiedElements, copiedImages, floatSources, linksByPath,
+            128L + value.length * 2L + runBytes + elementBytes + imageBytes + linkBytes + floatSources.size * 56L)
     }
 }
 
@@ -287,6 +293,9 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
     val elements = mutableMapOf<List<Int>, Int>()
     private val pending = mutableListOf<CoordinateRun>()
     private var inlineBoxBoundary = false
+    private var collapsedSpaceEnd = -1
+    var floatSources: MutableMap<List<Int>, String>? = null
+        private set
 
     fun openInlineMark() = emitSpace()
 
@@ -344,12 +353,17 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
         if (path != null && text.isNotEmpty()) append('\n', path, null, null)
     }
 
-    fun imageAt(path: List<Int>, blockLevel: Boolean) {
+    fun imageAt(path: List<Int>, blockLevel: Boolean, floating: Boolean) {
         checkCancellation()
         pending.clear()
         checkCancellation()
         elements.getOrPut(path) { text.length }
-        if (!blockLevel) append('\uFFFC', path, null, null)
+        if (blockLevel) return
+        if (floating) {
+            val markers = floatSources ?: mutableMapOf<List<Int>, String>().also { floatSources = it }
+            markers[path] = if (collapsedSpaceEnd == text.length) " \uFFFC" else "\uFFFC"
+        }
+        append('\uFFFC', path, null, null)
     }
 
     private fun queueSpace(path: List<Int>, start: Int, end: Int) {
@@ -363,6 +377,11 @@ private class CoordinateBlock(private val checkCancellation: () -> Unit) {
         if (pending.isEmpty()) return
         if ((text.isNotEmpty() || inlineBoxBoundary) && text.lastOrNull() != '\n' &&
             (text.lastOrNull() != ' ' || inlineBoxBoundary)) {
+            // 两张浮图之间的折叠空格归前图。预格式空格仍由文字行消费。
+            val path = runs.lastOrNull()?.path
+            val marker = path?.let { floatSources?.get(it) }
+            if (marker == null) collapsedSpaceEnd = text.length + 1
+            else floatSources?.set(path, "$marker ")
             for (run in pending) {
                 checkCancellation()
                 runs += run.copy(start = text.length, end = text.length + 1)
