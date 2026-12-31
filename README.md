@@ -440,6 +440,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 223 | 字匣与签条 · [CSS](tools/epub_styles/223-字匣与签条.css) · [HTML](tools/epub_styles/223-字匣与签条.html) | 检查横向内距、引号和带框长段的阅读行高。 |
 | 224 | 字匣与字数 · [CSS](tools/epub_styles/224-字匣与字数.css) · [HTML](tools/epub_styles/224-字匣与字数.html) | 在四十字前后比较普通段落和含内部空格的混合标签。 |
 | 225 | 字匣与长题 · [CSS](tools/epub_styles/225-字匣与长题.css) · [HTML](tools/epub_styles/225-字匣与长题.html) | 让多条带注短题跨页，核查卷号、原文和基字字号。 |
+| 226 | 书帷与悬题 · [CSS](tools/epub_styles/226-书帷与悬题.css) · [HTML](tools/epub_styles/226-书帷与悬题.html) | 固定像素的细框与负外距叠排，检查遮盖后露出的竖线长度。 |
+| 227 | 书帷与满幅 · [CSS](tools/epub_styles/227-书帷与满幅.css) · [HTML](tools/epub_styles/227-书帷与满幅.html) | 通栏色带按负外距伸入页眉，核对标题文字位置和纸边留白。 |
+| 228 | 书帷与拱门 · [CSS](tools/epub_styles/228-书帷与拱门.css) · [HTML](tools/epub_styles/228-书帷与拱门.html) | 对照椭圆底色与矩形行框，检查圆角对换行的影响。 |
+| 229 | 书帷与书额 · [CSS](tools/epub_styles/229-书帷与书额.css) · [HTML](tools/epub_styles/229-书帷与书额.html) | 带注音的章首标题上移，复核基字、注音和后续正文的可见范围。 |
+| 230 | 书帷与题跋 · [CSS](tools/epub_styles/230-书帷与题跋.css) · [HTML](tools/epub_styles/230-书帷与题跋.html) | 核查负外距通栏标题和跨页圆角题跋的遮盖顺序与续页边缘。 |
 
 ### 回归与对照采集
 

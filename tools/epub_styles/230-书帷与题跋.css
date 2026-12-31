@@ -1,0 +1,8 @@
+html, body, h1, h2, p, div { margin: 0; padding: 0; }
+body { color: #223946; font: 16px/1.6 serif; }
+h1 { font: bold 26px/40px serif; text-align: center; }
+h2 { font: bold 20px/28px serif; text-align: center; }
+p { margin: 0 auto; width: 80%; }
+h1 { margin: -20px -20px 0; background: #1b565b; color: white; padding: 32px 0 18px; }
+div { margin: -8px auto 0; width: 82%; background: #f3e7c9; border-radius: 18px; padding: 12px; box-decoration-break: slice; }
+p { width: auto; margin: 4px 0; }
