@@ -17,6 +17,7 @@ import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.isPercentBased
 import dev.composeepub.demo.css.resolveBoxHeight
 import kotlin.math.ceil
 import kotlin.math.max
@@ -193,6 +194,10 @@ internal class TableLayout(
             borderSpacingX = spacingX,
             borderSpacingY = spacingY,
             fixedColumns = fixedColumns,
+            adjustRowHeights = { heights ->
+                val height = box.definiteHeight ?: table.style.resolveBoxHeight(box.width, 0f)
+                rows.fitHeights(heights, height, spacingY, checkCancellation)
+            },
             checkCancellation = checkCancellation,
         )
         val measuredCells = mutableListOf<MeasuredTableCell>()
@@ -325,6 +330,58 @@ private data class TableCellSource(
     val colspan: Int,
     val rowspan: Int,
 )
+
+/** 跨行格已参与自然高度计算，不能再把它的声明高度算给起始行。 */
+private fun List<TableRowSource>.fitHeights(
+    heights: MutableList<Float>, target: Float, spacing: Float, checkCancellation: () -> Unit,
+) {
+    for ((i, row) in withIndex()) {
+        val height = row.node.style.height ?: continue
+        if (!height.isPercentBased()) heights[i] = max(heights[i], height.resolve(0f))
+    }
+    val extra = target - spacing * (size + 1) - heights.sum()
+    if (extra <= 0f) return
+    // 百分比以两端间距之间的整行组为基准，分配时还要扣除内部的行间距。
+    val basis = target - 2 * spacing
+    val preferred = FloatArray(size)
+    val auto = mutableListOf<Int>()
+    var remaining = basis
+    for ((i, row) in withIndex()) {
+        checkCancellation()
+        val percent = row.percentageHeight(basis)
+        if (percent == null) {
+            auto += i
+            continue
+        }
+        val wanted = percent.coerceIn(0f, remaining)
+        remaining -= wanted
+        preferred[i] = max(0f, wanted - heights[i])
+    }
+    val demand = preferred.sum()
+    if (demand > 0f) {
+        val scale = minOf(1f, extra / demand)
+        for (i in indices) heights[i] += preferred[i] * scale
+    }
+    if (extra > demand) heights.shareRowSpace(auto.ifEmpty { indices.toList() }, extra - demand)
+}
+
+/** 无声明时返回空值，固定高度已计入自然高度，无需再分配百分比。 */
+private fun TableRowSource.percentageHeight(basis: Float): Float? {
+    fun CssLength.request() = if (isPercentBased()) resolve(basis) else 0f
+    var percent = node.style.height?.request()
+    for (cell in cells) {
+        if (cell.rowspan != 1) continue
+        val length = cell.node.style.height ?: continue
+        percent = max(percent ?: 0f, length.request())
+    }
+    return percent
+}
+
+/** 优先加高无声明的行。所有行都有高度时，按现有行高比例扩展。 */
+private fun MutableList<Float>.shareRowSpace(rows: List<Int>, extra: Float) {
+    val total = rows.sumOf { this[it].toDouble() }.toFloat()
+    for (i in rows) this[i] += extra * if (total > 0f) this[i] / total else 1f / rows.size
+}
 
 private data class CellInset(
     val horizontal: Float,

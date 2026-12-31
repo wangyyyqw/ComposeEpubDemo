@@ -342,6 +342,7 @@ internal fun measureTableGrid(
     borderSpacingX: Float = 0f,
     borderSpacingY: Float = 0f,
     fixedColumns: TableMeasureResult? = null,
+    adjustRowHeights: ((MutableList<Float>) -> Unit)? = null,
     checkCancellation: () -> Unit = {},
 ): TableGridResult {
     val columnCount = columnSpecified.size
@@ -436,6 +437,7 @@ internal fun measureTableGrid(
         }
     }
 
+    adjustRowHeights?.invoke(rowHeights)
     val columnXs = axisEdges(columns.columnWidths, spacingX, checkCancellation)
     val rowYs = axisEdges(rowHeights, spacingY, checkCancellation)
     val measured = placements.map { slots ->

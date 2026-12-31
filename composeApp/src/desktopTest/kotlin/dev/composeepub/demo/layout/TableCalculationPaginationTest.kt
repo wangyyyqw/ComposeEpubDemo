@@ -213,6 +213,35 @@ class TableCalculationPaginationTest {
     }
 
     @Test
+    fun 定高表先满足行约束再按自然高度分配剩余空间() {
+        val body = "<table><tr><td>甲</td></tr><tr><td>乙<br/>丙</td></tr><tr><td>丁</td></tr></table>"
+        val css = "table{width:260px;height:166px;border-spacing:6px 3px}td{line-height:24px}"
+        for ((rule, expected) in listOf(
+            "tr:first-child{height:40%}" to listOf(64f, 60f, 30f),
+            "td{height:40%}tr+tr td{height:auto}" to listOf(64f, 60f, 30f),
+            "tr:first-child{height:34px}" to listOf(34f, 80f, 40f),
+            "table{height:64px}" to listOf(24f, 48f, 24f),
+        )) {
+            render(body, css + rule, "甲乙\n丙丁") { _, pages ->
+                assertEquals(expected, cells(pages).map { it.height }, rule)
+            }
+        }
+    }
+
+    @Test
+    fun 跨行格不锁死各行且定高表保留行间距() {
+        val body = "<table><tr><td rowspan='2'>甲</td><td>乙</td></tr><tr><td>丙</td></tr>" +
+            "<tr><td>丁</td><td>戊</td></tr></table>"
+        val css = "table{width:260px;min-height:132px;border-spacing:6px 3px}td{line-height:24px}td[rowspan]{height:60px}"
+        render(body, css, "甲乙丙丁戊") { _, pages ->
+            val rects = cells(pages)
+            assertEquals(87.44444f, rects.first().height, .01f)
+            assertEquals(rects[1].height + rects[2].height + 3f, rects.first().height, .01f)
+            assertEquals(129f, rects.last().bottom, .01f)
+        }
+    }
+
+    @Test
     fun 右起表格只翻转格位且跨行合并与原文命中一致() {
         val css = "table{width:280px;table-layout:fixed;direction:rtl;border-spacing:4px}"
         val body = """<table><colgroup><col style="width:60px"/><col style="width:80px"/><col/></colgroup>
