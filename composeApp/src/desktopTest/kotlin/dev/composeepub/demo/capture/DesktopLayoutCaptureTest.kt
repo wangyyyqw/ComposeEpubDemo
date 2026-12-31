@@ -48,7 +48,6 @@ import dev.composeepub.demo.layout.analyzeFullPageImageTree
 import dev.composeepub.demo.layout.applyProseSpacingDefaults
 import dev.composeepub.demo.layout.prepareReaderPagePaint
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
-import dev.composeepub.demo.layout.composeFamily
 import dev.composeepub.demo.ui.ApplicationFontAsset
 import dev.composeepub.demo.ui.ApplicationFontSupply
 import dev.composeepub.demo.ui.BookFontResolution
@@ -443,7 +442,11 @@ private fun captureConfig(viewport: CaptureViewport, fonts: List<CaptureJson>): 
 ) + if (viewport.author) mapOf("styleMode" to "author-css") else emptyMap()
 
 internal class CaptureFonts(directory: File) {
-    val requests = linkedMapOf<List<String>, CaptureJson>()
+    private val history = linkedMapOf<List<String>, CaptureJson>()
+    val requests: MutableMap<List<String>, CaptureJson> get() {
+        activeLease?.resolutions?.forEach(::recordRequest)
+        return history
+    }
     val identities = mutableListOf<CaptureJson>()
     private var activeLease: BookFonts.ChapterLease? = null
     private val faces = listOf("builtin_song" to "SourceHanSerifSC", "builtin_hei" to "SourceHanSansSC")
@@ -470,39 +473,27 @@ internal class CaptureFonts(directory: File) {
         val lease = production.chapterLease(chapter, readFont)
         activeLease = lease
         return try {
-            fun trackedResolve(names: List<String>, resolve: () -> FontFamily?): FontFamily? {
-                val resolved = resolve()
-                val request = lease.resolutions.first { it.declared.map(String::lowercase) == names.map(String::lowercase) }
-                requests[names.toList()] = mapOf(
-                    "declared" to names, "requested" to request.requested, "loadedFamilies" to request.loaded,
-                    "unresolved" to request.unresolved, "unattempted" to request.unattempted,
-                    "chainLimitation" to request.chainLimitation,
-                    "variants" to request.variants.map { variant -> mapOf(
-                        "weight" to variant.weight, "style" to if (variant.style == FontStyle.Italic) "italic" else "normal",
-                        "requested" to variant.requested, "loadedFamilies" to variant.loaded, "unresolved" to variant.unresolved,
-                        "systemFamilies" to variant.systems.map { mapOf("requested" to it.requested, "resolved" to it.resolved) },
-                    ) },
-                    "mode" to "production-desktop-application-supply", "supply" to "m0-four-sourcehan-files",
-                    "glyphVerdict" to "unsupported",
-                )
-                return resolved ?: names.composeFamily()
-            }
-            val original = lease.resolve as? FontRunResolver
-            if (original == null) {
-                block { names -> trackedResolve(names) { lease.resolve(names) } }
-            } else {
-                block(object : FontRunResolver by original {
-                    override fun invoke(names: List<String>): FontFamily? =
-                        trackedResolve(names) { original(names) }
-
-                    override fun resolve(names: List<String>, stretch: Float): FontFamily? =
-                        trackedResolve(names) { original.resolve(names, stretch) }
-                })
-            }
+            // 保留正式分片解析器，字符范围必须在排版逐簇解析时才有意义。
+            block(lease.resolve).also { lease.resolutions.forEach(::recordRequest) }
         } finally {
             activeLease = null
             lease.close()
         }
+    }
+
+    private fun recordRequest(request: BookFontResolution) {
+        history[request.declared] = mapOf(
+            "declared" to request.declared, "requested" to request.requested, "loadedFamilies" to request.loaded,
+            "unresolved" to request.unresolved, "unattempted" to request.unattempted,
+            "chainLimitation" to request.chainLimitation,
+            "variants" to request.variants.map { variant -> mapOf(
+                "weight" to variant.weight, "style" to if (variant.style == FontStyle.Italic) "italic" else "normal",
+                "requested" to variant.requested, "loadedFamilies" to variant.loaded, "unresolved" to variant.unresolved,
+                "systemFamilies" to variant.systems.map { mapOf("requested" to it.requested, "resolved" to it.resolved) },
+            ) },
+            "mode" to "production-desktop-application-supply", "supply" to "m0-four-sourcehan-files",
+            "glyphVerdict" to "unsupported",
+        )
     }
 
     fun embeddedNames(opf: String?, chapter: StyledChapter, index: Int): Map<String, CaptureFontNames> {

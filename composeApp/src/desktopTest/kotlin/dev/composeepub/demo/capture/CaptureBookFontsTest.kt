@@ -12,7 +12,9 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.parseFontFace
 import dev.composeepub.demo.epub.EpubFont
 import dev.composeepub.demo.epub.EpubResourcePaths
+import dev.composeepub.demo.epub.syntheticTrueTypeFont
 import dev.composeepub.demo.layout.FontRunResolver
+import dev.composeepub.demo.layout.FontSubsetResolver
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,6 +25,25 @@ import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 
 class CaptureBookFontsTest {
+    @Test
+    fun 采集保留字符分片解析并记录实际基础字体请求() {
+        val directory = System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")
+        assumeTrue("真实采集字体验证需设置 COMPOSE_EPUB_CAPTURE_FONTS", directory != null)
+        val fonts = CaptureFonts(File(checkNotNull(directory)))
+        val face = assertNotNull(parseFontFace("OPS/style.css", "font-family:Probe;src:url(probe.ttf);unicode-range:U+0041"))
+        val chapter = StyledChapter(StyledElement("body", emptyMap(), CssStyle(), emptyList()), listOf(face))
+        try {
+            fonts.withChapter(chapter, { EpubFont(it, "font/ttf", syntheticTrueTypeFont()) }) { resolve ->
+                val families = listOf("Probe", "serif")
+                assertNotNull(resolve(families))
+                val subsets = resolve as FontSubsetResolver
+                val projected = assertNotNull(subsets.project("A甲", CssStyle(fontFamilies = families)))
+                assertEquals(1, projected.spanStyles.first().end)
+            }
+            assertTrue(listOf("serif") in fonts.requests)
+        } finally { fonts.close() }
+    }
+
     @Test
     fun `冻结声明保留未命中地址且资源身份取自本章字节`() {
         val directory = System.getenv("COMPOSE_EPUB_CAPTURE_FONTS")
