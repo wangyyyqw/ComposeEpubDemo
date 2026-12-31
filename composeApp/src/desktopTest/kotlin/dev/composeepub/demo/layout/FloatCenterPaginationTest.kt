@@ -73,9 +73,23 @@ class FloatCenterPaginationTest {
     }
 
     @Test
+    fun 居中首行的不换行空格参与测宽与命中() {
+        val chapter = chapter(240, "text-align:center", EpubText(multilineText))
+        val page = pages(chapter).single()
+        assertSource(chapter, listOf(page), multilineText)
+        for (line in page.lines) {
+            assertEquals(160f, line.rect.center.x, 0.01f)
+            assertGeometry(page, line)
+        }
+        assertTextHit(chapter, page, page.lines.first(), 0)
+        assertTextHit(chapter, page, page.lines.first(), 1)
+    }
+
+    @Test
     fun `同一TLR的不同宽行在拆页和真实绘制中保留逐行原点`() {
         val text = multilineText
-        val chapter = chapter(240, "text-align: center", EpubText(text))
+        // 右起段落的首个不换行空格在视觉右端，首行与后续行需要不同的绘制原点。
+        val chapter = chapter(240, "text-align: center; direction:rtl", EpubText(text))
         val whole = pages(chapter).single()
         val split = pages(chapter, height = 64)
         assertTrue(whole.lines.size >= 3)
@@ -102,7 +116,7 @@ class FloatCenterPaginationTest {
         for (ancestor in listOf(false, true)) {
             val transform = "transform:translateX(1px)"
             val chapter = chapter(
-                240, "text-align:center; ${if (ancestor) "" else transform}",
+                240, "text-align:center; direction:rtl; ${if (ancestor) "" else transform}",
                 EpubText(multilineText), ancestorStyle = transform.takeIf { ancestor },
             )
             val page = pages(chapter).single()
@@ -125,7 +139,7 @@ class FloatCenterPaginationTest {
         for (ancestor in listOf(false, true)) {
             val transform = "transform:translate(-360px,32px)"
             val chapter = chapter(
-                240, "text-align:center; margin-left:400px; ${if (ancestor) "clip-path:inset(0)" else transform}",
+                240, "text-align:center; direction:rtl; margin-left:400px; ${if (ancestor) "clip-path:inset(0)" else transform}",
                 EpubText(multilineText), ancestorStyle = transform.takeIf { ancestor },
             )
             val page = pages(chapter).single()
@@ -224,8 +238,8 @@ class FloatCenterPaginationTest {
         val line = page.lines.single()
         assertSource(chapter, listOf(page), padded)
         assertEquals(160.5f, line.rect.center.x, 0.01f)
-        assertEquals(line.rect.left, line.textLayout.getBoundingBox(1).left + line.layoutOrigin.x, 0.01f)
-        assertEquals(line.rect.right, line.textLayout.getBoundingBox(4).right + line.layoutOrigin.x, 0.01f)
+        assertEquals(line.rect.left, line.textLayout.getBoundingBox(0).left + line.layoutOrigin.x, 0.01f)
+        assertEquals(line.rect.right, line.textLayout.getBoundingBox(padded.lastIndex).right + line.layoutOrigin.x, 0.01f)
         assertDrawOrigin(page, line)
         assertTextHit(chapter, page, line, 1)
     }
@@ -289,7 +303,7 @@ class FloatCenterPaginationTest {
         val layout = line.textLayout
         val row = layout.getLineForOffset(line.layoutStart)
         val boxes = (line.layoutStart until layout.getLineEnd(row, visibleEnd = true)).mapNotNull { offset ->
-            if (layout.layoutInput.text[offset] == '\uFFFC' || layout.layoutInput.text[offset].isWhitespace()) null
+            if (layout.layoutInput.text[offset] == '\uFFFC' || layout.layoutInput.text[offset] in " \t\n\r") null
             else layout.getBoundingBox(offset).translate(line.layoutOrigin).takeIf { it.width > 0f }
         } + page.images.filter { image -> image.anchorOffset in line.firstOffset until line.endOffset }.map { it.rect }
         if (boxes.isNotEmpty()) {
