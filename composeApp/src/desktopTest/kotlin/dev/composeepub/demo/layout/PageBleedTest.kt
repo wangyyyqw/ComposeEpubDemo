@@ -729,6 +729,28 @@ class PageBleedTest {
     }
 
     @Test
+    fun 负外边距祖先允许内部底色与点线越过版心但仍裁剪溢出内容() {
+        val body = "<section><div><div class='inner'>A</div></div></section>"
+        val style = "section{margin:-24px -8px 0;padding:2px}" +
+            ".inner{height:48px;background:red;border:3px dotted blue;border-radius:6px}"
+        val page = pages(body, style).single()
+        val frame = page.borders.single()
+        assertTrue(frame.marginEdges.top && frame.marginEdges.left && frame.marginEdges.right)
+        assertEquals(frame.rect, page.backgrounds.single().rect)
+        pixels(page) { color ->
+            assertEquals(Color.Red, color(120, 24))
+            assertTrue((40..180).any { x -> (10..14).any { y -> color(x, y).blue > .8f && color(x, y).red < .2f } })
+            assertEquals(Color.Red, color(10, 28))
+        }
+        val overflow = "$style section{margin-left:-4px} .inner{margin-left:-12px}"
+        pixels(pages(body, overflow).single()) { color -> assertEquals(Color.Red, color(6, 24)) }
+        pixels(pages(body, "$overflow section{overflow:hidden}").single()) { color ->
+            assertEquals(Color.White, color(6, 24))
+            assertEquals(Color.Red, color(120, 24))
+        }
+    }
+
+    @Test
     fun 负外边距文字保留版心外字形() {
         val page = pages("<p>MMMM</p>", "p{margin-left:-10px;text-indent:0;font-size:20px}").single()
         pixels(page) { color ->

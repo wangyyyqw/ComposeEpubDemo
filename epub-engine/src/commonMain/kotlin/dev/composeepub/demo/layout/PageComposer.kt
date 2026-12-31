@@ -66,6 +66,8 @@ internal class PageBand(
     val overflow: CssOverflow = CssOverflow.Visible,
     val relativeOffset: Offset = Offset.Zero,
 ) {
+    /** 保留普通流父盒，未创建绘制组的容器也可能有负外边距。 */
+    var parentBand: PageBand? = null
     var pageBackgroundCandidate = false
     val clipOverflow get() = overflow != CssOverflow.Visible
     var container: RetainedContainer? = null
@@ -253,6 +255,7 @@ internal class PageComposer(
         if (box.band.effectGroupId == null && box.paintsTogether()) {
             box.band.effectGroupId = nextPaintGroupId++
         }
+        box.band.parentBand = activeBands.lastOrNull()?.band
         box.band.parentGroupId = parentGroup
         box.band.ownerGroupId = box.band.effectGroupId ?: parentGroup
         val start = if (publicationSpecialAxis) position + publicationPendingTop() + box.insetTop else position
@@ -2353,6 +2356,27 @@ internal class PageComposer(
         return extent to rects
     }
 
+    // 仅在祖先和当前装饰都越界的方向放开版心。绘制组仍负责 overflow 和圆角裁剪。
+    private fun PageBand.decorationMargins(rect: Rect): CssBleed {
+        val viewport = this@PageComposer.width
+        if (rect.left >= 0f && rect.right <= viewport && rect.top >= 0f) return noBleed
+        var edges = margin.marginEdges(rect, viewport)
+        var ancestor = parentBand
+        while (ancestor != null) {
+            val range = draft.bands[ancestor]
+            if (range != null) {
+                val outer = ancestor.margin.marginEdges(ancestor.rect(range), viewport)
+                if (outer.any) edges = edges.withMargins(CssBleed(
+                    left = outer.left && rect.left < 0f,
+                    right = outer.right && rect.right > viewport,
+                    top = outer.top && range.starts && rect.top < 0f,
+                ))
+            }
+            ancestor = ancestor.parentBand
+        }
+        return edges
+    }
+
     /** 四边定位的空框在父框分片确定后测量，负层级保留在独立绘制组中。 */
     private fun placeStretchBorders(scrollRects: Map<PageBand, Rect>) {
         for ((band, range) in draft.bands) {
@@ -2428,7 +2452,7 @@ internal class PageComposer(
                         range.starts && band === draft.headingBackdrop -> bleed.copy(top = true)
                         else -> bleed
                     },
-                    marginEdges = band.margin.marginEdges(base, width),
+                    marginEdges = band.decorationMargins(base),
                 )
             }
         } + draft.tableBackgrounds.map { it.shifted(relative.of(it.paintGroupId)) }
@@ -2444,7 +2468,7 @@ internal class PageComposer(
                 scrollRects[band]?.translate(shift),
                 roundedBox = band.backgroundBox?.takeIf { it.radius != null },
                 bleed = band.decorationBleed(base, width),
-                marginEdges = band.margin.marginEdges(base, width),
+                marginEdges = band.decorationMargins(base),
             )
         } + draft.tableBorders.map { it.shifted(relative.of(it.paintGroupId)) }
         val paintGroups = (draft.bands.mapNotNull { (band, range) ->

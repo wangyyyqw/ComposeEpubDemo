@@ -1,0 +1,85 @@
+/* 原章使用 p2.jpg 和内嵌字体。样书复用 011 的夜空，保留原书字体名和 0m 拼写。 */
+body {
+  padding: 0%;
+  margin-top: 0%;
+  margin-bottom: 0%;
+  margin-left: 1%;
+  margin-right: 1%;
+  line-height: 130%;
+  text-align: justify;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+p {
+  text-align: justify;
+  text-indent: 2em;
+  line-height: 130%;
+  margin-right: 1%;
+  margin-left: 1%;
+  font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+
+div {
+  margin: 0px;
+  padding: 0px;
+  line-height: 130%;
+  text-align: center;
+  font-family: "zw";
+}
+
+div.zwfour {
+  margin: 0em 0em 0em 0em;
+  text-align: left;
+  text-indent: 0em;
+  duokan-text-indent: 0em;
+  duokan-bleed: lefttopright;
+}
+
+img.zwfour {
+  width: 100%;
+}
+
+body.zhenwen5 {
+  background: #ffffff url(../011/Images/night.png) no-repeat center;
+  background-size: 100%;
+  background-position: top center;
+  background-attachment: fixed;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+h1.shkuang {
+  margin: 1em 2% 1em 1em;
+  font-family: "mm";
+  font-size: 1.1em;
+  text-align: left;
+  color: #151c24;
+  line-height: 1.3em;
+}
+
+p.shuangkuang {
+  font-family: "sy";
+  font-size: 0.5em;
+  line-height: 1.3em;
+  text-align: left;
+  color: #f56872;
+  margin: 1em 1% 1em 1.7em;
+  duokan-text-indent: 0em;
+  text-indent: 0em;
+  font-weight: 900;
+}
+
+div.borderin2 {
+  margin: 0m 0em 0em 0em;
+  padding: 2em 0.5em 0.5em 0.5em;
+  border: 3px dotted #3d3b4f;
+  border-radius: 15px;
+}
+
+div.outborder2 {
+  margin: -84% 0em;
+  padding: 0.25em;
+  border: 4px solid #19222b;
+  border-radius: 20px;
+  background-color: #fff;
+}

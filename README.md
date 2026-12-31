@@ -290,6 +290,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 073 | 居中短段与带框正文 · [CSS](tools/epub_styles/073-居中短段与带框正文.css) · [HTML](tools/epub_styles/073-居中短段与带框正文.html) | 阅读字号 20px、行高 1.6 时，三行署名均为 16px，行高 20.8px，段距 16px，通用 2em 缩进归零。说明文字为 15px，行高 24px，保留 5px 左边框和 10px 左内边距。头图三边出血并保持比例，标题上距 30px。 |
 | 074 | 浮动避让与居中长段 · [CSS](tools/epub_styles/074-浮动避让与居中长段.css) · [HTML](tools/epub_styles/074-浮动避让与居中长段.html) | 首个普通块的负上距与祖先折叠，左浮动图与右图一起上移，单图 div 不补段距。标题行越过浮动外框底部后按整行居中。阅读字号 20px、行高 1.6 时，两层 0.8em 的长段字号 12.8px、行高 20.48px，短句保留 15.36px 行高。 |
 | 075 | 多看全屏窄图与阅读状态栏 · [CSS](tools/epub_styles/075-多看全屏窄图与阅读状态栏.css) · [HTML](tools/epub_styles/075-多看全屏窄图与阅读状态栏.html) · [书脊](tools/epub_styles/075-多看全屏窄图与阅读状态栏.properties) | 《白之书》分卷 SVG 引用非主封面，书脊声明 `duokan-page-fullscreen`。样书复用 042 的 `art.png`，命中 `art~slim.png` 后铺满纸面，隐藏时间、电量和进度。窄图解码失败时沿用原图的显示与角标规则。 |
+| 076 | 负外边距与嵌套装饰 · [CSS](tools/epub_styles/076-负外边距与嵌套装饰.css) · [HTML](tools/epub_styles/076-负外边距与嵌套装饰.html) | 《白之书》「假面舞会」使用三边出血头图和 −84% 上下外边距。白色圆角卡片上移后，内层背景与 3px 点线框可随父盒进入版心外，四边点线完整，保留父盒的 overflow 裁剪。样书使用自制吊饰和回退字体。 |
 
 ### 回归与对照采集
 
