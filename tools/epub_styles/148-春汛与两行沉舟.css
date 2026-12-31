@@ -1,0 +1,8 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #263e52; font-size: 16px; line-height: 1.6; }
+h2 { font: bold 20px/30px serif; margin-bottom: 18px; color: #22605e; }
+p { text-indent: 0; text-align: left; margin-bottom: 14px; }
+p::first-letter { color: #b34c26; }
+.drop { initial-letter: 2; }
+.drop::first-letter { initial-letter: 2; font-size: 32px; }
+.float::first-letter { float: left; font-size: 32px; line-height: 1.1; margin-right: 4px; }

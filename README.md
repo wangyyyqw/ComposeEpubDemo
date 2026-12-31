@@ -360,6 +360,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 143 | 卷首与半行落款 · [CSS](tools/epub_styles/143-卷首与半行落款.css) · [HTML](tools/epub_styles/143-卷首与半行落款.html) | 分别使用四种空格检查占位段的行高、底色与后续落款。 |
 | 144 | 卷首与双格校记 · [CSS](tools/epub_styles/144-卷首与双格校记.css) · [HTML](tools/epub_styles/144-卷首与双格校记.html) | 对比 content-box 和 border-box 的百分比面板，检查边缘和表格净宽。 |
 | 145 | 卷首与一纸书目 · [CSS](tools/epub_styles/145-卷首与一纸书目.css) · [HTML](tools/epub_styles/145-卷首与一纸书目.html) | 在窄屏书目表中组合相对字号、单元格最小宽度和多行说明。 |
+| 146 | 春汛与一字报春 · [CSS](tools/epub_styles/146-春汛与一字报春.css) · [HTML](tools/epub_styles/146-春汛与一字报春.html) | 用相同字形区分首字的固定像素、段落相对字号和根相对字号。 |
+| 147 | 春汛与着色初潮 · [CSS](tools/epub_styles/147-春汛与着色初潮.css) · [HTML](tools/epub_styles/147-春汛与着色初潮.html) | 比较仅声明颜色、显式继承和局部相对字号，检查首字与正文字号。 |
+| 148 | 春汛与两行沉舟 · [CSS](tools/epub_styles/148-春汛与两行沉舟.css) · [HTML](tools/epub_styles/148-春汛与两行沉舟.html) | 同页比较下沉首字和浮动首字的占位、行数和回流。 |
+| 149 | 春汛与上下两声 · [CSS](tools/epub_styles/149-春汛与上下两声.css) · [HTML](tools/epub_styles/149-春汛与上下两声.html) | 首字组合字符跨两个节点，比较普通排版、显式配色和下沉时的原文锚点。 |
+| 150 | 春汛与首行藏风 · [CSS](tools/epub_styles/150-春汛与首行藏风.css) · [HTML](tools/epub_styles/150-春汛与首行藏风.html) | 首行和首字分别设定相对字号，检查叠加顺序与第二行的恢复。 |
 
 ### 回归与对照采集
 
