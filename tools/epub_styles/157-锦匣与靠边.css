@@ -1,0 +1,14 @@
+html, body, h2, div, p, section { margin: 0; padding: 0; }
+body { color: #453554; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+.frame { display: grid; width: 252px; margin: 0 auto 12px; background: #f4e6ca;
+  grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 68px; gap: 6px; }
+div { text-align: center; color: white; font: 14px/24px serif; }
+.a { background: #994057; }
+.b { background: #23665d; }
+.c { background: #664980; }
+p { width: 252px; margin: 0 auto; }
+div { padding: 4px 8px; border-left: 2px solid #c29a53; }
+.frame { align-items: center; }
+.upper div { margin: 0 6px 0 auto; }
+.lower div { margin: 0 auto 0 6px; }

@@ -370,6 +370,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 153 | 织锦与两重锦带 · [CSS](tools/epub_styles/153-织锦与两重锦带.css) · [HTML](tools/epub_styles/153-织锦与两重锦带.html) | 比较拉伸与明确定高网格项的内层半高纹样，检查边缘内距。 |
 | 154 | 织锦与横竖牵引 · [CSS](tools/epub_styles/154-织锦与横竖牵引.css) · [HTML](tools/epub_styles/154-织锦与横竖牵引.html) | 同时设置水平、垂直自动外距，核查从右向左布列后的格内对齐。 |
 | 155 | 织锦与余线收拢 · [CSS](tools/epub_styles/155-织锦与余线收拢.css) · [HTML](tools/epub_styles/155-织锦与余线收拢.html) | 针对不同轨道的百分比最大和最小高度检查拉伸边界。 |
+| 156 | 锦匣与藏签 · [CSS](tools/epub_styles/156-锦匣与藏签.css) · [HTML](tools/epub_styles/156-锦匣与藏签.html) | 对照居中与四边自动外距，检查单字、内距、边框共同占宽。 |
+| 157 | 锦匣与靠边 · [CSS](tools/epub_styles/157-锦匣与靠边.css) · [HTML](tools/epub_styles/157-锦匣与靠边.html) | 检查单侧自动外距与另一侧固定留白能否同时生效。 |
+| 158 | 锦匣与余幅 · [CSS](tools/epub_styles/158-锦匣与余幅.css) · [HTML](tools/epub_styles/158-锦匣与余幅.html) | 用固定列宽核对小数比例列在定宽子项之后分配余幅的结果。 |
+| 159 | 锦匣与等分 · [CSS](tools/epub_styles/159-锦匣与等分.css) · [HTML](tools/epub_styles/159-锦匣与等分.html) | 比较带边框和内距的主签在比例列与定宽列中的右边缘。 |
+| 160 | 锦匣与窄格 · [CSS](tools/epub_styles/160-锦匣与窄格.css) · [HTML](tools/epub_styles/160-锦匣与窄格.html) | 比较默认比例列和可缩至零的比例列对相邻色块遮挡的影响。 |
 
 ### 回归与对照采集
 
