@@ -217,10 +217,43 @@ class VerticalParagraphLayoutTest {
     }
 
     @Test
+    fun 竖排数字注音每四位合排且不拆组合键帽() = fixture(
+        "<ruby>灯号<rt>1234567\uFE0F\u20E3</rt></ruby>",
+        "rt {font-size:10px;text-combine-upright:digits}", 400f,
+    ) { f ->
+        val glyphs = f.vertical.initialColumns.single().line.verticalRubies.single().glyphs
+        assertEquals(listOf("1234", "56", "7\uFE0F\u20E3"), glyphs.map(::text))
+        assertEquals(listOf(true, true, false), glyphs.map { it.combined })
+    }
+
+    @Test
+    fun 混合注音使用自身字向和字簇宽度且不占正文来源() = fixture(
+        "前<ruby>港<rt>ga\u030cng</rt></ruby><ruby>灯台<rt>とうだい</rt></ruby>" +
+            "<ruby>岬<rt style='text-orientation:sideways'>角</rt></ruby>" +
+            "<ruby>塔<rt style='text-combine-upright:all'>AB</rt></ruby>后",
+        "rt {font-size:10px}", 400f,
+    ) { f ->
+        val column = f.vertical.initialColumns.single()
+        assertEquals("前港灯台岬塔后", column.sourceText)
+        val (pinyin, kana, side, tower) = column.line.verticalRubies
+        assertEquals(listOf("g", "a\u030c", "n", "g"), pinyin.glyphs.map(::text))
+        assertEquals(listOf(0, 1, 3, 4), pinyin.glyphs.map { it.layoutStart })
+        for (glyph in pinyin.glyphs) {
+            assertEquals(90f, glyph.rotationDegrees)
+            assertEquals(glyph.layout.getLineRight(0) - glyph.layout.getLineLeft(0), glyph.rect.height, .01f)
+        }
+        assertEquals(30f, (pinyin.glyphs.first().rect.top + pinyin.glyphs.last().rect.bottom) / 2f, .01f)
+        assertTrue(kana.glyphs.all { it.rotationDegrees == 0f && it.rect.height == 10f })
+        assertEquals(90f, side.glyphs.single().rotationDegrees)
+        assertTrue(tower.glyphs.single().combined)
+        assertEquals("AB", text(tower.glyphs.single()))
+    }
+
+    @Test
     fun `行内图片保留实际宽高与锚点且注音在基文对应列侧独立正立`() {
         for (position in listOf("over", "under")) fixture(
             "前<ruby>山水<rt style='font-size:10px'>shan</rt></ruby><img src='mark.png'/>後",
-            "rt { ruby-position:$position }", 400f,
+            "rt { ruby-position:$position; text-orientation:upright }", 400f,
         ) { f ->
             val measured = f.vertical.initialColumns.single()
             val line = measured.line

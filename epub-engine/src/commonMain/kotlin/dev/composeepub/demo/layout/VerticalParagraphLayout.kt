@@ -283,12 +283,8 @@ private class VerticalColumnLayout(
 
     private fun glyph(start: Int, end: Int, style: InlineStyle): ReaderVerticalGlyph {
         val combined = end - start > 1 && text[start] in '0'..'9'
-        val upright = combined || when (orientation ?: style.textOrientation) {
-            CssTextOrientation.Upright -> true
-            CssTextOrientation.Sideways -> false
-            CssTextOrientation.Mixed -> text.scalarAt(start).isVerticalUpright()
-        }
-        val verticalMark = upright && text[start] in "，。、：；！？「」『』（）《》〈〉【】〔〕［］…—"
+        val upright = combined || (orientation ?: style.textOrientation).uprightAt(text, start)
+        val verticalMark = upright && text[start] in VERTICAL_MARKS
         val layout = measureText(paragraph.text.subSequence(start, end), style, verticalMark)
         // 冻结正立字格和合并数字占原始 CSS 的一 em，绘制字号仍由 span 的 used 值控制。
         val size = style.computedFontSize ?: style.span.fontSize.takeUnless { it == TextUnit.Unspecified }?.value ?: css.fontSize
@@ -356,22 +352,42 @@ private class VerticalColumnLayout(
         }
     }
 
-    private fun rubyGlyphs(ruby: InlineRuby, base: Rect): List<ReaderVerticalGlyph> = buildList {
+    private fun rubyGlyphs(ruby: InlineRuby, base: Rect): List<ReaderVerticalGlyph> {
         val style = ruby.style.inline
         val size = style.span.fontSize.takeUnless { it == TextUnit.Unspecified }?.value ?: css.fontSize / 2f
-        val count = ruby.text.scalarCount(checkCancellation)
-        var y = base.top + (base.height - count * size) / 2f
         val left = if (ruby.style.position == CssRubyPosition.Under) -size / 2f else base.width - size / 2f
-        var start = 0
-        while (start < ruby.text.length) {
+        val glyphs = measureRuby(ruby.text, style, size)
+        // 拼音按旋转前的实际字宽推进，组合声调和基字共用一个字格。注音不参与正文断列。
+        var y = base.center.y - glyphs.sumOf { it.rect.height.toDouble() }.toFloat() / 2f
+        return glyphs.map { glyph ->
             checkCancellation()
-            val end = ruby.text.scalarEnd(start)
-            val builder = AnnotatedString.Builder(ruby.text.substring(start, end))
+            val top = y
+            y += glyph.rect.height
+            glyph.inCell(Rect(left, top, left + size, y))
+        }
+    }
+
+    private fun measureRuby(value: String, style: InlineStyle, size: Float): List<ReaderVerticalGlyph> = buildList {
+        val combine = style.textCombineUpright
+        val ends = if (combine == CssTextCombineUpright.All) listOf(value.length)
+            else graphemeClusterEnds(value, checkCancellation)
+        var start = 0
+        var index = 0
+        while (index < ends.size) {
+            checkCancellation()
+            val first = ends[index++]
+            if (combine == CssTextCombineUpright.Digits && first == start + 1 && value[start] in '0'..'9') {
+                index = value.digitGroupEnd(ends, index, start)
+            }
+            val end = ends[index - 1]
+            val combined = combine == CssTextCombineUpright.All || end > first
+            val upright = combined || style.textOrientation.uprightAt(value, start)
+            val builder = AnnotatedString.Builder(value.substring(start, end))
             style.paint?.let { builder.addReaderPaint(it, 0, end - start) }
-            val layout = measureText(builder.toAnnotatedString(), style)
-            val glyph = ReaderVerticalGlyph(start, end, Rect.Zero, layout, Offset.Zero, 0f)
-            add(glyph.inCell(Rect(left, y, left + size, y + size)))
-            y += size
+            val layout = measureText(builder.toAnnotatedString(), style, upright && value[start] in VERTICAL_MARKS)
+            val advance = if (upright) size else layout.verticalTextBounds().width
+            add(ReaderVerticalGlyph(start, end, Rect(0f, 0f, 0f, advance), layout, Offset.Zero,
+                if (upright) 0f else 90f, combined = combined))
             start = end
         }
     }
@@ -406,15 +422,23 @@ private fun String.scalarEnd(offset: Int): Int = offset +
 private fun String.scalarAt(offset: Int): Int = if (scalarEnd(offset) == offset + 1) this[offset].code else
     0x10000 + ((this[offset].code - 0xD800) shl 10) + (this[offset + 1].code - 0xDC00)
 
-private fun String.scalarCount(checkCancellation: () -> Unit): Int {
-    var count = 0
-    var offset = 0
-    while (offset < length) {
-        checkCancellation()
-        count++
-        offset = scalarEnd(offset)
+// 只合并独立的数字字簇，避开带组合键帽的数字。
+private fun String.digitGroupEnd(ends: List<Int>, next: Int, start: Int): Int {
+    var index = next
+    while (index < ends.size) {
+        val end = ends[index - 1]
+        if (end - start == 4 || ends[index] != end + 1 || this[end] !in '0'..'9') break
+        index++
     }
-    return count
+    return index
+}
+
+private const val VERTICAL_MARKS = "，。、：；！？「」『』（）《》〈〉【】〔〕［］…—"
+
+private fun CssTextOrientation.uprightAt(value: String, start: Int): Boolean = when (this) {
+    CssTextOrientation.Upright -> true
+    CssTextOrientation.Sideways -> false
+    CssTextOrientation.Mixed -> value.scalarAt(start).isVerticalUpright()
 }
 
 /** 冻结引擎 mixed 的明确范围；不将其冒称完整 Unicode Vertical_Orientation 表。 */

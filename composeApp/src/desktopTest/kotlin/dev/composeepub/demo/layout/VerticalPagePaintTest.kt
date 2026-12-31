@@ -43,7 +43,10 @@ class VerticalPagePaintTest {
             val line = page.lines.single()
             assertEquals(Rect(66f, 0f, 90f, 32f), line.rect)
             val ruby = line.verticalRubies.single().glyphs.single()
-            assertEquals(Rect(84f, 2f, 96f, 14f), ruby.rect)
+            assertEquals(90f, ruby.rotationDegrees)
+            assertEquals(90f, ruby.rect.center.x)
+            assertEquals(8f, ruby.rect.center.y, .01f)
+            assertEquals(ruby.layout.getLineRight(0) - ruby.layout.getLineLeft(0), ruby.rect.height, .01f)
             val pixels = raster(page, prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black)))
             val ink = pixels.indices.filter { pixels[it] == Color.Red.toArgb() }
             assertTrue(ink.isNotEmpty(), "注音必须产生真实红色字形像素")
