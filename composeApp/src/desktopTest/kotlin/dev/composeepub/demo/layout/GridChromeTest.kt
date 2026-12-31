@@ -308,6 +308,21 @@ class GridChromeTest {
         assertTrue(pages.all { page -> page.lines.all { it.rect.bottom <= 30f } })
     }
 
+    @Test
+    fun 网格中嵌套弹性图文标签的位图不受文字基线裁剪() {
+        val page = render("<section><div><img src='s.png'/><b>甲</b></div><div>乙</div></section>",
+            "grid-template-columns:1fr 1fr;gap:12px",
+            extra = "section>div{padding:8px;border:2px solid}section>div:first-child{display:flex;" +
+                "gap:6px;align-items:center}img{width:16px;height:16px}b{line-height:24px}").single()
+        val image = page.images.single()
+        assertEquals(10f, image.rect.left, .01f)
+        assertEquals(14f, image.rect.top, .01f)
+        assertEquals(16f, image.rect.height, .01f)
+        assertEquals(image.contentRect, image.rect)
+        val label = page.tableLines.first { it.textLayout.layoutInput.text.text == "甲" }
+        assertEquals(image.rect.right + 6f, label.rect.left, .01f)
+    }
+
     // Chrome 在 240px 宽容器中的实际边框盒，保留子像素；每项依次为左、上、宽、高。
     private fun checkGrid(css: String, styles: List<String>, vararg expected: List<Float>) {
         val items = styles.mapIndexed { i, style -> "<div style='$style'>${'A' + i}</div>" }.joinToString("")

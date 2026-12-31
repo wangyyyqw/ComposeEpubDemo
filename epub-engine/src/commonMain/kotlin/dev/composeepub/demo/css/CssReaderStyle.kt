@@ -32,6 +32,8 @@ internal class CssReaderScope(
 ) {
     private val css = authored.style
     private val floatingImage = css.float != CssFloat.None && element.containsOnlyImages()
+    private val inlineImage = element.tag == "img" && css.display == CssDisplay.Inline &&
+        css.float == CssFloat.None && parent?.imageRow != true && css.writingMode == CssWritingMode.HorizontalTb
     private val imageRow = css.float == CssFloat.None && element.containsOnlyImages()
     val wideSpaceOnly = element.isWideSpaceParagraph() && !css.needsSpaceLineBox()
     private val textWidth = if (css.display == CssDisplay.Block && css.width != null && reader.fontSize != null &&
@@ -193,7 +195,7 @@ internal class CssReaderScope(
         val root = boxRootSize(css)
         val basis = when {
             root != null -> cascade.inlineBoxStyle(css, size, root, reader.fontSize)
-            component -> componentBox(size)
+            component || inlineImage && size != css.fontSize -> componentBox(size)
             else -> css
         }
         val margin = if (root != null) basis.margin else readerMargins()

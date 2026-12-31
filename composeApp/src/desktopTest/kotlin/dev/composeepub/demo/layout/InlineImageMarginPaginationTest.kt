@@ -129,6 +129,23 @@ class InlineImageMarginPaginationTest {
         }
     }
 
+    @Test
+    fun 段内图标按最终字号计算长宽并保留固定像素() {
+        for (size in listOf(16f, 22f)) {
+            render("<p>路标<img src='picture.png'/>在前</p>", size, "width:1em;height:1em") { chapter, root, pages ->
+                val page = pages.single()
+                val image = page.images.single()
+                assertEquals(size, image.contentRect.width, .01f)
+                assertEquals(size, image.contentRect.height, .01f)
+                assertEquals(image.cfi, page.hitTest(image.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+                assertEquals(ChapterTextCoordinates(chapter, root).text, page.sourceText)
+            }
+            render("<p>路标<img src='picture.png'/>在前</p>", size) { _, _, pages ->
+                assertEquals(18f, pages.single().images.single().contentRect.height, .01f)
+            }
+        }
+    }
+
     private fun render(body: String, target: Float, imageStyle: String = "", width: Int = 200,
         test: (EpubChapter, StyledElement, List<ReaderPage>) -> Unit) {
         val css = "html,body,p{margin:0;padding:0}body{font-size:1em;line-height:20px}" +

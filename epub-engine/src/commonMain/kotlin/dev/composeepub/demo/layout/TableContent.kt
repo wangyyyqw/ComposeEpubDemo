@@ -279,8 +279,8 @@ internal class TableCellContentBuilder(
             width == null && node.attributes["width"]?.trim()?.endsWith('%') == true
         ) relativeImages = true
         else fixedImageWidth = maxOf(fixedImageWidth, image.size.width + margins.left + margins.right)
-        // 图标独占弹性格时已按自身尺寸对齐，不能再沿文字基线下移。
-        val alignment = if (scope == null && image.icon != null) InlineImageAlignment(CssVerticalAlign.Top)
+        // 独占弹性或网格格位的图片已按自身尺寸对齐，再沿文字基线下移会裁掉图底。
+        val alignment = if (scope == null) InlineImageAlignment(CssVerticalAlign.Top)
             else current.objectAlignment(image.size.height) { span(it, null).span }
         inline(paragraphStyle).addImage(image, span(node.style, background), node.sourcePath, alignment, margins)
     }
