@@ -39,7 +39,7 @@ class BorderImagePaginationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
-    fun `居中固定宽图框优先收窄装饰边保留内容宽和四角比例`() {
+    fun `固定宽图框保留声明的内容宽和四边厚度且仅剩余空间为正时居中`() {
         fun frame(width: Int) = pages(
             "#frame { width:${width}px; height:80px; margin:auto; border:30px solid transparent; " +
                 "border-image:url(images/frame.png) 25% stretch; }",
@@ -48,9 +48,9 @@ class BorderImagePaginationTest {
 
         val narrow = frame(200)
         assertEquals(0f, narrow.left)
-        assertEquals(240f, narrow.right)
-        assertEquals(120f, narrow.height)
-        assertEquals(240f, frame(300).width)
+        assertEquals(260f, narrow.right)
+        assertEquals(140f, narrow.height)
+        assertEquals(360f, frame(300).width)
         val wide = frame(140)
         assertEquals(20f, wide.left)
         assertEquals(140f, wide.height)
