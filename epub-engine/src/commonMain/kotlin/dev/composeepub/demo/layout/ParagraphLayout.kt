@@ -1018,14 +1018,16 @@ internal class ParagraphLayout(
         val quotes = if (result.lineCount > 1 && result.layoutInput.placeholders.isNotEmpty()) {
             chineseQuoteBreaks(resolved.text, css, checkCancellation)
         } else emptyList()
-        val spaced = punctuation?.takeIf {
-            quotes.isNotEmpty() || it.hasAdjustments || it.hasEdgeAdjustments || result.needsLineRefit(box.width)
-        }?.let {
+        val indentLimit = if (projectRuns && !prepared.hasBidiControls && css.direction == CssDirection.Ltr &&
+            css.writingMode == CssWritingMode.HorizontalTb && plan.map == null) result.indentWordProbeLimit(checkCancellation) else null
+        val refit = punctuation != null && (quotes.isNotEmpty() || punctuation.hasAdjustments ||
+            punctuation.hasEdgeAdjustments || result.needsLineRefit(box.width))
+        val spaced = if (refit || indentLimit != null) {
             val probes = lineMeasurer ?: TextMeasurer(result.layoutInput.fontFamilyResolver, cssDensity,
                 LayoutDirection.Ltr, cacheSize = 64).also { lineMeasurer = it }
             SpacedParagraph(SpacedParagraphInput(resolved, result.layoutInput, box.width, firstLine,
-                autospaceOffsets(prepared), quotes), it, probes, checkCancellation).lines(result)
-        }
+                autospaceOffsets(prepared), quotes, indentLimit), punctuation, probes, checkCancellation).lines(result)
+        } else null
         val tail = if (plan.points.isEmpty()) null else hyphenTail(css)
         val lines = (spaced?.let { sources.spacedLines(it, box.width) } ?: sources.lines(result, left)).map { measured ->
             val line = measured.line
@@ -1302,7 +1304,11 @@ internal class ParagraphLayout(
         val wrapping = css.whiteSpace != CssWhiteSpace.Pre && css.whiteSpace != CssWhiteSpace.NoWrap
         // 相对长度换算可能比整数边界小一个浮点步长，例如 18.4 × 18 ÷ 16 × 10。
         val widthPixels = nativeWidth ?: paragraphWidthPixels(width)
-        val style = css.toTextStyle(width, family(css), usedFontSize(css))
+        val base = css.toTextStyle(width, family(css), usedFontSize(css))
+        // 禁止软换行时，原生缩进仍可能让超宽词另起一行。
+        val style = if (!wrapping && projectRuns && css.writingMode == CssWritingMode.HorizontalTb) {
+            base.copy(textIndent = TextIndent.None)
+        } else base
         val constraints = Constraints.fitPrioritizingWidth(
             minWidth = widthPixels,
             maxWidth = if (wrapping) widthPixels else Constraints.Infinity,

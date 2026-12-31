@@ -58,7 +58,7 @@ internal fun String.justifyCodePointAt(offset: Int): Int {
 
 private fun Int.isJustifyBoundary() = this == 0x0a || this == 0x0d || this == 0xfffc || this == 0x200b
 
-private fun Int.isJustifyWordPart() = this in 0x21..0x7e || this in 0xc0..0x24f ||
+internal fun Int.isJustifyWordPart() = this in 0x21..0x7e || this in 0xc0..0x24f ||
     this in 0x370..0x4ff || this == 0x2019
 
 private fun Int.isJustifyCjk() = this in 0x4e00..0x9fff || this in 0x3400..0x4dbf ||

@@ -25,6 +25,51 @@ class WrapPolicyPublicationTest {
         "table{border-spacing:0}td{background:#ffeecc}"
 
     @Test
+    fun 缩进首行保留词前断点且跨页命中仍指向原文() {
+        val prefix = "012345678901 "
+        val source = prefix + "A".repeat(80)
+        val width = lines(fixture("<p>${"A".repeat(22)}</p>", "")).single().rect.width.toInt() + 24
+        for (space in listOf("normal", "pre-wrap")) {
+            val f = fixture("<p>$source</p>", "p{text-indent:24px;white-space:$space}", width = width, height = 48)
+            val first = lines(f).first()
+            assertEquals(prefix, first.textLayout.layoutInput.text.text.substring(first.layoutStart, first.layoutEnd))
+            assertEquals(24f, first.rect.left, .01f)
+            assertEquals(0f, lines(f)[1].rect.left, .01f)
+            assertTrue(f.pages.size > 1)
+            assertSource(f, source)
+            assertEquals(source, visible(f))
+            val cfi = ChapterCfiIndex(f.chapter)
+            for (offset in listOf(prefix.length, f.pages[1].firstOffset, source.lastIndex)) {
+                val page = f.pages.first { it.boundsForRange(offset, offset + 1).isNotEmpty() }
+                val rect = page.boundsForRange(offset, offset + 1).single()
+                val hit = assertNotNull(page.hitTest(rect.center, cfi))
+                assertEquals(offset, hit.offset)
+                assertEquals(hit.point, cfi.resolve(assertNotNull(hit.cfi)))
+            }
+        }
+    }
+
+    @Test
+    fun 超长词在短前缀和任意断行模式下可用首行余宽且路径仍可拆行() {
+        val word = "A".repeat(80)
+        val prefix = "012345678901 "
+        fun check(text: String, css: String) {
+            val f = fixture("<p>$text</p>", "p{$css}", width = 240)
+            val first = lines(f).first()
+            assertTrue(first.textLayout.layoutInput.text.text.substring(first.layoutStart, first.layoutEnd).contains('A'), css)
+            assertTrue(lines(f).all { it.rect.right <= 241f })
+            assertSource(f, text)
+        }
+        check(prefix + word, "")
+        check("X $word", "text-indent:24px")
+        check(prefix + word, "text-indent:24px;overflow-wrap:anywhere")
+        check(prefix + word + "/path", "text-indent:24px")
+        val nowrap = fixture("<p>$prefix$word</p>", "p{text-indent:24px;white-space:nowrap}", width = 240)
+        assertEquals(0f, lines(nowrap).single().rect.left, .01f)
+        assertEquals(prefix + word, visible(nowrap))
+    }
+
+    @Test
     fun `三种anywhere仅向至少四码元拉丁token内部插点`() {
         val source = "abcd abc ab-cdef a’b2 éééé Ελληνικά 中文😀"
         val expected = "a\u200Bb\u200Bc\u200Bd abc ab-c\u200Bd\u200Be\u200Bf a\u200B’\u200Bb\u200B2 éééé Ελληνικά 中文😀"

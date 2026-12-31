@@ -34,7 +34,35 @@ internal data class SpacedParagraphInput(
     val firstLine: Boolean,
     val autospace: Map<Int, Float>,
     val quoteBreaks: List<Int> = emptyList(),
+    val indentLimit: Int? = null,
 )
+
+/** 墨屿只用前 32 个 UTF-16 码元探测缩进首行，排得下才倍增。整段塑形可能提前拆开超宽词。 */
+internal fun TextLayoutResult.indentWordProbeLimit(checkCancellation: () -> Unit): Int? {
+    if (!layoutInput.softWrap || lineCount < 2 || layoutInput.placeholders.isNotEmpty() ||
+        (layoutInput.style.textIndent?.firstLine?.value ?: 0f) == 0f) return null
+    val text = layoutInput.text.text
+    val end = getLineEnd(0, visibleEnd = false)
+    var limit = 32
+    while (limit <= end && limit < text.length) limit *= 2
+    if (limit >= text.length || end <= 0 || !text[end - 1].isWordPart() || !text[end].isWordPart()) return null
+    return limit.takeIf { text.canMoveWordToNextLine(end, checkCancellation) }
+}
+
+// 段首纯长词没有可回退的断点。检查完整词，带连字符的网址和路径也继续按平台拆行。
+private fun String.canMoveWordToNextLine(end: Int, checkCancellation: () -> Unit): Boolean {
+    var start = end
+    while (start > 0 && this[start - 1].isWordPart()) start--
+    if (start == 0 && (0 until end).none { this[it] == '-' }) return false
+    for (index in start until length) {
+        checkCancellation()
+        if (!this[index].isWordPart()) break
+        if (this[index] == '/') return false
+    }
+    return true
+}
+
+private fun Char.isWordPart(): Boolean = code.isJustifyWordPart() || category == CharCategory.NON_SPACING_MARK
 
 /** 原生单行快路径可能忽略首行缩进，图片占位两侧也可能绕过中文禁则。 */
 internal fun TextLayoutResult.needsLineRefit(width: Float): Boolean {
@@ -52,7 +80,7 @@ internal fun TextLayoutResult.needsLineRefit(width: Float): Boolean {
 /** 平台提供合法断点，单行按实际相邻关系和可回收的行边留白重测。 */
 internal class SpacedParagraph(
     private val input: SpacedParagraphInput,
-    private val spacing: PunctuationSpacing,
+    private val spacing: PunctuationSpacing?,
     private val measurer: TextMeasurer,
     private val checkCancellation: () -> Unit,
 ) {
@@ -86,8 +114,9 @@ internal class SpacedParagraph(
             val baselineIndex = ranges.binarySearchBy(start + 1) { it.second }.let { found ->
                 if (found >= 0) found else (-found - 1).coerceAtMost(ranges.lastIndex)
             }
-            var limit = ranges.getOrNull(baselineIndex + 2)?.second ?: text.length
-            limit = maxOf(limit, nextCluster(start))
+            val head = input.indentLimit?.takeIf { start == 0 }
+            val limit = if (head != null) nextCluster(head - 1)
+                else maxOf(ranges.getOrNull(baselineIndex + 2)?.second ?: text.length, nextCluster(start))
             val end = if (!wrapping) text.text.indexOf('\n', start).takeIf { it >= 0 } ?: text.length
                 else keepNoteWithText(start, fit(start, limit, available))
             val consumed = if (text.text.getOrNull(end) == '\n') end + 1 else end
@@ -145,7 +174,7 @@ internal class SpacedParagraph(
     }
 
     private fun extend(start: Int, end: Int, limit: Int, width: Float): Int? {
-        val extra = spacing.maxEndReduction
+        val extra = spacing?.maxEndReduction ?: return null
         if (extra <= 0f || !width.isFinite() || end >= text.length || text.text[end] == '\n') return null
         val wider = start + probe(start, limit, width + extra).getLineEnd(0, visibleEnd = false)
         for (candidate in wider downTo end + 1) {
@@ -176,7 +205,7 @@ internal class SpacedParagraph(
         val key = MeasureKey(start, end, true)
         measurements[key]?.let { return it }
         val contentEnd = if (end > start && text.text[end - 1] == '\n') end - 1 else end
-        val plan = spacing.range(start, contentEnd, SpacingEdges(isFirst(start), true))
+        val plan = spacing?.range(start, contentEnd, SpacingEdges(isFirst(start), true)) ?: LineSpacing()
         // 硬换行仍保留在来源和最终文字中，单行指标只读取其前一行。
         val source = withoutTrailingAutospace(applyTextSpacing(text.subSequence(start, end), base, plan), start, contentEnd)
         val layout = native(source, slots(start, end), Float.POSITIVE_INFINITY, false)
@@ -188,7 +217,8 @@ internal class SpacedParagraph(
     }
 
     private fun adjusted(start: Int, end: Int): AnnotatedString {
-        val plan = spacing.range(start, end, SpacingEdges(isFirst(start), trimEnd = false), trimTrailing = false)
+        val plan = spacing?.range(start, end, SpacingEdges(isFirst(start), trimEnd = false), trimTrailing = false)
+            ?: return text.subSequence(start, end)
         return applyTextSpacing(text.subSequence(start, end), base, plan)
     }
 
