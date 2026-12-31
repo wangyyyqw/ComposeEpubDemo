@@ -30,15 +30,35 @@ class PublicationSpacingTest {
         assertEquals(15f, pages("<p class='intro'>题记</p>", css).single().lines.first().rect.top)
     }
 
+    @Test
+    fun 连续矢量插图仅在余高不足时将短居中图注与后图同页排版() {
+        val body = "<figure><img src='a.svg'/><figcaption>图一</figcaption></figure>" +
+            "<figure><img src='b.svg'/><figcaption>图二</figcaption></figure>"
+        val css = "figure{margin:0;text-align:center}img{width:100px;height:80px}figcaption{line-height:24px}"
+        val result = pages(body, css)
+        assertEquals(2, result.size)
+        assertEquals(listOf("", "图一图二"), result.map { it.sourceText })
+        assertEquals(listOf(0, 2), result.map { it.images.single().anchorOffset })
+        assertEquals(0f, result.last().lines.first().rect.top)
+        assertEquals(result.last().lines.first().rect.bottom, result.last().images.single().rect.top, .01f)
+        assertEquals("图一图二", pages(body, css, height = 240).single().sourceText)
+        for (rule in listOf("figcaption{text-align:left}", "figure+figure{break-before:page}", "figure{break-inside:avoid}")) {
+            assertEquals("图一", pages(body, css + rule).first().sourceText, rule)
+        }
+    }
+
     private fun pages(body: String, css: String, height: Int = 160, trim: Boolean = true): List<ReaderPage> {
         val reset = "html,body,p,figure,figcaption{margin:0;padding:0}"
-        val entries = progressBookEntries(listOf(body), reset + css)
+        val entries = progressBookEntries(listOf(body), reset + css) + mapOf(
+            "OPS/a.svg" to "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='80'/>".encodeToByteArray(),
+            "OPS/b.svg" to "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 80'/>".encodeToByteArray(),
+        )
         lateinit var result: List<ReaderPage>
         withEpubBook(entries) { book ->
             val chapter = book.loadChapter(0)
             val styled = styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f, baseLineHeight = null)
             result = paginateChapterWithImageMetadata(chapter, styled, 240, height, measurer,
-                trimTextEdges = trim, checkCancellation = {},
+                trimTextEdges = trim, checkCancellation = {}, imageMetadataFor = { book.probeImageResource(it) },
                 layoutContract = ChapterLayoutContract.FrozenPublication)
         }
         return result

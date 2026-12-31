@@ -12,6 +12,7 @@ import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssMixBlendMode
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssStyle
+import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssTextEmphasisStyle
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
@@ -176,12 +177,19 @@ private class PreparedClear(val clear: CssClear) : PreparedEvent {
 private class PreparedGroup(
     val events: List<PreparedEvent>, val avoid: Boolean, val keepAfter: Boolean, val figure: Boolean,
 ) : PreparedEvent {
+    // 去掉 figure 自身的起止盒和外边距，只对普通流中的相邻插图做前瞻。
+    val children = if (figure && !avoid && events[1] is PreparedBegin) events.subList(2, events.size - 2) else emptyList()
+    val caption = if (children.size > 5) textBlock(children.takeLast(5))?.takeIf { it.isShortCaption() } else null
+    val needsNext get() = keepAfter || caption != null
+    var captionPairHeight = 0f
+
     override fun consume(pages: PageComposer) {
         // figure才是冻结整组；普通div的avoid不能包住竖排拆列后再试排搬页。
         val vertical = pages.publicationSpecialAxis && events.any(::containsVertical)
         if (pages.publicationSpecialAxis && figure) pages.publicationGroup(events.publicationExtent())
         pages.keepTogether(avoid && !(pages.publicationSpecialAxis && (vertical || figure))) {
             events.forEachIndexed { index, event ->
+                if (event === caption?.paragraph && captionPairHeight > 0f) pages.publicationGroup(captionPairHeight)
                 keepWithNext(events.subList(index, events.size), pages, complete = true)
                 event.consume(pages)
             }
@@ -231,11 +239,37 @@ private fun textBlock(events: List<PreparedEvent>): PreparedTextBlock? {
     return PreparedTextBlock(box, paragraph)
 }
 
+private fun PreparedTextBlock.isShortCaption(): Boolean {
+    if (box.node.tag != "figcaption" || paragraph.css.textAlign != CssTextAlign.Center ||
+        paragraph.lines.size !in 1..2) return false
+    val text = paragraph.paragraph.text
+    return text.trim().length in 1..40 && '\uFFFC' !in text
+}
+
+/** 与后图同页时只预留图框及折叠边距，后图的图注仍独立分页。 */
+private fun PreparedGroup.captionPairExtent(current: PreparedGroup): Float {
+    val caption = current.caption ?: return 0f
+    if (children.isEmpty()) return 0f
+    val container = (events[1] as PreparedBegin).box
+    // 显式高度的图片在准备阶段会被捕获为独立组，自动高度图片直接处于容器内。
+    val first = (children.first() as? PreparedGroup)?.events ?: children
+    val image = (first.getOrNull(1) as? PreparedBegin)?.box ?: return 0f
+    val content = first.getOrNull(2) as? PreparedImage ?: return 0f
+    val bottom = (current.events.last() as PreparedMargin).value
+    val gap = maxOf(0f, bottom, caption.box.marginBottom, container.marginTop, image.marginTop) +
+        minOf(0f, bottom, caption.box.marginBottom, container.marginTop, image.marginTop)
+    return caption.box.marginTop + caption.height + gap + container.insetTop +
+        image.insetTop + content.image.size.height + image.insetBottom
+}
+
 /** 最多保留当前叶块与后继叶块，等后继的闭合边界确认单行尾部占高。 */
 private fun keepWithNext(events: List<PreparedEvent>, pages: PageComposer, complete: Boolean): Boolean {
-    val current = (events.firstOrNull() as? PreparedGroup)?.takeIf { it.keepAfter } ?: return true
-    val block = textBlock(current.events) ?: return true
+    val current = (events.firstOrNull() as? PreparedGroup)?.takeIf { it.needsNext } ?: return true
     val following = events.getOrNull(1) ?: return complete
+    if (current.caption != null && following is PreparedGroup && !pages.publicationSpecialAxis) {
+        current.captionPairHeight = following.captionPairExtent(current)
+    }
+    val block = textBlock(current.events) ?: return true
     val next: PreparedTextBlock
     val after: Int
     if (following is PreparedGroup) {
@@ -327,7 +361,7 @@ internal class PreparedChapterFlow(
             if (box.node === soleBodyChild) box.band.pageBackgroundCandidate = isPageBackground(box, events)
             markDeclaredParagraph(box, events)
             emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid,
-                box.node.tag == "figure"))
+                layoutContract == ChapterLayoutContract.FrozenPublication && box.node.tag == "figure"))
         }
     }
 
@@ -578,7 +612,7 @@ internal class PreparedChapterFlow(
             capture += event
             meter.add(event)
         } else if (policy == ChapterFitPolicy.Pending || preflight.pendingFixed > 0 || pending.isNotEmpty() ||
-            event is PreparedGroup && event.keepAfter
+            event is PreparedGroup && event.needsNext
         ) {
             pending += event
             meter.add(event)
@@ -593,7 +627,7 @@ internal class PreparedChapterFlow(
     private fun drain(complete: Boolean = false) {
         while (pending.isNotEmpty()) {
             checkCancellation()
-            if (pending.first() is PreparedGroup && (pending.first() as PreparedGroup).keepAfter &&
+            if (pending.first() is PreparedGroup && (pending.first() as PreparedGroup).needsNext &&
                 !keepWithNext(pending.take(7), pages, complete)
             ) break
             val event = pending.first()
