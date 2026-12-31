@@ -110,10 +110,7 @@ internal class MulticolLayout(
         val blocks = element.children.filterIsInstance<StyledElement>().filter { it.style.display != CssDisplay.None }
         if (blocks.any { !it.isColumnBlock() || it.style.float != CssFloat.None ||
                 it.style.outOfFlowPosition || it.style.writingMode != CssWritingMode.HorizontalTb }) return null
-        if (blocks.none { child ->
-                child.style.display == CssDisplay.Table || child.style.columnCount != null || child.style.columnWidth != null ||
-                    child.style.borderImage == null && child.children.any { it is StyledElement && it.isColumnBlock() }
-            }) return null
+        if (blocks.none { it.needsColumnPage() }) return null
         val column = box.copy(left = 0f, width = geometry.columnWidth, trimTextEdges = false)
         val items = mutableListOf<MulticolParagraphItem>()
         var offset = startOffset
@@ -131,6 +128,15 @@ internal class MulticolLayout(
         }
         if (items.isEmpty()) return null
         return MeasuredMulticol(element, geometry, items, startOffset, offset)
+    }
+
+    // 带浮图的段落需要独立的绕排区域，图片百分比和清除位置都按本栏计算。
+    private fun StyledElement.needsColumnPage(): Boolean {
+        if (style.display == CssDisplay.Table || style.columnCount != null || style.columnWidth != null) return true
+        return children.any { child ->
+            child is StyledElement && child.style.display != CssDisplay.None &&
+                (child.style.float != CssFloat.None && child.isImage() || style.borderImage == null && child.isColumnBlock())
+        }
     }
 
     private fun StyledElement.isColumnBlock() = style.display == CssDisplay.Block || style.display == CssDisplay.Table

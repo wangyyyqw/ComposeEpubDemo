@@ -10,6 +10,7 @@ import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.ChapterPageIndex
 import dev.composeepub.demo.position.ChapterTextCoordinates
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,6 +32,32 @@ class ComplexPaginationRegressionTest {
             assertEquals(100f, page.tableLines.single { it.label == "乙" }.rect.left, .01f)
             assertTrue(page.lines.last().rect.top >= page.tableLines.last().rect.bottom)
             assertOffsetsAndCfis(chapter, pages)
+        }
+    }
+
+    @Test
+    fun 栏内段首浮图按单栏宽度绕排并保留原文命中() {
+        val body = "<div class='cols'><p><img src='a.png'/>东岸</p>" +
+            "<p><img class='right' src='a.png'/>西岸</p></div><p>尾</p>"
+        val css = "*{margin:0;padding:0;font-size:10px;line-height:10px}" +
+            ".cols{column-count:2;column-gap:20px}img{float:left;width:40%;height:30px;margin-right:6px}" +
+            ".right{float:right;margin:0 0 0 6px}"
+        for (copies in listOf(1, 4)) render(body.repeat(copies), css, 65, ImageBitmap(64, 32)) { chapter, pages ->
+            assertEquals("\uFFFC东岸\uFFFC西岸尾".repeat(copies), pages.joinToString("") { it.sourceText })
+            assertOffsetsAndCfis(chapter, pages)
+            val first = pages.first()
+            assertEquals(listOf(0f, 196f), first.images.map { it.contentRect.left })
+            assertEquals(listOf(50f, 130f, 0f), first.lines.map { it.rect.left })
+            assertEquals(30f, first.lines.last().rect.top, .01f)
+            val index = ChapterCfiIndex(chapter)
+            val offsets = pages.flatMap { it.images }.map { it.anchorOffset }
+            assertEquals((0 until copies).flatMap { listOf(it * 7, it * 7 + 3) }, offsets)
+            for (page in pages) for (image in page.images) {
+                assertEquals(44f, image.contentRect.width, .01f)
+                val hit = assertNotNull(page.hitTest(image.contentRect.center, index))
+                assertEquals(image.anchorOffset, hit.offset)
+                assertEquals(image.cfi, hit.cfi)
+            }
         }
     }
 
