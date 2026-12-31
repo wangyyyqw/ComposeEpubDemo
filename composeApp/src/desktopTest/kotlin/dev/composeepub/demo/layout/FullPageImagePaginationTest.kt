@@ -92,7 +92,7 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun 多看左右全屏卷封按整纸比例悬浮且优先使用同名窄版() {
+    fun 多看左右全屏卷封优先同名窄版且解码回退仍按指定方向覆盖() {
         val original = "OPS/plate.jpg"
         val slim = "OPS/plate~slim.jpg"
         val paper = Rect(-20f, -50f, 380f, 750f)
@@ -104,23 +104,25 @@ class FullPageImagePaginationTest {
             val root = styleChapter(book)
             val decision = assertNotNull(decideFullPageImage(book, root))
             val variant = assertNotNull(fullscreenImageVariant(book, decision, original, IntSize(360, 700), paper))
-            fun page(size: IntSize, narrow: ImageBitmap?) = paginateChapterWithImageMetadata(
+            fun page(size: IntSize, narrow: ImageBitmap?, useVariant: Boolean = true) = paginateChapterWithImageMetadata(
                 book, root, 360, 700, measurer, checkCancellation = {}, paperBounds = paper,
-                fullscreenVariant = variant, imageMetadataFor = {
-                    EpubImageMetadata(it, true, true, if (it == slim) IntSize(45, 100) else size)
+                fullscreenVariant = variant.takeIf { useVariant }, imageMetadataFor = {
+                    EpubImageMetadata(it, true, true, if (it == slim) IntSize(55, 100) else size)
                 }, imageFor = { if (it == slim) narrow else ImageBitmap(50, 100) },
             ).single()
-            val chosen = page(IntSize(50, 100), ImageBitmap(45, 100))
-            assertEquals(slim, chosen.images.single().resourcePath)
-            assertTrue(chosen.isCssFullPageImage)
-            val floating = page(IntSize(823, 1186), null)
-            assertTrue(floating.isStandaloneImage && !floating.isCssFullPageImage)
-            val rect = floating.images.single().bitmapDestination(ImageBitmap(50, 100), paper)
-            assertEquals(paper.center, rect.center)
-            assertEquals(340f, rect.width, .01f)
-            assertEquals(340f * 1186 / 823, rect.height, .01f)
-            assertTrue(page(IntSize(50, 92), null).isCssFullPageImage)
-            assertFalse(page(IntSize(50, 91), null).isCssFullPageImage)
+            fun checkSpread(page: ReaderPage, path: String, width: Float) {
+                assertTrue(page.isStandaloneImage && page.isCssFullPageImage)
+                val image = page.images.single()
+                assertEquals(path, image.resourcePath)
+                val rect = image.bitmapDestination(ImageBitmap(50, 100), paper)
+                assertEquals(paper.height, rect.height, .01f)
+                assertEquals(width, rect.width, .01f)
+                if (side == "left") assertEquals(paper.left, rect.left, .01f)
+                else assertEquals(paper.right, rect.right, .01f)
+            }
+            checkSpread(page(IntSize(50, 100), ImageBitmap(55, 100)), slim, 440f)
+            checkSpread(page(IntSize(823, 1186), null), original, 800f * 823 / 1186)
+            checkSpread(page(IntSize(2160, 3132), null, useVariant = false), original, 800f * 2160 / 3132)
         }
     }
 

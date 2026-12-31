@@ -73,13 +73,6 @@ internal fun decideFullPageImage(
 
     if (fixedLayout && analysis.hasText) return null
     if (properties.interactiveFullScreen && (analysis.hasText || analysis.hasGallery)) return null
-    if (layout == EpubLayoutType.Reflow && properties.fullScreen && !properties.fitWindow &&
-        !properties.interactiveFullScreen && !analysis.hasText && !analysis.hasGallery &&
-        (image.matchesDeclaredCover(chapter) ||
-            (properties.spreadLeft || properties.spreadRight) && styledRoot.hasSpreadCoverLabel(chapter, image))
-    ) {
-        return FullPageImageDecision(image, false, FullPageImageAlignment.Center, FullPageImageDecisionMode.FullscreenCover)
-    }
     val contain = properties.fitWindow || !properties.fullScreen
     val alignment = if (contain || properties.spreadLeft == properties.spreadRight) {
         FullPageImageAlignment.Center
@@ -87,6 +80,13 @@ internal fun decideFullPageImage(
         FullPageImageAlignment.Left
     } else {
         FullPageImageAlignment.Right
+    }
+    if (layout == EpubLayoutType.Reflow && properties.fullScreen && !properties.fitWindow &&
+        !properties.interactiveFullScreen && !analysis.hasText && !analysis.hasGallery &&
+        (image.matchesDeclaredCover(chapter) ||
+            (properties.spreadLeft || properties.spreadRight) && styledRoot.hasSpreadCoverLabel(chapter, image))
+    ) {
+        return FullPageImageDecision(image, false, alignment, FullPageImageDecisionMode.FullscreenCover)
     }
     return FullPageImageDecision(image, contain, alignment, mode)
 }

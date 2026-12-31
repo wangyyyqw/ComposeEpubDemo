@@ -232,6 +232,7 @@ class FullPageImageDecisionTest {
         val cover = wrapped("epub:type", "cover")
         val mode = FullPageImageDecisionMode.FullscreenCover
         assertEquals(mode, decision(book, cover)?.mode)
+        assertEquals(FullPageImageAlignment.Right, decision(book, cover)?.horizontalAlignment)
         assertEquals(mode, decision(book, wrapped("role", "doc-cover"))?.mode)
         assertEquals(mode, decision(book.copy(path = "EPUB/volume-cover2.xhtml"), root(art))?.mode)
         assertEquals(FullPageImageAlignment.Right, decision(book, wrapped("class", "cover"))?.horizontalAlignment)

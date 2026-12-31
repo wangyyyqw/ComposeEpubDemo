@@ -220,7 +220,9 @@ internal suspend fun paginateChapterCooperatively(
         if (!fixedImageMissing && accepted) {
             val flags = chapter.spineProperties
             val display = when {
-                // 窄版按整纸居中等比覆盖，不沿用悬浮缩放，也不拉伸为纸面比例。
+                // 定向封面使用所选图片等比贴边，窄版解码失败回退原图时也保留方向。
+                fullPageDecision.mode == FullPageImageDecisionMode.FullscreenCover &&
+                    fullPageDecision.horizontalAlignment != FullPageImageAlignment.Center -> fullPageDecision
                 slimSelected -> fullPageDecision.copy(contain = false)
                 fullPageDecision.mode == FullPageImageDecisionMode.FullscreenCover -> {
                     val aspect = IntSize(viewportWidth, viewportHeight).pageAspect(paperBounds)
