@@ -1,0 +1,9 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #243c4c; font: 18px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+p { text-align: justify; margin: 0 auto 12px; width: 291.6px; }
+a { color: #8b4327; text-decoration: underline; }
+b { color: #a23b41; }
+i { font-family: sans-serif; font-style: normal; }
+i { letter-spacing: .08em; }
+span { color: #85432d; }

@@ -405,6 +405,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 188 | 星舟与隔岸 · [CSS](tools/epub_styles/188-星舟与隔岸.css) · [HTML](tools/epub_styles/188-星舟与隔岸.html) | 在含文字和图片的段落核查非对称内距、圆角和换行。 |
 | 189 | 星舟与环带 · [CSS](tools/epub_styles/189-星舟与环带.css) · [HTML](tools/epub_styles/189-星舟与环带.html) | 把并排图片装进三个行内盒，核查纯占位符多行的行首与居中。 |
 | 190 | 星舟与长夜 · [CSS](tools/epub_styles/190-星舟与长夜.css) · [HTML](tools/epub_styles/190-星舟与长夜.html) | 二十一幅图跨页，复查每页的图片数量、锚点和尾图位置。 |
+| 191 | 石阶与刻字 · [CSS](tools/epub_styles/191-石阶与刻字.css) · [HTML](tools/epub_styles/191-石阶与刻字.html) | 用链接、全角空格和放大的粗体核对两端对齐及下划线终点。 |
+| 192 | 石阶与夹注 · [CSS](tools/epub_styles/192-石阶与夹注.css) · [HTML](tools/epub_styles/192-石阶与夹注.html) | 检查一字和双字拼音注释与大字号短行高的相互影响。 |
+| 193 | 石阶与双语 · [CSS](tools/epub_styles/193-石阶与双语.css) · [HTML](tools/epub_styles/193-石阶与双语.html) | 对照中西文合字、局部字距、数字和阿拉伯文的断行。 |
+| 194 | 石阶与留白 · [CSS](tools/epub_styles/194-石阶与留白.css) · [HTML](tools/epub_styles/194-石阶与留白.html) | 在保留空格的段落核查手动换行与居中。 |
+| 195 | 石阶与回声 · [CSS](tools/epub_styles/195-石阶与回声.css) · [HTML](tools/epub_styles/195-石阶与回声.html) | 在多段带链接的记录间检查续行、页首和末尾题记。 |
 
 ### 回归与对照采集
 
