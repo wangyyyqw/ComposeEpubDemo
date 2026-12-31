@@ -1,0 +1,8 @@
+html, body, h1, h2, div, p, pre { margin: 0; padding: 0; }
+body { color: #1d4549; font-family: serif; }
+h1, h2 { text-align: center; color: #305d78; }
+.panel { background-color: #e7f0e3; }
+body { font-size: 16px; line-height: 20px; text-align: left; }
+p { font-size: inherit; line-height: inherit; }
+img { display: block; width: 1rem; height: 1rem; }
+.small { white-space: pre; height: 20px; background: #f6dcba; }

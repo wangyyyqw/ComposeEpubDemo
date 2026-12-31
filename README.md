@@ -490,6 +490,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 273 | 锦边与对花 · [CSS](tools/epub_styles/273-锦边与对花.css) · [HTML](tools/epub_styles/273-锦边与对花.html) | 比较 space 的两端留白和不足一片时的绘制。 |
 | 274 | 锦边与出界 · [CSS](tools/epub_styles/274-锦边与出界.css) · [HTML](tools/epub_styles/274-锦边与出界.html) | 观察上下边与左右边宽度不同时中心填片的比例和裁切。 |
 | 275 | 锦边与连屏 · [CSS](tools/epub_styles/275-锦边与连屏.css) · [HTML](tools/epub_styles/275-锦边与连屏.html) | 长框使用 clone 跨页，核对续页四角和文字定位。 |
+| 276 | 量笺与尺分 · [CSS](tools/epub_styles/276-量笺与尺分.css) · [HTML](tools/epub_styles/276-量笺与尺分.html) | 对照绝对根字号、相对标题、嵌套正文与根相对小字。 |
+| 277 | 量笺与格距 · [CSS](tools/epub_styles/277-量笺与格距.css) · [HTML](tools/epub_styles/277-量笺与格距.html) | 验证百分宽度容器的书内内距和局部文字比例。 |
+| 278 | 量笺与夹注 · [CSS](tools/epub_styles/278-量笺与夹注.css) · [HTML](tools/epub_styles/278-量笺与夹注.html) | 比较嵌套 em 与 rem 外边距、通用预排字和局部声明。 |
+| 279 | 量笺与小楷 · [CSS](tools/epub_styles/279-量笺与小楷.css) · [HTML](tools/epub_styles/279-量笺与小楷.html) | 核对独立星图的根相对尺寸和定高短段的溢出。 |
+| 280 | 量笺与重排 · [CSS](tools/epub_styles/280-量笺与重排.css) · [HTML](tools/epub_styles/280-量笺与重排.html) | 九组短札跨页，检查段距累积和续页位置。 |
 
 ### 回归与对照采集
 

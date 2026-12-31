@@ -1,0 +1,13 @@
+html, body, h1, h2, div, p, pre { margin: 0; padding: 0; }
+body { color: #1d4549; font-family: serif; }
+h1, h2 { text-align: center; color: #305d78; }
+.panel { background-color: #e7f0e3; }
+p, pre { margin: 1em; }
+.panel { font-size: .75em; margin: 1em; padding: 1em; border: .1em solid; width: 8em; }
+.root { font-size: .5rem; margin: 1rem; }
+.local { font-size: 75%; }
+.structured { text-align: center; }
+pre { font-size: .75em; }
+.tight { line-height: 1; }
+.compact { font-size: .7em; }
+.absolute { font-size: 12px; }

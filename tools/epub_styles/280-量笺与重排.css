@@ -1,0 +1,8 @@
+html, body, h1, h2, div, p, pre { margin: 0; padding: 0; }
+body { color: #1d4549; font-family: serif; }
+h1, h2 { text-align: center; color: #305d78; }
+.panel { background-color: #e7f0e3; }
+body { font-size: 14px; }
+.panel { font-size: 85%; width: 12em; padding: .5em 1em; margin: 1rem auto; break-inside: avoid; }
+p { margin: .25em 0; }
+.root { font-size: .8rem; text-indent: 1em; color: #426e5c; }
