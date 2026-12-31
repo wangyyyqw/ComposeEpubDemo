@@ -63,11 +63,10 @@ internal class FlexLayout(
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, items, containingWidth) { item, width ->
                 if (nested) prepareNested(item, width)
             }
-            CssFlexDirection.Column -> measureColumn(flow, box, items, containingWidth) { item, width ->
-                if (nested) prepareNested(item, width)
-            }
-            // 反向列会颠倒原文与视觉顺序；保留普通块流，避免破坏来源连续性。
-            CssFlexDirection.ColumnReverse -> null
+            CssFlexDirection.Column, CssFlexDirection.ColumnReverse ->
+                measureColumn(flow, box, items, containingWidth) { item, width ->
+                    if (nested) prepareNested(item, width)
+                }
         }
         val result = when {
             table == null -> return null
@@ -103,8 +102,8 @@ internal class FlexLayout(
         if (element.style.display == CssDisplay.Grid) return measureGrid(element, box, items) { _, _ -> }
         return when (element.style.flexDirection) {
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, items, containingWidth) { _, _ -> }
-            CssFlexDirection.Column -> measureColumn(element, box, items, containingWidth) { _, _ -> }
-            CssFlexDirection.ColumnReverse -> null
+            CssFlexDirection.Column, CssFlexDirection.ColumnReverse ->
+                measureColumn(element, box, items, containingWidth) { _, _ -> }
         }
     }
 
@@ -436,8 +435,6 @@ internal class FlexLayout(
     ): MeasuredTable? {
         val style = element.style
         if (items.isEmpty()) return null
-        val startOffset = items.first().content.startOffset
-        val offset = items.last().content.endOffset
         val gap = style.rowGap.coerceAtLeast(0f)
         val widths = items.map { item -> columnItemWidth(item, style, box.width) }
         val sizes = items.mapIndexed { index, item ->
@@ -453,19 +450,31 @@ internal class FlexLayout(
         if (style.height != null) refitColumnHeights(sizes, widths, prepare)
         if (items.any { it.nestedUnsupported }) return null
         if (items.any { it.page != null } && sizes.any { it.outer > box.height + .01f }) return null
-        val outerHeights = sizes.map { it.outer }
-        val used = outerHeights.sum() + gaps
-        val layoutHeight = maxOf(used, target)
+        return columnTable(element, box, sizes, widths, target)
+    }
+
+    private fun columnTable(
+        element: StyledElement, box: FlowBox, sizes: List<FlexSize>, widths: List<Float>, target: Float,
+    ): MeasuredTable? {
         val painted = element.forFlexCells()
-        val rows = positionColumn(painted.style, sizes, layoutHeight - used, gap)
-        val cells = items.mapIndexed { index, item ->
+        val gap = painted.style.rowGap.coerceAtLeast(0f)
+        val used = sizes.sumOf { it.outer.toDouble() }.toFloat() + gap * (sizes.size - 1)
+        val height = maxOf(used, target)
+        // 反向列只在单页内移动格位，原文和命中仍按文档顺序。行内盒另由宿主处理反向。
+        val reverse = element.style.flexDirection == CssFlexDirection.ColumnReverse && !element.style.isInlineFlex
+        if (reverse && (height > viewportHeight - box.pageInsets + .01f || sizes.any { it.item.pages.size > 1 })) return null
+        val bands = positionColumn(painted.style, sizes, height - used, gap)
+        val rows = if (reverse) listOf(MeasuredTableRow(painted.style, 0f, height)) else bands
+        val cells = sizes.mapIndexed { index, size ->
             checkCancellation()
-            val rect = columnRect(item, widths[index], rows[index], box.width)
-            measuredCell(item, rect, index, 0, widths[index])
+            val band = bands[index]
+            val row = if (reverse) band.copy(top = height - band.top - band.height) else band
+            val rect = columnRect(size.item, widths[index], row, box.width)
+            measuredCell(size.item, rect, if (reverse) 0 else index, if (reverse) index else 0, widths[index])
         }
         return MeasuredTable(
-            painted, box.width, layoutHeight, listOf(0f), listOf(0f) + rows.drop(1).map { it.top } + layoutHeight,
-            outerHeights, rows, cells, null, 0, 0f, startOffset, offset,
+            painted, box.width, height, listOf(0f), listOf(0f) + rows.drop(1).map { it.top } + height,
+            rows.map { it.height }, rows, cells, null, 0, 0f, cells.first().startOffset, cells.last().endOffset,
         )
     }
 
@@ -476,7 +485,8 @@ internal class FlexLayout(
         val (start, spacing) = mainDistribution(style.justifyContent, if (sides == 0) free else 0f, sizes.size)
         var cursor = start
         return sizes.map { size ->
-            val top = if (size.item.autoTop) cursor + share else cursor
+            val autoStart = if (style.flexDirection == CssFlexDirection.ColumnReverse) size.item.autoBottom else size.item.autoTop
+            val top = if (autoStart) cursor + share else cursor
             cursor += size.outer + share * size.item.autoVerticalSides + gap + spacing
             MeasuredTableRow(style, top, size.outer)
         }
@@ -944,7 +954,8 @@ internal data class FlexItem(
     val horizontalExtras get() = inset.left + inset.right + marginLeft + marginRight
     // 固定边距已包含在嵌套盒内，自动边距在外层分配时仍需读取原始子项。
     val autoTop = sourceStyle.margin.top == autoMargin
-    val autoVerticalSides = (if (autoTop) 1 else 0) + (if (sourceStyle.margin.bottom == autoMargin) 1 else 0)
+    val autoBottom = sourceStyle.margin.bottom == autoMargin
+    val autoVerticalSides = (if (autoTop) 1 else 0) + (if (autoBottom) 1 else 0)
     val autoLeft = sourceStyle.margin.left == autoMargin
     val autoSides = (if (autoLeft) 1 else 0) + (if (sourceStyle.margin.right == autoMargin) 1 else 0)
     val marginLeft: Float get() = element.style.margin.left.resolve(containerWidth)

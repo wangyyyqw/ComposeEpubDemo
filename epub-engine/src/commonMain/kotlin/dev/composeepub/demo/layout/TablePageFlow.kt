@@ -3,6 +3,7 @@ package dev.composeepub.demo.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssDisplay
+import dev.composeepub.demo.css.CssFlexDirection
 
 // 网格行距只属于同页相邻行。分页点使用前一组的底，续页原点使用下一组的顶。
 private fun MeasuredTable.groupBottom(end: Int): Float =
@@ -40,7 +41,10 @@ internal class TablePageFlow(
     } ?: 0
     private val topCaption = table.caption?.takeUnless { it.bottom }?.flowHeight ?: 0f
     private val bottomCaption = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
-    private val split = table.element.style.display != CssDisplay.Grid && table.cells.none { it.nestedFlex != null } && table.cells.any {
+    private val keepRows = table.element.style.run {
+        display == CssDisplay.Grid || display == CssDisplay.Flex && flexDirection == CssFlexDirection.ColumnReverse
+    }
+    private val split = !keepRows && table.cells.none { it.nestedFlex != null } && table.cells.any {
         it.nested.isNotEmpty() || it.rowspan > 1 && it.lines.any { line -> line.line.sourceRuns.isNotEmpty() } ||
             it.lines.size > 1 && it.rect.height >= minOf(height, table.width) / 2
     }

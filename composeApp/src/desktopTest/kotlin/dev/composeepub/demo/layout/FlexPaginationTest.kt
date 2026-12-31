@@ -14,6 +14,7 @@ import dev.composeepub.demo.epub.EpubNode
 import dev.composeepub.demo.epub.EpubStyleSheet
 import dev.composeepub.demo.epub.EpubText
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -168,9 +169,32 @@ class FlexPaginationTest {
             "A", "B",
         )
         val reversePage = pages(reverse).single()
-        val lines = reversePage.lines.sortedBy { it.rect.top }
-        assertEquals(2, lines.size)
-        assertTrue(lines[0].rect.top < lines[1].rect.top)
+        assertEquals("AB", reversePage.sourceText)
+        assertEquals(listOf(20f, 0f), reversePage.backgrounds.map { it.rect.top })
+        val index = ChapterCfiIndex(reverse)
+        assertEquals(listOf("A", "B"), reversePage.tableLines.map { it.textLayout.layoutInput.text.text })
+        for (line in reversePage.tableLines) {
+            val hit = assertNotNull(reversePage.hitTest(line.rect.center, index))
+            assertEquals(line.sourceRuns.first().domPath, hit.point.sourcePath)
+        }
+    }
+
+    @Test
+    fun 反向纵列保留物理自动边距和页底完整性() {
+        val rule = ".row{display:flex;flex-direction:column-reverse;height:160px;gap:10px}" +
+            ".item{height:20px;flex:none;background:red}.item:first-child{margin:auto 0 6px}" +
+            ".item:last-child{margin-bottom:auto}"
+        val page = pages(chapter(rule, "甲", "乙", "丙")).single()
+        assertEquals("甲乙丙", page.sourceText)
+        assertEquals(listOf(134f, 67f, 0f), page.backgrounds.map { it.rect.top })
+    }
+
+    @Test
+    fun 超页反向纵列按原文顺序分页() {
+        val css = ".row{display:flex;flex-direction:column-reverse}.item{height:80px;flex:none}"
+        val result = pages(chapter(css, "甲", "乙", "丙", "丁", "戊"))
+        assertEquals(listOf("甲乙丙", "丁戊"), result.map { it.sourceText })
+        assertTrue(result.all { page -> page.lines.all { it.rect.bottom <= 300f } })
     }
 
     @Test
