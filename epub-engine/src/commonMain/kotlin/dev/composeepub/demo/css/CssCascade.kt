@@ -7,6 +7,7 @@ private data class CssCandidate<T : CssParsedDeclaration>(
     val origin: CssOrigin,
     val specificity: CssSpecificity,
     val order: Int,
+    val local: Boolean = false,
 ) : Comparable<CssCandidate<*>> {
     private val priority: Int = when {
         !declaration.important -> origin.ordinal
@@ -26,6 +27,7 @@ internal interface CssReaderWinners {
     fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration?
     fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean
     fun hasScopedWinner(property: CssProperty): Boolean
+    fun hasLocalWinner(property: CssProperty, logical: CssProperty): Boolean
 }
 
 private val titleClass = Regex("""(?:cover|(?:chapter-|preface-|sub)?title[0-9]*)""", RegexOption.IGNORE_CASE)
@@ -60,6 +62,7 @@ internal class CssCascade(
     fun add(
         declarations: List<CssParsedDeclaration>, origin: CssOrigin,
         specificity: CssSpecificity = CssSpecificity(),
+        local: Boolean = origin == CssOrigin.Inline,
     ) {
         for (declaration in declarations) {
             val sequence = order++
@@ -80,7 +83,7 @@ internal class CssCascade(
                         val properties = deferred ?: ArrayList<CssProperty>(1).also { deferred = it }
                         if (declaration.property !in properties) properties.add(declaration.property)
                     }
-                    val candidate = CssCandidate(declaration, origin, specificity, sequence)
+                    val candidate = CssCandidate(declaration, origin, specificity, sequence, local)
                     val key = declaration.property.ordinal
                     val slots = winners ?: arrayOfNulls<CssCandidate<CssDeclaration>>(CssProperty.entries.size)
                         .also { winners = it }
@@ -199,6 +202,9 @@ internal class CssCascade(
     override fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean =
         winningCandidate(property, logical).isAuthor()
 
+    override fun hasLocalWinner(property: CssProperty, logical: CssProperty): Boolean =
+        winningCandidate(property, logical)?.local == true
+
     override fun hasScopedWinner(property: CssProperty): Boolean = winningCandidate(property, null).isScoped()
 
     fun hasExplicitColorWinner(): Boolean {
@@ -224,6 +230,9 @@ internal class CssCascade(
     ) : CssReaderWinners {
         override fun unscaledWinner(property: CssProperty, logical: CssProperty?): CssDeclaration? =
             winningCandidate(slots, defaults, property, logical)?.declaration
+
+        override fun hasLocalWinner(property: CssProperty, logical: CssProperty): Boolean =
+            winningCandidate(slots, defaults, property, logical)?.local == true
 
         override fun hasScopedWinner(property: CssProperty): Boolean =
             winningCandidate(slots, defaults, property, null).isScoped()
@@ -1095,7 +1104,7 @@ private val BOX_DIMENSIONS = listOf(
     MinInlineSize, MaxInlineSize, MinBlockSize, MaxBlockSize,
 )
 
-private data class InsetGroup(val physical: List<CssProperty>, val logical: List<CssProperty>)
+internal data class InsetGroup(val physical: List<CssProperty>, val logical: List<CssProperty>)
 // 显式继承逻辑边时，先按父元素的书写方向读取，再按子元素方向落到物理边。
 private fun InsetGroup.inheritedSide(property: CssProperty, parent: CssStyle): Int =
     physical.indexOf(property).takeIf { it >= 0 }
@@ -1109,7 +1118,7 @@ private val MARGINS = InsetGroup(
     listOf(MarginTop, MarginRight, MarginBottom, MarginLeft),
     listOf(MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd),
 )
-private val PADDINGS = InsetGroup(
+internal val PADDINGS = InsetGroup(
     listOf(PaddingTop, PaddingRight, PaddingBottom, PaddingLeft),
     listOf(PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd),
 )

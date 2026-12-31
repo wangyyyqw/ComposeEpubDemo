@@ -743,7 +743,7 @@ private class ChapterStyler(
                 val matched = pseudos ?: mutableMapOf<StyledElementSource?, CssCascade>().also { pseudos = it }
                 matched.getOrPut(source) { cascadeFor(context.tag, path, source) }
             }
-            cascade.add(rule.declarations, rule.origin, rule.selector.specificity)
+            cascade.add(rule.declarations, rule.origin, rule.selector.specificity, rule.selector.locallyScoped)
         }
         return pseudos
     }
@@ -884,7 +884,7 @@ private class ChapterStyler(
     )
 }
 
-private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+internal val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val TEXT_BLOCKS = HEADING_TAGS + setOf("p", "pre", "figcaption")
 
 /** 在生成内容加入后判断。图片、显式换行和保留的空白均参与排版。 */

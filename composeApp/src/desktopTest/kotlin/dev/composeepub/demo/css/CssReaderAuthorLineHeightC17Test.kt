@@ -103,6 +103,39 @@ class CssReaderAuthorLineHeightC17Test {
         }
     }
 
+    @Test
+    fun 固定文档基准下标题和浮图采用阅读字号且局部固定值不变() {
+        val html = "<div class='box'><div>上</div><div class='local'>下</div></div>" +
+            "<div class='pic'><img src='art.png'/></div><h2>标题</h2><p>小标题</p><p class='fixed'>固定</p>"
+        val css = "body{font-size:16px}.box div{margin:0}.box .local{margin-bottom:-.5em}" +
+            ".pic{float:right;margin-top:-4em;padding-top:4em}img{height:6em;width:auto}" +
+            "h2{font-size:1.5em;line-height:130%;margin-right:-4em;padding-right:4em}" +
+            "p{text-align:center;line-height:1.3em;margin-top:5%}.fixed{font-size:14px}"
+        withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+            val chapter = book.loadChapter(0)
+            for (size in listOf(16f, 20f, 24f)) {
+                val reader = CssReaderStyle(fontSize = size, paragraphSpacing = 10f)
+                val root = styleChapter(chapter, reader, 16f, null)
+                val body = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
+                val (box, pic, title, label, fixed) = body.children.filterIsInstance<StyledElement>()
+                val rows = box.children.filterIsInstance<StyledElement>()
+                assertEquals(10f, rows.first().style.margin.top.value)
+                assertEquals(-8f, rows.last().style.margin.bottom.value)
+                assertEquals(-4 * size, pic.style.margin.top.value)
+                assertEquals(4 * size, pic.style.padding.top.value)
+                assertEquals(6 * size, pic.children.filterIsInstance<StyledElement>().single().style.height?.value)
+                assertEquals(1.5f * size, title.style.fontSize)
+                assertEquals(1.95f * size, assertNotNull(title.style.lineHeight), .01f)
+                assertEquals(-6 * size, title.style.margin.right.value)
+                assertEquals(6 * size, title.style.padding.right.value)
+                assertEquals(size, label.style.fontSize)
+                assertEquals(1.3f * size, assertNotNull(label.style.lineHeight), .01f)
+                assertEquals(5f, label.style.margin.top.resolve(100f))
+                assertEquals(14f, fixed.style.fontSize)
+            }
+        }
+    }
+
     private fun reader(lineHeight: Float? = null) = CssReaderStyle(
         fontSize = 18f, lineHeightMultiplier = lineHeight, justifyUnspecifiedProse = false,
     )

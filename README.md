@@ -282,6 +282,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 065 | 直引窄版封面 · [CSS](tools/epub_styles/065-直引窄版封面.css) · [HTML](tools/epub_styles/065-直引窄版封面.html) | 与 064 对照。独立 img 直接引用 005 的窄版，使用 alt 封面语义和 100% 最大宽高约束。核对宽高分别贴合纸面，没有悬浮背景和阅读状态栏。 |
 | 066 | 负外边距浮动标签 · [CSS](tools/epub_styles/066-负外边距浮动标签.css) · [HTML](tools/epub_styles/066-负外边距浮动标签.html) | 保留标题 25% 上边距。左浮动以 -4.5em 回移，双线边框、绿色子标签的内边距和冒号计入固有宽度。核对七组标签与正文首行同行，续行对齐正文，正文使用阅读行高。 |
 | 067 | 旋转块与图片右浮动 · [CSS](tools/epub_styles/067-旋转块与图片右浮动.css) · [HTML](tools/epub_styles/067-旋转块与图片右浮动.html) | 插图高 6em，负上外边距与内边距抵消，左边框向上延伸。四列按最宽子块收缩，右浮动后旋转 −5°。核对白字蓝影、黄色大字和 clear: both 后的署名位置。 |
+| 068 | 阅读字号与浮动图片 · [CSS](tools/epub_styles/068-阅读字号与浮动图片.css) · [HTML](tools/epub_styles/068-阅读字号与浮动图片.html) | 全局 16px、阅读字号 20px 时，核对主标题 30px、居中小标题 20px、浮图高 120px 和正文行高 32px。检查阴影、负外边距、向右出血的边框和等比绕排。 |
 
 ### 回归与对照采集
 

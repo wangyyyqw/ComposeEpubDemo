@@ -31,11 +31,9 @@ internal class CssReaderScope(
     private val reader: CssReaderStyle,
 ) {
     private val css = authored.style
-    private val imageRow = element.isImageRow()
+    private val floatingImage = css.float != CssFloat.None && element.containsOnlyImages()
+    private val imageRow = css.float == CssFloat.None && element.containsOnlyImages()
     val wideSpaceOnly = element.isWideSpaceParagraph() && !css.needsSpaceLineBox()
-    private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
-        css.display == CssDisplay.Block && (element.tag == "p" || imageRow)
-    }
     private val textWidth = if (css.display == CssDisplay.Block && css.width != null && authored.authorFont != null &&
         css.writingMode == CssWritingMode.HorizontalTb
     ) {
@@ -59,11 +57,28 @@ internal class CssReaderScope(
     private val tight: Boolean = parent?.tight == true || css.hasTightLineHeight
     private val compact = parent?.tight == true && css.isSmallRelativeTo(parent.css)
     private val prose = ordinary && !compact && element.isProseBlock()
+    private val proseDiv = prose && element.tag == "div"
+    private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
+        css.display == CssDisplay.Block && (element.tag == "p" || imageRow || proseDiv)
+    }
     // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
     private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
     private val scopedSize: Boolean = parent?.scopedSize == true || css.hasExplicitFontSize &&
         (element.tag !in PROSE_BASES || cascade.hasScopedWinner(CssProperty.FontSize))
+    // 文档基准被固定字号截断时，沿相对字号链恢复阅读比例。局部固定字号和 rem 不再叠乘。
+    private val scale: Float = when {
+        reader.fontSize == null || css.fontSize <= 0f -> 1f
+        element.tag in PROSE_BASES && fontMeasure?.unit == CssUnit.Px && !cascade.hasScopedWinner(CssProperty.FontSize) ->
+            reader.fontSize / css.fontSize
+        fontMeasure != null && fontMeasure.unit != CssUnit.Em && fontMeasure.unit != CssUnit.Percent -> 1f
+        else -> parent?.scale ?: 1f
+    }
+    private val component = scale != 1f && css.writingMode == CssWritingMode.HorizontalTb && (
+        floatingImage || element.tag == "img" && (parent?.floatingImage == true || css.float != CssFloat.None) ||
+            (element.tag in HEADING_TAGS || element.tag == "p" && css.textAlign == CssTextAlign.Center) &&
+            !element.isEmptyTextBlock() && !imageRow)
     private val readingSize: Float? = when {
+        component -> css.fontSize * scale
         prose && !scopedSize -> reader.fontSize
         css.display != CssDisplay.Inline || parent?.readingSize == null -> null
         sizeDeclaration.inherits(CssProperty.FontSize) -> parent.readingSize
@@ -85,7 +100,8 @@ internal class CssReaderScope(
         val margin = readerMargins()
         val size = readingSize ?: css.fontSize
         val indent = if (size == css.fontSize) css.textIndentLength else readerIndent(size)
-        val resolved = css.copy(width = textWidth?.length(size, 0f) ?: css.width,
+        val basis = if (component) componentBox(size) else css
+        val resolved = basis.copy(width = textWidth?.length(size, 0f) ?: basis.width,
             margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
             fontSize = size, textIndentLength = indent, textIndent = if (indent.unit == CssLengthUnit.Px) indent.value else 0f,
             relativeFontSizePx = relativeSizePx.takeIf { size == css.fontSize },
@@ -95,7 +111,27 @@ internal class CssReaderScope(
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
         val height = reader.overrideHeight.takeIf { (prose || breakRow) && !keepLineHeight }
-        return CssReaderTextStyle(resolved, localLineHeight, natural, height)
+        val measure = lineDeclaration?.value as? CssMeasure
+        val local = if (component && measure != null && (lineUnit == CssUnit.Percent || lineUnit == CssUnit.Em)) {
+            CssLocalLineHeight(CssLineHeight(measure.length(size, 0f).resolve(size), proportional = false))
+        } else localLineHeight
+        return CssReaderTextStyle(resolved, local, natural, height)
+    }
+
+    private fun componentBox(size: Float): CssStyle {
+        fun em(property: CssProperty, logical: CssProperty): CssLength? {
+            val value = cascade.unscaledWinner(property, logical)?.value as? CssMeasure
+            return value?.takeIf { it.unit == CssUnit.Em }?.length(size, 0f)
+        }
+        val axes = CssAxes(css.direction, css.writingMode)
+        fun padding(index: Int, current: CssLength) =
+            em(PADDINGS.physical[index], PADDINGS.logical[axes.logicalAtPhysical(index)]) ?: current
+        val inset = css.padding
+        return css.copy(
+            width = em(CssProperty.Width, CssProperty.InlineSize) ?: css.width,
+            height = em(CssProperty.Height, CssProperty.BlockSize) ?: css.height,
+            padding = CssInsets(padding(0, inset.top), padding(1, inset.right), padding(2, inset.bottom), padding(3, inset.left)),
+        )
     }
 
     private fun readerIndent(size: Float): CssLength {
@@ -107,17 +143,24 @@ internal class CssReaderScope(
         val margin = css.margin
         // 纯图行的顶部 em 来自作者字号，阅读段距仍只补未指定的间距。
         val imageFont = authored.authorFont?.takeIf { imageRow }
-        if (spacing == null && marginFont == null && imageFont == null) return margin
+        if (!component && spacing == null && marginFont == null && imageFont == null) return margin
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int, current: CssLength): CssLength {
             val physical = READER_PHYSICAL_MARGINS[index]
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
             if (spacing != null && (index == 0 || index == 2)) {
-                // 纯图行允许阅读段距覆盖通用清零，局部声明和重要声明仍逐侧生效。
-                val reset = imageRow && current == CssLength(0f) &&
-                    !cascade.hasScopedWinner(physical) && !cascade.hasScopedWinner(logical) &&
-                    cascade.unscaledWinner(physical, logical)?.important != true
-                if (reset || !cascade.hasAuthorWinner(physical, logical)) return CssLength(spacing)
+                // 正文 div 的段距按目标元素判断，祖先选择器不算自身限定。纯图行仅覆盖通用清零。
+                val reset = when {
+                    proseDiv -> !cascade.hasLocalWinner(physical, logical)
+                    imageRow && current == CssLength(0f) -> !cascade.hasScopedWinner(physical) && !cascade.hasScopedWinner(logical)
+                    else -> false
+                }
+                if (!cascade.hasAuthorWinner(physical, logical) ||
+                    reset && cascade.unscaledWinner(physical, logical)?.important != true) return CssLength(spacing)
+            }
+            if (component) {
+                val value = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure
+                if (value?.unit == CssUnit.Em) return value.length(css.fontSize * scale, 0f)
             }
             // 空文本块只占用原书的盒间距。百分比仍留给包含块，auto 和继承值沿用级联结果。
             val font = marginFont ?: imageFont?.takeIf { index == 0 } ?: return current
@@ -180,9 +223,9 @@ private fun StyledElement.hasInlineTextOnly(): Boolean {
     return text
 }
 
-private fun StyledElement.isImageRow(): Boolean {
+private fun StyledElement.containsOnlyImages(): Boolean {
     if (tag != "div" && tag != "p" || style.display != CssDisplay.Block ||
-        style.float != CssFloat.None || style.whiteSpace != CssWhiteSpace.Normal) return false
+        style.whiteSpace != CssWhiteSpace.Normal) return false
     var found = false
     for (child in children) when (child) {
         is StyledText -> if (child.text.any { it !in CSS_SPACE }) return false
