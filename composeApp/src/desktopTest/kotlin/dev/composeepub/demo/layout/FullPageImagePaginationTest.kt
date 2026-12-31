@@ -161,24 +161,32 @@ class FullPageImagePaginationTest {
             spineProperties = EpubSpineProperties(listOf("duokan-page-fullscreen")))
         val root = styleChapter(book)
         val decision = assertNotNull(decideFullPageImage(book, root))
-        val paper = Rect(0f, 0f, 400f, 800f)
+        val paper = Rect(0f, 0f, 720f, 1600f)
         val variant = assertNotNull(fullscreenImageVariant(book, decision, original, IntSize(360, 700), paper))
         val narrow = ImageBitmap(45, 100)
-        fun page(size: IntSize, decoded: ImageBitmap?) = paginateChapterWithImageMetadata(
-            book, root, 360, 700, measurer, checkCancellation = {}, paperBounds = paper,
-            fullscreenVariant = variant, imageMetadataFor = {
-                EpubImageMetadata(it, true, true, if (it == slim) IntSize(45, 100) else size)
-            }, imageFor = { if (it == slim) decoded else ImageBitmap(50, 100) },
-        ).single()
-        val chosen = page(IntSize(50, 100), narrow)
-        assertTrue(chosen.isCssFullPageImage)
+        fun page(size: IntSize, decoded: ImageBitmap?, slimSize: IntSize = IntSize(720, 1280)) =
+            paginateChapterWithImageMetadata(
+                book, root, 360, 700, measurer, checkCancellation = {}, paperBounds = paper,
+                fullscreenVariant = variant, imageMetadataFor = {
+                    EpubImageMetadata(it, true, true, if (it == slim) slimSize else size)
+                }, imageFor = { if (it == slim) decoded else ImageBitmap(50, 100) },
+            ).single()
+        val chosen = page(IntSize(720, 960), narrow)
+        assertTrue(chosen.isStandaloneImage && !chosen.isCssFullPageImage)
         val image = chosen.images.single()
         assertEquals(slim, image.resourcePath)
-        assertEquals(400f / .45f, image.bitmapDestination(narrow, paper).height, .01f)
+        val rect = image.bitmapDestination(narrow, paper)
+        assertEquals(paper.center, rect.center)
+        assertEquals(612f, rect.width, .01f)
+        assertEquals(1088f, rect.height, .01f)
+        val limit = page(IntSize(720, 960), narrow, IntSize(720, 1472))
+        assertTrue(limit.isCssFullPageImage)
+        assertEquals(slim, limit.images.single().resourcePath)
+        assertFalse(page(IntSize(720, 1600), narrow, IntSize(720, 1471)).isCssFullPageImage)
         val fallback = page(IntSize(561, 799), null)
         assertEquals(original, fallback.images.single().resourcePath)
         assertTrue(fallback.isStandaloneImage && !fallback.isCssFullPageImage)
-        assertTrue(page(IntSize(50, 92), null).isCssFullPageImage)
+        assertTrue(page(IntSize(720, 1472), null).isCssFullPageImage)
     }
 
     @Test

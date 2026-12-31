@@ -223,12 +223,12 @@ internal suspend fun paginateChapterCooperatively(
                 // 定向封面使用所选图片等比贴边，窄版解码失败回退原图时也保留方向。
                 fullPageDecision.mode == FullPageImageDecisionMode.FullscreenCover &&
                     fullPageDecision.horizontalAlignment != FullPageImageAlignment.Center -> fullPageDecision
-                slimSelected -> fullPageDecision.copy(contain = false)
                 fullPageDecision.mode == FullPageImageDecisionMode.FullscreenCover -> {
                     val aspect = IntSize(viewportWidth, viewportHeight).pageAspect(paperBounds)
                     if (checkNotNull(standaloneSize).canCoverPaper(aspect)) fullPageDecision
                     else fullPageDecision.copy(contain = true, mode = FullPageImageDecisionMode.FloatingCover)
                 }
+                slimSelected -> fullPageDecision.copy(contain = false)
                 fallback != null -> fullPageDecision.copy(contain = true, horizontalAlignment = FullPageImageAlignment.Center)
                 variant != null && resourcePath != variant.originalPath &&
                     !flags.spreadLeft && !flags.spreadRight && !flags.interactiveFullScreen -> fullPageDecision.copy(fill = true)

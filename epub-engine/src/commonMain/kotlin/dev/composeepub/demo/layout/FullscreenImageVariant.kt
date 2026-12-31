@@ -38,7 +38,7 @@ internal data class FullscreenImageVariant(
 private fun retainedFraction(imageAspect: Double, pageAspect: Double): Double =
     minOf(imageAspect / pageAspect, pageAspect / imageAspect)
 
-/** 多看全屏封面没有可用窄版时，原图至少保留 92% 才允许居中覆盖整纸。 */
+/** 普通多看全屏封面按最终选中的窄版或原图计算，至少保留 92% 才居中覆盖整纸。 */
 internal fun IntSize.canCoverPaper(pageAspect: Double): Boolean =
     retainedFraction(width.toDouble() / height, pageAspect) >= 0.92
 
