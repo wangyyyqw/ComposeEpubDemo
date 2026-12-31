@@ -315,6 +315,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 098 | 星轨与旋转星盘 · [CSS](tools/epub_styles/098-星轨与旋转星盘.css) · [HTML](tools/epub_styles/098-星轨与旋转星盘.html) | 偏转起点后用百分比除法指定扇区。检查重复扇区穿过零度的接缝和透明拖尾。 |
 | 099 | 星轨与阵列校准 · [CSS](tools/epub_styles/099-星轨与阵列校准.css) · [HTML](tools/epub_styles/099-星轨与阵列校准.html) | 对照背景取整、留空和双向平铺。每枚光点的色标按单个瓦片的渐变半径计算。 |
 | 100 | 星轨与晨雾光带 · [CSS](tools/epub_styles/100-星轨与晨雾光带.css) · [HTML](tools/epub_styles/100-星轨与晨雾光带.html) | 比较限宽的中间色位置与线性光混色。斜纹从相对位置开始，重复周期保持固定。 |
+| 101 | 霜印与四色套印 · [CSS](tools/epub_styles/101-霜印与四色套印.css) · [HTML](tools/epub_styles/101-霜印与四色套印.html) | 四边逐一分色。检查等宽、不等宽和对角留直的印框在色界处能否连成弧线。 |
+| 102 | 霜印与折角印泥 · [CSS](tools/epub_styles/102-霜印与折角印泥.css) · [HTML](tools/epub_styles/102-霜印与折角印泥.html) | 超高圆角先等比缩放。对照内沿、内容区及不等宽边框的底色裁剪。 |
+| 103 | 霜印与绳纹印框 · [CSS](tools/epub_styles/103-霜印与绳纹印框.css) · [HTML](tools/epub_styles/103-霜印与绳纹印框.html) | 闭合虚线、点线从左上切点起笔，检查周长余量的分配及不同密度下的节距。 |
+| 104 | 霜印与双圈书签 · [CSS](tools/epub_styles/104-霜印与双圈书签.css) · [HTML](tools/epub_styles/104-霜印与双圈书签.html) | 双线分别改变各边宽度与颜色。检查角部空隙、双线收口与底色内沿。 |
+| 105 | 霜印与窗格残印 · [CSS](tools/epub_styles/105-霜印与窗格残印.css) · [HTML](tools/epub_styles/105-霜印与窗格残印.html) | 检查去掉一至两边、侧边透明及半透明横边时的圆角和底色。 |
 
 ### 回归与对照采集
 

@@ -1,0 +1,13 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #3b3046; font-size: 16px; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-align: center; font-size: 14px; line-height: 22px; text-indent: 0; }
+
+.seal {
+  box-sizing: border-box; width: 85%; height: 76px; margin: 0 auto 10px;
+  border: 8px solid #653345; border-radius: 32px; background: #ffedcb;
+  border-radius: 30px; border-width: 10px; background-clip: padding-box;
+}
+.open { border-top: none; border-left-color: #c74037; }
+.corner { border-left: none; border-bottom: none; border-right-color: #087569; }
+.ghost { border-color: rgba(101,51,69,.6) transparent; border-radius: 35% / 50%; }

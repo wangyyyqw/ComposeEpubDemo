@@ -1,0 +1,13 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #3b3046; font-size: 16px; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-align: center; font-size: 14px; line-height: 22px; text-indent: 0; }
+
+.seal {
+  box-sizing: border-box; width: 85%; height: 76px; margin: 0 auto 10px;
+  border: 8px solid #653345; border-radius: 32px; background: #ffedcb;
+  border-radius: 38px; background-clip: padding-box;
+}
+.fine { border: 2px dashed #653345; }
+.coarse { border: 6px dashed #653345; }
+.beads { border: 6px dotted #653345; }
