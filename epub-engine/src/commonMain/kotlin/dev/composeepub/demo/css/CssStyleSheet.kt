@@ -137,7 +137,10 @@ private fun SheetContext.readRules(
                 val block = cursor.group('{', '}') ?: break
                 importsAllowed = false
                 when (atRule) {
-                    "media" -> readMedia(prelude, block, fontFace, media, cursor.checkCancellation)
+                    "media", "supports" -> if (matchesCondition(atRule, prelude, cursor.checkCancellation)) {
+                        val parents = if (observer == null || atRule != "media") media else media + prelude
+                        readRules(CssCursor(block, cursor.checkCancellation), null, fontFace, parents)
+                    }
                     "font-face" -> if (prelude.isEmpty()) fontFace?.invoke(block)
                     null -> if (next != '@') addRule(prelude, block, media, cursor.checkCancellation)
                 }
@@ -147,13 +150,11 @@ private fun SheetContext.readRules(
     }
 }
 
-private fun SheetContext.readMedia(
-    prelude: String, block: String, fontFace: ((String) -> Unit)?, media: List<String>, checkCancellation: () -> Unit,
-) {
-    val matched = prelude.isNotEmpty() && matchesReadingMedia(prelude, viewport, checkCancellation)
-    observer?.record(CssRuntimeEvent.Condition(basePath.orEmpty(), "media", prelude, matched))
-    if (matched) readRules(CssCursor(block, checkCancellation), null, fontFace,
-        if (observer == null) media else media + prelude)
+private fun SheetContext.matchesCondition(kind: String, prelude: String, checkCancellation: () -> Unit): Boolean {
+    val matched = if (kind == "supports") matchesCssSupports(prelude, checkCancellation)
+        else prelude.isNotEmpty() && matchesReadingMedia(prelude, viewport, checkCancellation)
+    observer?.record(CssRuntimeEvent.Condition(basePath.orEmpty(), kind, prelude, matched))
+    return matched
 }
 
 private fun SheetContext.addRule(prelude: String, block: String, media: List<String>, checkCancellation: () -> Unit) {
