@@ -80,6 +80,46 @@ class PositionedPaginationTest {
     }
 
     @Test
+    fun 负层级底纹跟随自动高度且跨页沿用父框切片() {
+        val body = "<div>" + "<p>笺</p>".repeat(14) + "</div>"
+        val base = "div{position:relative;z-index:0;border:2px solid blue;padding:5px}"
+        val underlay = "div::before{content:'';position:absolute;inset:3px;background:red;border-radius:8px;z-index:-1}"
+        for (mode in listOf("clone", "slice")) {
+            val css = base + "div{box-decoration-break:$mode}"
+            val pages = render(body, css + underlay)
+            assertEquals(render(body, css).map { it.sourceText }, pages.map { it.sourceText })
+            assertEquals(2, pages.size)
+            for (page in pages) {
+                val outer = page.borders.single()
+                val bg = page.backgrounds.single()
+                val box = assertNotNull(bg.backgroundBox)
+                assertEquals(outer.starts || outer.clone, box.starts)
+                assertEquals(outer.ends || outer.clone, box.ends)
+                assertEquals(5f, bg.rect.left, .01f)
+                assertEquals(235f, bg.rect.right, .01f)
+                assertEquals(outer.rect.top + if (box.starts) 5f else 0f, bg.rect.top, .01f)
+                assertEquals(outer.rect.bottom - if (box.ends) 5f else 0f, bg.rect.bottom, .01f)
+                assertEquals(-1, page.paintGroups.single { it.id == bg.paintGroupId }.zIndex)
+            }
+        }
+    }
+
+    @Test
+    fun 带边框的渐变底纹按定位祖先最终尺寸解析百分比() {
+        val css = """
+            div{position:relative;padding:10px}
+            div::after{content:'';position:absolute;inset:10% 5%;z-index:-1;
+                background:linear-gradient(red,blue);border:1px solid red}
+        """
+        val page = render("<div><p>甲</p><p>乙</p></div>", css).single()
+        val bg = page.backgrounds.single()
+        assertNotNull(bg.gradient)
+        assertEquals(Rect(12f, 4f, 228f, 36f), bg.rect)
+        assertEquals(bg.rect, page.borders.single().rect)
+        assertEquals(bg.paintGroupId, page.borders.single().paintGroupId)
+    }
+
+    @Test
     fun 负层级虚线伪元素跟随父框高度与圆角且不占用正文空间() {
         val base = ".box{position:relative;border:2px solid black;border-radius:10px;padding:5px}"
         val overlay = ".box::after{content:'';position:absolute;top:-2px;bottom:-2px;left:-2px;right:-2px;" +

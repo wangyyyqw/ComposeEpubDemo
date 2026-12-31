@@ -715,8 +715,8 @@ private class ChapterFlow(
     private suspend fun preparePositioned(node: StyledElement, containing: FlowBox): Boolean {
         val style = node.style
         val owner = if (style.position == CssPosition.Fixed) null else prepared.positioningOwner()
-        if (owner != null && node.isStretchBorder()) {
-            owner.band.stretchBorders += style
+        if (owner != null && node.isStretchDecoration()) {
+            owner.band.stretchDecorations += style
             return true
         }
         val viewport = if (style.position == CssPosition.Fixed) paper else

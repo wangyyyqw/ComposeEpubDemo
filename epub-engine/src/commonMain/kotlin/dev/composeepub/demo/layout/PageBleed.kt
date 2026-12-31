@@ -23,7 +23,7 @@ private val PageBand.hasPlainBackdrop: Boolean
     get() = color?.alpha == 1f && gradient == null && backgroundImage == null && backgroundBox == null &&
         borderImage == null && (border == null || border.horizontal + border.vertical == 0f) &&
         opacity == 1f && transforms.isEmpty() && clipPath == null && filters.isEmpty() &&
-        backdropFilters.isEmpty() && stretchBorders.isEmpty()
+        backdropFilters.isEmpty() && stretchDecorations.isEmpty()
 
 /** 正文图可能在分页后才解码，按实际贴边范围判断，不依赖位图或透明通道。 */
 internal fun PageBand.canExtendBehindBanner(image: Rect, viewportWidth: Int): Boolean =

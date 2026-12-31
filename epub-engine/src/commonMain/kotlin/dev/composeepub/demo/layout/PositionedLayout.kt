@@ -143,7 +143,7 @@ internal fun PageBand.paddingBounds(top: Float, bottom: Float): Rect {
 }
 
 /** 四边定位的空装饰框要等祖先分片闭合才能确定高度。含内容或独立合成效果的元素仍走子页。 */
-internal fun StyledElement.isStretchBorder(): Boolean {
+internal fun StyledElement.isStretchDecoration(borderOnly: Boolean = false): Boolean {
     if (source != StyledElementSource.Before && source != StyledElementSource.After) return false
     if ((children.singleOrNull() as? StyledText)?.text != "") return false
     val offsets = style.positionOffsets ?: return false
@@ -151,15 +151,20 @@ internal fun StyledElement.isStretchBorder(): Boolean {
         position == CssPosition.Absolute && visibility == CssVisibility.Visible &&
             offsets.left != null && offsets.right != null && offsets.top != null && offsets.bottom != null &&
             width == null && height == null && minWidth == null && minHeight == null &&
-            maxWidth == null && maxHeight == null && border.horizontal + border.vertical > 0f &&
-            borderImage == null && backgroundColor == null && backgroundLayers.isEmpty() &&
+            maxWidth == null && maxHeight == null && canStretchDecoration(borderOnly) && borderImage == null &&
             components.decoration.box?.visible != true && opacity == 1f && zIndex <= 0 &&
             transforms.isEmpty() && filters.isEmpty() && backdropFilters.isEmpty() &&
             clipPath == null && mixBlendMode == CssMixBlendMode.Normal
     }
 }
 
-internal fun PageBand.stretchBorderRect(style: CssStyle, rect: Rect, starts: Boolean, ends: Boolean): Rect {
+// 仅负层级底纹可随父框绘制，前景遮罩保留原来的合成次序。
+private fun CssStyle.canStretchDecoration(borderOnly: Boolean): Boolean {
+    if (backgroundColor == null && backgroundLayers.isEmpty()) return border.horizontal + border.vertical > 0f
+    return !borderOnly && zIndex < 0 && backgroundLayers.all { it.url == null }
+}
+
+internal fun PageBand.stretchDecorationRect(style: CssStyle, rect: Rect, starts: Boolean, ends: Boolean): Rect {
     val bounds = paddingBounds(rect.top, rect.bottom)
     val offsets = requireNotNull(style.positionOffsets)
     val margin = style.margin
@@ -184,7 +189,7 @@ internal fun StyledElement.isFramedCaption(parent: StyledElement): Boolean {
     for (child in parent.children) {
         if (child === this) continue
         if (child is StyledText && child.text.isBlank()) continue
-        if (child !is StyledElement || !child.isStretchBorder()) return false
+        if (child !is StyledElement || !child.isStretchDecoration(borderOnly = true)) return false
         framed = true
     }
     return framed

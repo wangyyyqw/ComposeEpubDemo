@@ -71,7 +71,7 @@ internal class PageBand(
     var pageBackgroundCandidate = false
     val clipOverflow get() = overflow != CssOverflow.Visible
     var container: RetainedContainer? = null
-    var stretchBorders: List<CssStyle> = emptyList()
+    var stretchDecorations: List<CssStyle> = emptyList()
     /** 定位、合成效果和需要整体绘制的元素独立分组。 */
     var effectGroupId: Int? = null
     /** 连续滚动中可由宿主视口叠层绘制的、单页 body 直属 sticky top。 */
@@ -2445,11 +2445,11 @@ internal class PageComposer(
     }
 
     /** 四边定位的空框在父框分片确定后测量，负层级保留在独立绘制组中。 */
-    private fun placeStretchBorders(scrollRects: Map<PageBand, Rect>) {
+    private fun placeStretchDecorations(scrollRects: Map<PageBand, Rect>) {
         for ((band, range) in draft.bands) {
-            for (style in band.stretchBorders) {
+            for (style in band.stretchDecorations) {
                 val clone = band.container?.clone == true
-                fun inset(rect: Rect) = band.stretchBorderRect(style, rect, range.starts || clone, range.ends || clone)
+                fun inset(rect: Rect) = band.stretchDecorationRect(style, rect, range.starts || clone, range.ends || clone)
                 val rect = inset(band.rect(range))
                 val scrollRect = scrollRects[band]?.let(::inset)
                 val group = if (style.zIndex < 0) {
@@ -2459,11 +2459,20 @@ internal class PageComposer(
                     )
                     id
                 } else band.ownerGroupId
-                draft.tableBorders += ReaderBorder(
-                    style.border, rect, range.starts, range.ends, clone,
-                    paintGroupId = group, paintOrder = range.order,
-                    scrollRect = scrollRect, roundedBox = style.readerBackgroundBox(),
-                )
+                val box = style.readerBackgroundBox(band.width - (band.border?.horizontal ?: 0f))
+                if (style.backgroundColor != null || style.backgroundLayers.isNotEmpty()) {
+                    draft.tableBackgrounds += ReaderBackground(
+                        style.backgroundColor?.let { Color(it.toInt()) }, rect, style.readerBackgroundGradient(),
+                        paintGroupId = group, paintOrder = range.order, scrollRect = scrollRect,
+                        backgroundBox = box?.slice(range.starts || clone, range.ends || clone),
+                    )
+                }
+                if (style.border.horizontal + style.border.vertical > 0f) {
+                    draft.tableBorders += ReaderBorder(
+                        style.border, rect, range.starts, range.ends, clone,
+                        paintGroupId = group, paintOrder = range.order, scrollRect = scrollRect, roundedBox = box,
+                    )
+                }
             }
         }
     }
@@ -2495,7 +2504,7 @@ internal class PageComposer(
             }
         }
         placePositioned()
-        placeStretchBorders(scrollRects)
+        placeStretchDecorations(scrollRects)
         val relative = RelativeGroupOffsets(draft.bands, draft.floatPaintGroups)
         val backgrounds = draft.bands.mapNotNull { (band, range) ->
             if (band.color == null && band.gradient == null && band.backgroundImage == null &&
