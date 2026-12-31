@@ -1,0 +1,7 @@
+html, body, h2, p, section { margin: 0; padding: 0; }
+body { font: 16px/1.5 serif; color: #28474b; }
+h2 { font: bold 20px/32px serif; text-align: center; }
+section { margin: 14px auto; width: 187px; height: 73px; text-align: center; border: 18px solid transparent; background: #eef5ed; }
+p { text-align: center; text-indent: 0; margin: 10px 0; }
+section { border-image: url("../034/Images/star.png") 25% space; }
+.s2 { width: 91px; height: 62px; border-width: 24px 36px; }

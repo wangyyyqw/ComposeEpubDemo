@@ -485,6 +485,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 268 | 霁色与镜面 · [CSS](tools/epub_styles/268-霁色与镜面.css) · [HTML](tools/epub_styles/268-霁色与镜面.html) | 检查拉伸填充后绝对偏移与百分比偏移的不同效果。 |
 | 269 | 霁色与落日 · [CSS](tools/epub_styles/269-霁色与落日.css) · [HTML](tools/epub_styles/269-霁色与落日.html) | 核查椭圆裁切边缘、原始尺寸和仅缩小策略。 |
 | 270 | 霁色与长卷 · [CSS](tools/epub_styles/270-霁色与长卷.css) · [HTML](tools/epub_styles/270-霁色与长卷.html) | 多幅图跨页，核对复合位置表达式、图片锚点和题注。 |
+| 271 | 锦边与小幅 · [CSS](tools/epub_styles/271-锦边与小幅.css) · [HTML](tools/epub_styles/271-锦边与小幅.html) | 比较两个固定宽度装饰框在不同版心的外沿位置。 |
+| 272 | 锦边与转角 · [CSS](tools/epub_styles/272-锦边与转角.css) · [HTML](tools/epub_styles/272-锦边与转角.html) | 对照非对称九宫格边条在 repeat 与 round 下的图案相位。 |
+| 273 | 锦边与对花 · [CSS](tools/epub_styles/273-锦边与对花.css) · [HTML](tools/epub_styles/273-锦边与对花.html) | 比较 space 的两端留白和不足一片时的绘制。 |
+| 274 | 锦边与出界 · [CSS](tools/epub_styles/274-锦边与出界.css) · [HTML](tools/epub_styles/274-锦边与出界.html) | 观察上下边与左右边宽度不同时中心填片的比例和裁切。 |
+| 275 | 锦边与连屏 · [CSS](tools/epub_styles/275-锦边与连屏.css) · [HTML](tools/epub_styles/275-锦边与连屏.html) | 长框使用 clone 跨页，核对续页四角和文字定位。 |
 
 ### 回归与对照采集
 

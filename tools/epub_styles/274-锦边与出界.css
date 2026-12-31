@@ -1,0 +1,8 @@
+html, body, h2, p, section { margin: 0; padding: 0; }
+body { font: 16px/1.5 serif; color: #28474b; }
+h2 { font: bold 20px/32px serif; text-align: center; }
+section { margin: 14px auto; width: 187px; height: 73px; text-align: center; border: 18px solid transparent; background: #eef5ed; }
+p { text-align: center; text-indent: 0; margin: 10px 0; }
+section { color: white; border-width: 16px 24px; border-image: url("../016/Images/sunrise.png") 25% fill repeat; }
+.s2 { border-image: url("../016/Images/sunrise.png") 25% fill space; }
+p { background: #244557; width: 3em; margin: 18px auto; }
