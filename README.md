@@ -435,6 +435,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 218 | 更漏与班次 · [CSS](tools/epub_styles/218-更漏与班次.css) · [HTML](tools/epub_styles/218-更漏与班次.html) | 检查跨行格扩展与行间距。 |
 | 219 | 更漏与钟鼓 · [CSS](tools/epub_styles/219-更漏与钟鼓.css) · [HTML](tools/epub_styles/219-更漏与钟鼓.html) | 比较最小表高、行高约束和内容超出表高时的布局。 |
 | 220 | 更漏与长夜 · [CSS](tools/epub_styles/220-更漏与长夜.css) · [HTML](tools/epub_styles/220-更漏与长夜.html) | 定高长表跨页，检查表头、行距和续页编号。 |
+| 221 | 字匣与小印 · [CSS](tools/epub_styles/221-字匣与小印.css) · [HTML](tools/epub_styles/221-字匣与小印.html) | 核对注音渐长时居中短题的字号和基字宽度。 |
+| 222 | 字匣与双注 · [CSS](tools/epub_styles/222-字匣与双注.css) · [HTML](tools/epub_styles/222-字匣与双注.html) | 比较回退括号、多层夹注与基字计数。 |
+| 223 | 字匣与签条 · [CSS](tools/epub_styles/223-字匣与签条.css) · [HTML](tools/epub_styles/223-字匣与签条.html) | 检查横向内距、引号和带框长段的阅读行高。 |
+| 224 | 字匣与字数 · [CSS](tools/epub_styles/224-字匣与字数.css) · [HTML](tools/epub_styles/224-字匣与字数.html) | 在四十字前后比较普通段落和含内部空格的混合标签。 |
+| 225 | 字匣与长题 · [CSS](tools/epub_styles/225-字匣与长题.css) · [HTML](tools/epub_styles/225-字匣与长题.html) | 让多条带注短题跨页，核查卷号、原文和基字字号。 |
 
 ### 回归与对照采集
 

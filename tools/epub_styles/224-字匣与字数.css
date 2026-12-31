@@ -1,0 +1,8 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #1e3d43; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+p { margin: 0 auto 14px; width: 270px; background: #f5ecda; }
+rt { font: 9px/11px serif; color: #9d3d24; }
+b { color: #94452d; }
+p { border-left: 4px solid #af5534; padding: 4px 8px; font-size: 17px; line-height: 24px; }
+b { font-weight: normal; }
