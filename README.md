@@ -470,6 +470,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 253 | 寸墨与刻度 · [CSS](tools/epub_styles/253-寸墨与刻度.css) · [HTML](tools/epub_styles/253-寸墨与刻度.html) | 对照容器继承缩进与混合净宽百分比，核查最终行宽基准。 |
 | 254 | 寸墨与限幅 · [CSS](tools/epub_styles/254-寸墨与限幅.css) · [HTML](tools/epub_styles/254-寸墨与限幅.html) | 在字号临界点比较最小、最大和区间限制的首行缩进。 |
 | 255 | 寸墨与续章 · [CSS](tools/epub_styles/255-寸墨与续章.css) · [HTML](tools/epub_styles/255-寸墨与续章.html) | 首段等待双浮动结束后跨页，核查缩进次数与续页原文。 |
+| 256 | 书衣与扉星 · [CSS](tools/epub_styles/256-书衣与扉星.css) · [HTML](tools/epub_styles/256-书衣与扉星.html) | 固定扉页标题和星形装饰，核对阅读字号变化与尾图位置。 |
+| 257 | 书衣与封里 · [CSS](tools/epub_styles/257-书衣与封里.css) · [HTML](tools/epub_styles/257-书衣与封里.html) | 满页弹性标题使用边框盒，上下内距计入页高。 |
+| 258 | 书衣与天头 · [CSS](tools/epub_styles/258-书衣与天头.css) · [HTML](tools/epub_styles/258-书衣与天头.html) | 满页标题改用内容盒，比较标题中心位移和正文起页位置。 |
+| 259 | 书衣与短序 · [CSS](tools/epub_styles/259-书衣与短序.css) · [HTML](tools/epub_styles/259-书衣与短序.html) | 默认续框的圆角书卡中，封面图占内容宽度一半并保持比例。 |
+| 260 | 书衣与长序 · [CSS](tools/epub_styles/260-书衣与长序.css) · [HTML](tools/epub_styles/260-书衣与长序.html) | 显式切片的书卡跨页，检查圆角、图像尺寸和正文连续性。 |
 
 ### 回归与对照采集
 
