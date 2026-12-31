@@ -147,11 +147,54 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 普通行内块自动宽度按各层字号累加文字内边距和边框() {
+        val css = "display:inline-block;padding:.25em;border:.125em solid blue"
+        val inner = "<span style='$css;font-size:75%'>乙丙</span>"
+        render("<p>前<span style='$css;margin:0 .5em'>甲${inner}丁</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            val (outer, nested) = page.inlineBoxes.map { it.rect }.sortedByDescending { it.width }
+            assertEquals(27f, outer.left, .01f)
+            assertEquals(37.125f, nested.width, .01f)
+            assertEquals(86.625f, outer.width, .01f)
+            assertEquals(24.75f, nested.left - outer.left, .01f)
+            assertEquals(2.25f, page.borders.single { it.rect == outer }.sides.left.width, .01f)
+            assertEquals(1.6875f, page.borders.single { it.rect == nested }.sides.right.width, .01f)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 普通行内块按书内根字号换算相对根尺寸并按最终字号限制边框盒() {
+        val base = "display:inline-block;border:.125rem solid blue;padding:.25rem"
+        val body = "<p>前<span style='$base;width:3rem'>甲乙</span>后</p>" +
+            "<p>前<span style='$base;box-sizing:border-box;min-inline-size:4em'>甲</span>后</p>" +
+            "<table><tr><td>前<span style='display:inline-block;padding-inline:.25em;border:.125em solid blue'>甲乙</span>后</td></tr></table>"
+        render(body) { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals(listOf(60f, 72f, 44f), page.inlineBoxes.map { it.rect.width })
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
+    fun 普通行内块自动宽度保留图片实际尺寸和命中() {
+        val image = "<img src='missing.png' style='width:13px;height:9px'/>"
+        render("<p>前<span class='atom' style='width:auto'>甲${image}乙</span>后</p>") { chapter, pages, source, _ ->
+            val page = pages.single()
+            assertEquals(59f, page.inlineBoxes.single().rect.width, .01f)
+            val item = page.images.single()
+            assertEquals(13f, item.contentRect.width, .01f)
+            assertEquals(item.cfi, page.hitTest(item.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun `非空盒保留真实内部布局和背景边框且原文CFI逐字可命中`() {
         render("<p>前<span class='atom'>盒<b>内😀</b>文</span>后</p>") { chapter, pages, source, _ ->
             val page = pages.single()
             val atom = page.inlineBoxes.single()
-            assertEquals(74.75f, atom.rect.width, .01f)
+            assertEquals(74f, atom.rect.width, .01f)
             assertTrue(page.tableLines.isNotEmpty())
             assertEquals(1, page.lines.sumOf { it.textLayout.layoutInput.placeholders.size })
             assertTrue(page.lines.all { "盒" !in it.textLayout.layoutInput.text.text })
@@ -171,7 +214,7 @@ class AtomicInlineContentPaginationTest {
         render("<p>前前前前<span class='atom'>盒内文字盒内文字</span>后后后后后后后后</p>", width = 112, height = 47) { chapter, pages, source, _ ->
             assertEquals(1, pages.sumOf { it.inlineBoxes.size })
             val page = pages.single { it.inlineBoxes.isNotEmpty() }
-            assertEquals(4.5f, page.inlineBoxes.single().rect.left, .01f)
+            assertEquals(4f, page.inlineBoxes.single().rect.left, .01f)
             assertTrue(page.tableLines.size >= 2)
             assertEquals(source, pages.joinToString("") { it.sourceText })
             for ((a, b) in pages.zipWithNext()) assertEquals(a.endOffset, b.firstOffset)
@@ -185,7 +228,7 @@ class AtomicInlineContentPaginationTest {
             val page = pages.single()
             assertEquals(2, page.inlineBoxes.size)
             assertEquals(1, page.lines.size)
-            assertEquals(32.75f, page.inlineBoxes.last().rect.width, .01f)
+            assertEquals(32f, page.inlineBoxes.last().rect.width, .01f)
             assertEquals("前甲乙\n丙丁后", source)
             assertEquals(source, page.sourceText)
             assertLeafHits(chapter, pages, source)
@@ -240,7 +283,7 @@ class AtomicInlineContentPaginationTest {
             render(body) { chapter, pages, source, _ ->
                 val page = pages.single()
                 val atom = page.inlineBoxes.single()
-                assertEquals(74.75f, atom.rect.width, .01f)
+                assertEquals(74f, atom.rect.width, .01f)
                 assertEquals(source, page.sourceText)
                 assertTrue(page.backgrounds.isEmpty() && page.borders.isEmpty())
                 assertTrue(page.hitTest(atom.rect.center, ChapterCfiIndex(chapter)) == null)
@@ -660,7 +703,7 @@ class AtomicInlineContentPaginationTest {
                 assertTrue(fragments.size >= 3)
                 for ((index, page) in fragments.withIndex()) {
                     val border = page.borders.single()
-                    assertEquals(64.75f, border.rect.width, .01f)
+                    assertEquals(64f, border.rect.width, .01f)
                     assertEquals(border.rect, page.backgrounds.single().rect)
                     assertEquals(index == 0, border.starts)
                     assertEquals(index == fragments.lastIndex, border.ends)
@@ -710,7 +753,7 @@ class AtomicInlineContentPaginationTest {
         render("<p>前<span class='atom' style='width:30px;height:14px;overflow:hidden'>甲乙丙<img src='missing.png' style='width:13px;height:9px'/>丁</span>后</p>") { chapter, pages, source, _ ->
             val page = pages.single()
             val atom = page.inlineBoxes.single()
-            assertEquals(24.75f, atom.rect.height, .01f)
+            assertEquals(24f, atom.rect.height, .01f)
             val clip = assertNotNull(page.paintGroups.single { it.contentClip != null }.contentClip)
             val interiorStart = atom.anchorOffset
             val interiorEnd = source.length - 1
@@ -790,16 +833,16 @@ class AtomicInlineContentPaginationTest {
     @Test
     fun `作者minmax宽度空白与隐藏后代不重复原文`() {
         render("<p>前 <span class='atom' style='width:100px;min-width:45px;max-width:50px'> 甲 <b style='display:none'>删</b>乙 </span> 后</p>") { chapter, pages, source, _ ->
-            assertEquals(60.75f, pages.single().inlineBoxes.single().rect.width, .01f)
+            assertEquals(60f, pages.single().inlineBoxes.single().rect.width, .01f)
             assertEquals("前 甲 乙 后", source)
             assertEquals(source, pages.joinToString("") { it.sourceText })
             assertLeafHits(chapter, pages, source)
         }
         render("<p><span class='atom' style='width:auto;min-width:25px;max-width:45px;white-space:pre-wrap'>甲\n乙 丙</span></p>") { chapter, pages, source, _ ->
-            assertTrue(pages.single().inlineBoxes.single().rect.width in 35.75f..55.75f)
+            assertTrue(pages.single().inlineBoxes.single().rect.width in 35f..55f)
             assertEquals(source, pages.single().sourceText)
             assertEquals(2, pages.single().tableLines.size)
-            assertEquals(pages.single().inlineBoxes.single().rect.width + 9f, pages.single().lines.single().rect.width, .01f)
+            assertEquals(pages.single().inlineBoxes.single().rect.width + 8f, pages.single().lines.single().rect.width, .01f)
             assertTrue(pages.single().tableLines.any { it.hardBreak })
             assertLeafHits(chapter, pages, source)
         }

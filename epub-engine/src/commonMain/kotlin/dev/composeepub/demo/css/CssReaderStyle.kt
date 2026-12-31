@@ -124,6 +124,12 @@ internal class CssReaderScope(
         !authored.inTable && css.writingMode == CssWritingMode.HorizontalTb &&
             (element.style.isInlineFlex || parent?.flexRootSize != null)
     }
+    // 普通行内块的盒模型使用书内根字号，文字字号仍由阅读样式决定。
+    private val bookRootSize: Float = authored.authorFont?.root ?: parent?.bookRootSize ?: css.fontSize
+    private fun boxRootSize(style: CssStyle): Float? =
+        if (style.isOrdinaryInlineBlock && reader.fontSize != null && !authored.inTable &&
+            style.writingMode == CssWritingMode.HorizontalTb) bookRootSize else flexRootSize
+
     private val readingSize: Float? = when {
         bodySize != null && !compact && element.tag !in HEADING_TAGS &&
             (!shortLabel || genericPaddedProse(element)) && (flowingText || element.hasInlineTextOnly()) ->
@@ -184,12 +190,13 @@ internal class CssReaderScope(
             size == css.fontSize -> css.textIndentLength
             else -> readerIndent(size)
         }
+        val root = boxRootSize(css)
         val basis = when {
-            flexRootSize != null -> cascade.flexBox(css, size, flexRootSize)
+            root != null -> cascade.inlineBoxStyle(css, size, root, reader.fontSize)
             component -> componentBox(size)
             else -> css
         }
-        val margin = if (flexRootSize != null) basis.margin else readerMargins()
+        val margin = if (root != null) basis.margin else readerMargins()
         val resolved = basis.copy(width = textWidth?.length(size, 0f) ?: basis.width,
             margin = margin, allowProseJustify = reader.justifyUnspecifiedProse,
             fontSize = size, textIndentLength = indent, textIndent = if (indent.unit == CssLengthUnit.Px) indent.value else 0f,
@@ -287,7 +294,8 @@ internal class CssReaderScope(
 
     fun generatedStyle(computed: ComputedCss, cascade: CssCascade): CssReaderTextStyle {
         val size = cascade.unscaledWinner(CssProperty.FontSize).inlineSize(readingSize) ?: computed.style.fontSize
-        val style = flexRootSize?.let { cascade.flexBox(computed.style, size, it) } ?: computed.style
+        val style = boxRootSize(computed.style)?.let { cascade.inlineBoxStyle(computed.style, size, it, reader.fontSize) }
+            ?: computed.style
         return CssReaderTextStyle(
             style.copy(fontSize = size, allowProseJustify = reader.justifyUnspecifiedProse, authoredProseStructured = true),
             computed.localReaderLineHeight(cascade.unscaledWinner(CssProperty.LineHeight)),
@@ -299,24 +307,34 @@ internal class CssReaderScope(
 private fun ComputedCss.localReaderLineHeight(declaration: CssDeclaration?): CssLocalLineHeight? =
     if (declaration.inherits(CssProperty.LineHeight)) null else CssLocalLineHeight(lineHeight)
 
-// 行内弹性盒和子项共用最终字号换算规则。百分比留到格位宽度确定后再解析。
-private fun CssReaderWinners.flexBox(style: CssStyle, size: Float, root: Float): CssStyle {
-    fun length(property: CssProperty, logical: CssProperty? = null): CssLength? {
+private val CssStyle.isOrdinaryInlineBlock get() = display == CssDisplay.InlineBlock && !isInlineFlex
+
+private fun CssReaderWinners.inlineBoxStyle(style: CssStyle, size: Float, root: Float, readerRoot: Float?): CssStyle {
+    // 标签自身字号为 rem 时，墨屿先按书内字号解算盒子，再随文字调整直接声明的 em、rem 外边距。
+    val font = unscaledWinner(CssProperty.FontSize)?.value as? CssMeasure
+    val rooted = style.isOrdinaryInlineBlock && font?.unit == CssUnit.Rem
+    val boxSize = if (rooted) font.length(0f, root).value else size
+    fun length(property: CssProperty, logical: CssProperty? = null, margin: Boolean = false): CssLength? {
         val raw = unscaledWinner(property, logical)?.value
         val measure = (raw as? CssFlexBasis)?.measure ?: raw as? CssMeasure ?: return null
         if (measure.unit == CssUnit.Px || measure.unit == CssUnit.Percent) return null
-        return measure.length(size, root)
+        if (rooted && margin && (measure.unit == CssUnit.Em || measure.unit == CssUnit.Rem)) {
+            return measure.length(size, readerRoot ?: root)
+        }
+        return measure.length(boxSize, root)
     }
     val axes = CssAxes(style.direction, style.writingMode)
     fun insets(group: InsetGroup, original: CssInsets): CssInsets {
         fun side(index: Int, current: CssLength): CssLength {
-            val value = length(group.physical[index], group.logical[axes.logicalAtPhysical(index)]) ?: return current
+            val value = length(group.physical[index], group.logical[axes.logicalAtPhysical(index)], group === MARGINS)
+                ?: return current
             return if (group === PADDINGS) value.copy(value = value.value.coerceAtLeast(0f),
                 calculation = value.calculation?.nonNegative()) else value
         }
         return CssInsets(side(0, original.top), side(1, original.right), side(2, original.bottom), side(3, original.left))
     }
     return style.copy(
+        border = if (style.isOrdinaryInlineBlock) inlineBorders(style.border, axes, boxSize, root) else style.border,
         padding = insets(PADDINGS, style.padding), margin = insets(MARGINS, style.margin),
         width = length(CssProperty.Width, CssProperty.InlineSize) ?: style.width,
         height = length(CssProperty.Height, CssProperty.BlockSize) ?: style.height,
@@ -328,6 +346,17 @@ private fun CssReaderWinners.flexBox(style: CssStyle, size: Float, root: Float):
         rowGap = length(CssProperty.RowGap)?.resolveOrNull(0f)?.coerceAtLeast(0f) ?: style.rowGap,
         columnGap = length(CssProperty.ColumnGap)?.resolveOrNull(0f)?.coerceAtLeast(0f) ?: style.columnGap,
     )
+}
+
+private fun CssReaderWinners.inlineBorders(border: CssBorders, axes: CssAxes, size: Float, root: Float): CssBorders {
+    fun edge(index: Int, current: CssBorderSide): CssBorderSide {
+        val logical = LOGICAL_BORDER_WIDTHS[axes.logicalAtPhysical(index)]
+        val width = unscaledWinner(BORDER_WIDTHS[index], logical)?.value as? CssMeasure ?: return current
+        if (width.unit == CssUnit.Px) return current
+        val value = width.length(size, root).resolveOrNull(0f) ?: return current
+        return current.copy(width = value.coerceAtLeast(0f))
+    }
+    return CssBorders(edge(0, border.top), edge(1, border.right), edge(2, border.bottom), edge(3, border.left))
 }
 
 internal val CssStyle.hasTightLineHeight: Boolean get() = lineHeight?.let { it <= fontSize * 1.05f } == true

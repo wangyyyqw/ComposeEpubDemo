@@ -23,19 +23,30 @@ class CssReaderInlineMarginTest {
     }
 
     @Test
-    fun `子字号与继承累乘解算em且rem跟随阅读根字号`() {
+    fun `普通行内块仅自身字号为rem时直接声明的rem外边距跟随阅读根字号`() {
         for ((font, parent, size, em, rem) in listOf(
-            FontCase(".5em", "", 9f, 2.25f, 4.5f),
+            FontCase(".5em", "", 9f, 2.25f, 4f),
             FontCase(".5rem", "", 9f, 2.25f, 4.5f),
-            FontCase("12px", "", 12f, 3f, 4.5f),
-            FontCase("inherit", "font-size:.5em", 9f, 2.25f, 4.5f),
-            FontCase(".5em", "font-size:.5em", 4.5f, 1.125f, 4.5f),
+            FontCase("12px", "", 12f, 3f, 4f),
+            FontCase("inherit", "font-size:.5em", 9f, 2.25f, 4f),
+            FontCase(".5em", "font-size:.5em", 4.5f, 1.125f, 4f),
         )) {
             val box = box(chapter(".box{display:inline-block;font-size:$font;margin:.25em .25rem}", parent))
             assertEquals(size, box.style.fontSize)
             assertMargins(box, em, rem, em, rem)
         }
-        assertMargins(box(chapter(".box{display:inline-block;margin:.25rem}")), 4.5f, 4.5f, 4.5f, 4.5f)
+        assertMargins(box(chapter(".box{display:inline-block;margin:.25rem}")), 4f, 4f, 4f, 4f)
+    }
+
+    @Test
+    fun 普通行内块自身字号为rem时先按书内字号计算盒子再调整文字和外边距() {
+        val style = box(chapter(".box{display:inline-block;font-size:.5rem;width:3em;" +
+            "padding:.25em;border:.125em solid;margin:0 .25rem}")).style
+        assertEquals(9f, style.fontSize)
+        assertEquals(CssLength(24f), style.width)
+        assertEquals(CssLength(2f), style.padding.left)
+        assertEquals(1f, style.border.left.effectiveWidth)
+        assertEquals(CssLength(4.5f), style.margin.left)
     }
 
     @Test
@@ -58,9 +69,9 @@ class CssReaderInlineMarginTest {
         assertMargins(box(chapter(".box{display:inline-block;margin:3px auto -2px 10%}")), 3f, 0f, -2f, 35.8f)
         val calc = "margin-top:calc(.25em + 3px);margin-right:calc(.25rem + 2px);" +
             "margin-bottom:calc(10% - .25em);margin-left:calc(.25em - 8px)"
-        assertMargins(box(chapter(".box{display:inline-block;$calc}")), 7.5f, 6.5f, 31.3f, -3.5f)
+        assertMargins(box(chapter(".box{display:inline-block;$calc}")), 7.5f, 6f, 31.3f, -3.5f)
         val rooted = "font-size:.5rem;margin-top:calc(.25em + 3px);margin-right:calc(.25rem + 2px);margin-left:-.25em"
-        assertMargins(box(chapter(".box{display:inline-block;$rooted}")), 5.25f, 6.5f, 0f, -2.25f)
+        assertMargins(box(chapter(".box{display:inline-block;$rooted}")), 5f, 6f, 0f, -2.25f)
         assertMargins(box(chapter(".box{display:inline-block;margin-left:inherit;margin-right:.25em}",
             "margin-left:.5em")), 0f, 4.5f, 0f, 9f)
     }
