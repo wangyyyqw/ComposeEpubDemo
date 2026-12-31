@@ -282,6 +282,30 @@ class VerticalColumnFlowTest {
         }
     }
 
+    @Test
+    fun 正式竖排长卷按净宽分页且续页克隆边框内缩() {
+        val text = "山路松风".repeat(5)
+        for ((mode, direction) in modes) withChapter("<p>前</p><div>$text</div><p>后</p>",
+            "div{writing-mode:$mode;text-orientation:upright;height:64px;line-height:24px;" +
+                "border:2px solid red;padding:10px;box-decoration-break:clone}") { chapter ->
+            val pages = paginateChapterWithImageMetadata(chapter, styleChapter(chapter), 80, 160, measurer,
+                trimTextEdges = false, checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication,
+                imageFor = { null })
+            assertSource(chapter, pages, "前${text}后")
+            assertEquals(listOf(2, 2, 1), pages.map { page -> page.lines.count { it.writingMode == direction } })
+            for (page in pages) {
+                val frame = page.borders.single()
+                assertTrue(frame.starts && frame.ends)
+                assertEquals(88f, frame.rect.height, .01f)
+                val columns = page.lines.filter { it.writingMode == direction }
+                assertTrue(columns.all { it.rect.left >= 12f && it.rect.right <= 68f })
+                assertEquals(frame.rect.top + 12f, columns.first().rect.top, .01f)
+            }
+            assertTrue(pages.first().borders.single().rect.top >= pages.first().lines.first().rect.bottom)
+            assertEquals(pages.last().borders.single().rect.bottom, pages.last().lines.last().rect.top, .01f)
+        }
+    }
+
     private fun withChapter(body: String, css: String, test: (EpubChapter) -> Unit) =
         withEpubBook(progressBookEntries(listOf(body), baseCss + css)) { test(it.loadChapter(0)) }
 

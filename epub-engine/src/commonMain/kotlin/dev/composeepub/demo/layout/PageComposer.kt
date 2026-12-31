@@ -154,7 +154,7 @@ private data class BandRange(val top: Float, val bottom: Float, val starts: Bool
 private data class VerticalPageLayout(val chunks: List<List<MeasuredLine>>, val extent: Float, val split: Boolean)
 /** 正式竖排片：绘制范围和块leading/trailing分开，分页累加由提交器统一处理。 */
 private data class PreparedSlice(val columns: List<MeasuredLine>, val height: Float,
-    val leading: Float, val trailing: Float)
+    val leading: Float, val trailing: Float, val recolumned: Boolean)
 /** 已测量段落的候选页界。字体与几何均在当次排版线程上校验。 */
 internal class TextPageBreaks(
     val matchesLayout: () -> Boolean,
@@ -1084,23 +1084,9 @@ internal class PageComposer(
     ) {
         if (measured.usesReaderStyle && draft.hasContent && height - used < measured.minimumColumnLength &&
             measured.initialColumns.any { it.line.rect.height > height - used }) writePage()
-        val available = (height - used).coerceAtLeast(0f)
-        val blockLeading = leading + pendingMargin + publicationPendingTop()
-        val blockTrailing = endings.sumOf { it.insetBottom.toDouble() }.toFloat()
-        val initial = measured.publicationInitialColumns
-        val contentHeight = maxOf(initial.maxOfOrNull { it.line.rect.height } ?: 0f, specifiedHeight ?: 0f)
-        val split = contentHeight > available + 2f || initial.sumOf { it.line.rect.width.toDouble() } > width + 2f
-        val columns = if (split) {
-            val columnLength = measured.publicationColumnLength(available, blockLeading)
-            measured.measurePublicationColumn(columnLength)
-        } else initial
-        if (columns.isEmpty()) return
-        val extent = if (split) minOf(available, blockLeading + columns.maxOf { it.line.rect.height } + blockTrailing)
-            else blockLeading + contentHeight + blockTrailing
-        val slices = (if (split) verticalChunks(columns, width.toFloat()) else listOf(columns)).map {
-            PreparedSlice(it, extent, if (split) 0f else blockLeading, if (split) 0f else blockTrailing)
-        }
-        if (!split && draft.hasContent && extent > available + 2f) writePage()
+        val slices = publicationSlices(measured, specifiedHeight, endings)
+        if (slices.isEmpty()) return
+        if (draft.hasContent && used + slices.first().height > height + 2f) writePage()
         val starts = activeBands.filter { !it.hasFlowContent }.map { it.box }.toSet()
         // 已进入片的内缩只消费一次；实际值仍保存在PreparedBox和容器身份中供画框。
         activeBands.forEach { it.pendingTop = false; if (it.box in endings) it.sliceEnded = true }
@@ -1116,13 +1102,45 @@ internal class PageComposer(
             val clip = if (slice.columns.any { it.line.verticalRubies.isNotEmpty() }) null else Rect(
                 0f, top + minOf(0f, slice.leading), width.toFloat(), top + slice.height - minOf(0f, slice.trailing),
             )
-            appendVerticalColumns(slice.columns, box, top + slice.leading, clip, recolumned = split)
+            appendVerticalColumns(slice.columns, box, top + slice.leading, clip, recolumned = slice.recolumned)
             publishStable()
         }
         // 冻结循环只追加与封页；全部chunk完成后才累加一次，保留中间usedHeight=0的真实页。
-        used += extent
-        flowPosition += extent
+        used += slices.last().height
+        flowPosition += slices.last().height
         acceptedEnds = endings.toSet()
+    }
+
+    private fun publicationSlices(
+        measured: MeasuredVerticalParagraph, specifiedHeight: Float?, endings: List<PreparedBox>,
+    ): List<PreparedSlice> {
+        val initial = measured.publicationInitialColumns
+        if (initial.isEmpty()) return emptyList()
+        val before = leading + pendingMargin + publicationPendingTop()
+        val after = endings.sumOf { it.insetBottom.toDouble() }.toFloat()
+        val available = (height - used).coerceAtLeast(0f)
+        val content = maxOf(initial.maxOf { it.line.rect.height }, specifiedHeight ?: 0f)
+        val usableWidth = minOf(width.toFloat(), measured.box.width)
+        val wide = initial.sumOf { it.line.rect.width.toDouble() } > usableWidth + .01f
+        if (!wide && content <= available + 2f) {
+            return listOf(PreparedSlice(initial, before + content + after, before, after, false))
+        }
+        // 横排中的独立竖排框按净宽换页。克隆时仅首片消费前文段距，每片保留框内留白。
+        val frame = activeBands.lastOrNull()?.box?.takeIf {
+            it in endings && it.verticalEvents == 1 && !it.hasBlockChild && it.node.style.clonesDecoration()
+        }
+        if (frame != null && before + content + after <= height + 2f) {
+            return verticalChunks(initial, usableWidth).mapIndexed { index, chunk ->
+                val top = if (index == 0) before else frame.insetTop
+                val bottom = if (chunk.last() === initial.last()) after else frame.insetBottom
+                PreparedSlice(chunk, top + content + bottom, top, bottom, false)
+            }
+        }
+        val length = measured.publicationColumnLength(available, before)
+        val columns = measured.measurePublicationColumn(length)
+        if (columns.isEmpty()) return emptyList()
+        val extent = minOf(available, before + columns.maxOf { it.line.rect.height } + after)
+        return verticalChunks(columns, usableWidth).map { PreparedSlice(it, extent, 0f, 0f, true) }
     }
 
     private fun publicationPendingTop(): Float = activeBands.sumOf {
