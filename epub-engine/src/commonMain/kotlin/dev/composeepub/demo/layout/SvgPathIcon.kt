@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -26,7 +27,11 @@ internal fun StyledElement.isPathIcon(): Boolean =
         }
     }
 
-internal class SvgPathIcon(val viewBox: Rect, val paths: List<Pair<Path, Color>>)
+internal class SvgPathIcon(
+    val viewBox: Rect,
+    val paths: List<Pair<Path, Color>>,
+    val preserveAspectRatio: String = "",
+)
 
 internal fun StyledElement.svgViewBox(): Rect? {
     val raw = attributes.entries.firstOrNull { it.key.equals("viewBox", true) }?.value ?: return null
@@ -36,7 +41,8 @@ internal fun StyledElement.svgViewBox(): Rect? {
 internal fun StyledElement.svgPathIcon(): SvgPathIcon? {
     val viewBox = svgViewBox() ?: return null
     val paths = children.filterIsInstance<StyledElement>().mapNotNull { it.filledPath(attributes["fill"]) }
-    return SvgPathIcon(viewBox, paths)
+    val fit = attributes.entries.firstOrNull { it.key.equals("preserveAspectRatio", true) }?.value.orEmpty()
+    return SvgPathIcon(viewBox, paths, fit.trim())
 }
 
 private fun StyledElement.filledPath(inheritedFill: String?): Pair<Path, Color>? {
@@ -57,15 +63,29 @@ private fun StyledElement.filledPath(inheritedFill: String?): Pair<Path, Color>?
     return path to color
 }
 
-/** 在实际内容盒中按 SVG 默认的 xMidYMid meet 等比绘制，不生成屏幕尺寸的临时位图。 */
+/** 内嵌路径和独立 SVG 共用视框映射，裁切范围由调用方的内容盒决定。 */
+internal fun Canvas.fitSvg(box: Rect, width: Float, height: Float, fit: String) {
+    val sx = width / box.width
+    val sy = height / box.height
+    if (fit == "none") scale(sx, sy) else {
+        val factor = if (fit.endsWith("slice")) maxOf(sx, sy) else minOf(sx, sy)
+        fun position(axis: String) = when {
+            "${axis}Min" in fit -> 0f
+            "${axis}Max" in fit -> 1f
+            else -> .5f
+        }
+        val x = position("x")
+        val y = position("Y")
+        translate((width - box.width * factor) * x, (height - box.height * factor) * y)
+        scale(factor, factor)
+    }
+    translate(-box.left, -box.top)
+}
+
 internal fun DrawScope.drawSvgPathIcon(icon: SvgPathIcon, rect: Rect) {
-    val box = icon.viewBox
-    val factor = minOf(rect.width / box.width, rect.height / box.height)
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-        withTransform({
-            translate(rect.center.x - box.center.x * factor, rect.center.y - box.center.y * factor)
-            scale(factor, factor, Offset.Zero)
-        }) {
+        withTransform({ translate(rect.left, rect.top) }) {
+            drawContext.canvas.fitSvg(icon.viewBox, rect.width, rect.height, icon.preserveAspectRatio)
             for ((path, color) in icon.paths) drawPath(path, color)
         }
     }

@@ -338,6 +338,36 @@ class PageBleedTest {
     }
 
     @Test
+    fun 路径图标按非零视框对齐伸展和裁切且不影响题注位置() {
+        val red = Color.Red
+        val blue = Color.Blue
+        val white = Color.White
+        val cases = mapOf(
+            "xMinYMid meet" to listOf(red, blue, white, white),
+            "xMaxYMid meet" to listOf(white, white, red, blue),
+            "none" to listOf(red, blue, red, blue),
+            "xMidYMin slice" to List(4) { red },
+            "xMidYMax slice" to List(4) { blue },
+        )
+        for ((fit, expected) in cases) {
+            val body = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 5 20 20" preserveAspectRatio="$fit">
+                <path d="M10 5H30V15H10Z" fill="red"/><path d="M10 15H30V25H10Z" fill="blue"/>
+                </svg><p>题注</p>"""
+            val page = pages(body, "svg{display:block;width:80px;height:40px}").single()
+            val rect = page.images.single().contentRect
+            assertEquals(Size(80f, 40f), rect.size)
+            assertEquals(rect.bottom, page.lines.single().rect.top, .01f)
+            val x = (rect.left - paper.left).toInt()
+            val y = (rect.top - paper.top).toInt()
+            pixels(page) { color ->
+                assertEquals(expected, listOf(color(x + 10, y + 10), color(x + 10, y + 30),
+                    color(x + 70, y + 10), color(x + 70, y + 30)), fit)
+                assertEquals(white, color(x + 82, y + 20), fit)
+            }
+        }
+    }
+
+    @Test
     fun 来源行内的路径图标按视框绘制并保留间距() {
         val html = """<div><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
             <path d="M18,2H6A2,2 0 0,0 4,4V20H20V4Z M18,12H6V8H18V12Z" fill="#7d7d7d"/>

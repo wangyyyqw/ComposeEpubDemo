@@ -17,6 +17,7 @@ import dev.composeepub.demo.epub.localName
 import dev.composeepub.demo.epub.readSvgDocument
 import dev.composeepub.demo.epub.readSvgHeader
 import dev.composeepub.demo.epub.svgLength
+import dev.composeepub.demo.layout.fitSvg
 
 /** 与位图共用尺寸报价和像素预留。只在实际解码时解析图元并创建目标位图。 */
 internal fun planSvgImage(bytes: ByteArray, width: Int?, nativeSampling: Boolean): ReaderImageDecodePlan? {
@@ -33,29 +34,11 @@ internal fun planSvgImage(bytes: ByteArray, width: Int?, nativeSampling: Boolean
             val bitmap = ImageBitmap(outputSize.width, outputSize.height)
             val canvas = Canvas(bitmap)
             canvas.scale(outputSize.width.toFloat() / sourceSize.width, outputSize.height.toFloat() / sourceSize.height)
-            canvas.fitSvg(box, sourceSize.width.toFloat(), sourceSize.height.toFloat(), root.attr("preserveAspectRatio"))
+            canvas.fitSvg(box, sourceSize.width.toFloat(), sourceSize.height.toFloat(), root.attr("preserveAspectRatio").trim())
             val renderer = SvgRenderer(canvas, box)
             return bitmap.takeIf { renderer.render(root, emptyMap()) && renderer.painted }
         }
     }
-}
-
-private fun Canvas.fitSvg(box: Rect, width: Float, height: Float, fit: String) {
-    val sx = width / box.width
-    val sy = height / box.height
-    if (fit.trim() == "none") scale(sx, sy) else {
-        val factor = if (fit.endsWith("slice")) maxOf(sx, sy) else minOf(sx, sy)
-        fun position(axis: String) = when {
-            "${axis}Min" in fit -> 0f
-            "${axis}Max" in fit -> 1f
-            else -> .5f
-        }
-        val x = position("x")
-        val y = position("Y")
-        translate((width - box.width * factor) * x, (height - box.height * factor) * y)
-        scale(factor, factor)
-    }
-    translate(-box.left, -box.top)
 }
 
 private val svgProperties = listOf("fill", "color", "fill-rule", "fill-opacity", "stroke", "stroke-width",
