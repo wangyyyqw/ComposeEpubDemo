@@ -460,6 +460,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 243 | 染笺与留窗 · [CSS](tools/epub_styles/243-染笺与留窗.css) · [HTML](tools/epub_styles/243-染笺与留窗.html) | 按最终父框宽高计算百分比偏移，绘制线性渐变衬纸。 |
 | 244 | 染笺与续边 · [CSS](tools/epub_styles/244-染笺与续边.css) · [HTML](tools/epub_styles/244-染笺与续边.html) | 底纹和外框逐页完整复制，检查跨页留白与段落连续性。 |
 | 245 | 染笺与连色 · [CSS](tools/epub_styles/245-染笺与连色.css) · [HTML](tools/epub_styles/245-染笺与连色.html) | 底纹随外框连续切片，核对续页顶端、末端和原文位置。 |
+| 246 | 印潮与窄列 · [CSS](tools/epub_styles/246-印潮与窄列.css) · [HTML](tools/epub_styles/246-印潮与窄列.html) | 一字宽浮动模拟竖排，比较未指定行高的列尾和底框。 |
+| 247 | 印潮与题签 · [CSS](tools/epub_styles/247-印潮与题签.css) · [HTML](tools/epub_styles/247-印潮与题签.html) | 一倍行高的诗列与相对字号题签并排，观察阅读字号影响。 |
+| 248 | 印潮与字印 · [CSS](tools/epub_styles/248-印潮与字印.css) · [HTML](tools/epub_styles/248-印潮与字印.html) | 百分宽框内的诗句、题签与落款图像同排，核查印章原文位置。 |
+| 249 | 印潮与小序 · [CSS](tools/epub_styles/249-印潮与小序.css) · [HTML](tools/epub_styles/249-印潮与小序.html) | 增设带细框的小序和清除浮动的尾句，检查末行位置。 |
+| 250 | 印潮与分界 · [CSS](tools/epub_styles/250-印潮与分界.css) · [HTML](tools/epub_styles/250-印潮与分界.html) | 双侧浮动留出窄缝，验证正文移到盒底后恢复可用宽度和首行缩进。 |
 
 ### 回归与对照采集
 
