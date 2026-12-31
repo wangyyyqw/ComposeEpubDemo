@@ -1,0 +1,8 @@
+html, body, h2, p, ol, ul, li { margin: 0; padding: 0; }
+body { color: #233d4d; font: 16px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+ol, ul { padding-left: 60px; margin: 0 0 8px; }
+li { line-height: 160%; text-indent: 0; }
+p { font-size: 14px; text-indent: 0; }
+
+ol { background: #e6f1ed; border-radius: 12px; padding-block: 6px; }

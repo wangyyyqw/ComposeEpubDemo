@@ -320,6 +320,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 103 | 霜印与绳纹印框 · [CSS](tools/epub_styles/103-霜印与绳纹印框.css) · [HTML](tools/epub_styles/103-霜印与绳纹印框.html) | 闭合虚线、点线从左上切点起笔，检查周长余量的分配及不同密度下的节距。 |
 | 104 | 霜印与双圈书签 · [CSS](tools/epub_styles/104-霜印与双圈书签.css) · [HTML](tools/epub_styles/104-霜印与双圈书签.html) | 双线分别改变各边宽度与颜色。检查角部空隙、双线收口与底色内沿。 |
 | 105 | 霜印与窗格残印 · [CSS](tools/epub_styles/105-霜印与窗格残印.css) · [HTML](tools/epub_styles/105-霜印与窗格残印.html) | 检查去掉一至两边、侧边透明及半透明横边时的圆角和底色。 |
+| 106 | 冬藏与续接箱号 · [CSS](tools/epub_styles/106-冬藏与续接箱号.css) · [HTML](tools/epub_styles/106-冬藏与续接箱号.html) | 按书内箱号和单项跳号检查列表标记。对照单字母到双字母的进位、背景内距和左边框。 |
+| 107 | 冬藏与倒序归还 · [CSS](tools/epub_styles/107-冬藏与倒序归还.css) · [HTML](tools/epub_styles/107-冬藏与倒序归还.html) | 分别省略和指定倒序列表起点，检查零值、罗马数字与圆角底色。 |
+| 108 | 冬藏与多层索引 · [CSS](tools/epub_styles/108-冬藏与多层索引.css) · [HTML](tools/epub_styles/108-冬藏与多层索引.html) | 嵌套有序与无序列表，检查各级缩进、独立计数和样式表对标签类型的覆盖。 |
+| 109 | 冬藏与长签并排 · [CSS](tools/epub_styles/109-冬藏与长签并排.css) · [HTML](tools/epub_styles/109-冬藏与长签并排.html) | 四位数和长罗马数字需要独立测量标记宽度。切换阅读字号检查正文前的间隙。 |
+| 110 | 冬藏与跨页清单 · [CSS](tools/epub_styles/110-冬藏与跨页清单.css) · [HTML](tools/epub_styles/110-冬藏与跨页清单.html) | 同一条目包含两段正文。检查跨页标记、续段与逐页重复的边框，编号不进入原文和 CFI。 |
 
 ### 回归与对照采集
 

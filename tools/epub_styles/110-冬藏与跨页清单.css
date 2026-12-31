@@ -1,0 +1,10 @@
+html, body, h2, p, ol, ul, li { margin: 0; padding: 0; }
+body { color: #233d4d; font: 16px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+ol, ul { padding-left: 60px; margin: 0 0 8px; }
+li { line-height: 160%; text-indent: 0; }
+p { font-size: 14px; text-indent: 0; }
+
+ol { border: 3px solid #356366; padding: 10px 8px 10px 66px; background: #e6f1ed; box-decoration-break: clone; }
+li { margin-bottom: 8px; }
+p { font-size: inherit; line-height: 160%; }
