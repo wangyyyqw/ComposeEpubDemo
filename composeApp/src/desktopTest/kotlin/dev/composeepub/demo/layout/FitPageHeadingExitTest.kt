@@ -16,29 +16,36 @@ import kotlin.test.assertNotNull
 class FitPageHeadingExitTest {
 
     @Test
-    fun `满页flex标题扣除内缩且相邻普通标题不触发`() {
+    fun `满页弹性标题按盒模型计算内缩且普通标题续页保留固定边线`() {
         val entries = progressBookEntries(
-            listOf("<h1 id='title'>卷名</h1><p id='body'>正文</p>", "<h1 id='title' class='plain'>卷名</h1><p id='body'>正文</p>"),
+            listOf("<h1 id='title'>卷名</h1><p id='body'>正文</p>", "<h1 id='title' class='plain'>卷名</h1><p id='body'>正文</p>",
+                "<h1 id='title' class='frame'>卷名</h1><p id='body'>正文</p>"),
             "html,body{margin:0;padding:0;height:100%}h1{display:flex;height:100%;margin:0;padding:20px 0;" +
-                "border:2px solid red;font-size:16px;line-height:20px}h1.plain{display:block}p{margin:0;line-height:20px}",
+                "border:2px solid red;font-size:16px;line-height:20px}h1.plain{display:block}h1.frame{box-sizing:border-box}p{margin:0;line-height:20px}",
         )
         withEpubBook(entries) { book ->
             val normal = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.5f)
             val base = render(book, 0, null)
             val small = render(book, 0, normal)
             val large = render(book, 0, normal.copy(fontSize = 24f))
-            for (sample in listOf(base, small, large)) {
+            val settings = listOf(null, normal, normal.copy(fontSize = 24f))
+            for ((index, sample) in listOf(base, small, large).withIndex()) {
+                // 内容盒额外保留上下各 20px 内距和 2px 边线；边框盒在页高内扣除。
                 assertEquals(2, sample.flowExtents.size)
-                assertEquals(120f, sample.flowExtents.first(), .01f)
-                assertEquals(listOf(120f), sample.borderHeights)
+                assertEquals(164f, sample.flowExtents.first(), .01f)
+                assertEquals(listOf(164f), sample.borderHeights)
                 assertEquals(base.pageCfi, sample.pageCfi)
+                val framed = render(book, 2, settings[index])
+                assertEquals(2, framed.flowExtents.size)
+                assertEquals(120f, framed.flowExtents.first(), .01f)
+                assertEquals(listOf(120f), framed.borderHeights)
             }
             assertEquals(small, render(book, 0, normal))
             assertEquals(base, render(book, 0, null))
             val plain = render(book, 1, null)
             assertEquals(listOf(120f, 44f), plain.borderHeights)
-            assertEquals(listOf(120f, 49f), render(book, 1, normal).borderHeights)
-            assertEquals(listOf(120f, 64f), render(book, 1, normal.copy(fontSize = 24f)).borderHeights)
+            assertEquals(listOf(120f, 44f), render(book, 1, normal).borderHeights)
+            assertEquals(listOf(120f, 44f), render(book, 1, normal.copy(fontSize = 24f)).borderHeights)
             assertEquals(plain, render(book, 1, null))
         }
     }

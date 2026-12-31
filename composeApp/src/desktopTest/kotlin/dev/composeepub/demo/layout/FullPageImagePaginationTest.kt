@@ -215,7 +215,7 @@ class FullPageImagePaginationTest {
     }
 
     @Test
-    fun 章节文件名封面仅忽略阅读器注入的纯图段距() {
+    fun 单图容器不注入阅读段距且封面与普通图均保留作者边距() {
         val row = EpubElement("div", emptyMap(), listOf(img("900", src = "art.jpg")))
         val portrait = ImageBitmap(600, 900)
         fun page(file: String, css: String = ""): ReaderPage {
@@ -229,7 +229,8 @@ class FullPageImagePaginationTest {
         assertFalse(page("x1cover", "div { margin-top:10px }").fullPageArtwork)
         val ordinary = page("art")
         assertFalse(ordinary.fullPageArtwork)
-        assertEquals(10f, ordinary.images.single().contentRect.top, .01f)
+        assertEquals(0f, ordinary.images.single().contentRect.top, .01f)
+        assertEquals(10f, page("art", "div { margin-top:10px }").images.single().contentRect.top, .01f)
     }
 
     @Test

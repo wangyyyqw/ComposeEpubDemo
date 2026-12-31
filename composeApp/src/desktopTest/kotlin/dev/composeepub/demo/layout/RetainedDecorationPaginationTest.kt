@@ -40,7 +40,12 @@ class RetainedDecorationPaginationTest {
     @Test
     fun 书籍简介固定尺寸不随阅读字号放大且封面始终等比自适应() {
         for (size in listOf(16f, 20f, 21f)) {
-            val page = bookCard(size).single()
+            // 上下各 30px 内距、20px 框内装饰、100px 图与七行文字恰好共 320px。
+            val page = bookCard(size, height = 320).single()
+            assertEquals(320f, page.flowExtent, .01f)
+            val split = bookCard(size)
+            assertEquals(2, split.size)
+            assertEquals(page.sourceText, split.joinToString("") { it.sourceText })
             val picture = page.images.single().contentRect
             assertEquals(80f, picture.width, .1f)
             assertEquals(100f, picture.height, .1f)
@@ -54,8 +59,12 @@ class RetainedDecorationPaginationTest {
     }
 
     @Test
-    fun 圆角书籍简介仅首尾闭合且保留作者显式克隆() {
-        val pages = bookCard(20f, height = 180)
+    fun 圆角书籍简介显式切片仅首尾闭合且默认与显式克隆逐页闭合() {
+        val auto = bookCard(20f, height = 180)
+        assertEquals(2, auto.size)
+        assertTrue(auto.all { it.borders.single().clone })
+        val pages = bookCard(20f, height = 180, extra = "box-decoration-break:slice")
+        assertEquals(auto.joinToString("") { it.sourceText }, pages.joinToString("") { it.sourceText })
         val borders = pages.map { it.borders.single() }
         assertEquals(listOf(true, false), borders.map { it.starts })
         assertEquals(listOf(false, true), borders.map { it.ends })

@@ -49,8 +49,12 @@ class TitlePageOverflowPaginationTest {
         val page = pages.single()
         assertEquals(120f, page.flowExtent, .01f)
         val image = page.images.single()
-        assertTrue(image.rect.top < 120f, "装饰图仍应在首页开始绘制")
-        assertTrue((image.drawRect ?: image.rect).bottom > 120f, "阅读样式放大后超出页底的部分由页面裁切")
+        assertEquals(20f, page.lines.single().rect.height, .01f)
+        assertEquals(Rect(30f, 68f, 70f, 108f), image.drawRect)
+        val oversized = pages(css.replace("width:40px", "width:60px"), body,
+            CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f, paragraphSpacing = 10f)).single()
+        assertEquals(120f, oversized.flowExtent, .01f)
+        assertTrue(oversized.images.single().contentRect.bottom > 120f)
     }
 
     @Test
