@@ -271,7 +271,8 @@ internal suspend fun paginateChapterCooperatively(
     val backgroundImage = backgroundRoot?.style?.takeIf { it.visibility == CssVisibility.Visible }
         ?.let(images::pageBackgroundImage)
     val hasFloatFlow = flowRoot.hasFloatFlow(checkCancellation)
-    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow && layoutContract == ChapterLayoutContract.RawViewport
+    // 整页图片已在上面返回。固定版式退回正文流后，同样按实际行盒回收页边留白。
+    val trimFlowTextEdges = trimTextEdges && !hasFloatFlow
     val pageWidth = viewportWidth
     val pageHeight = viewportHeight
     val pages = PageComposer(chapter, pageWidth, pageHeight, cfi, trimFlowTextEdges,

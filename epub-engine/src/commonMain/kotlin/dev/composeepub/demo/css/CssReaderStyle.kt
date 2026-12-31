@@ -7,7 +7,7 @@ data class CssReaderStyle(
     val justifyUnspecifiedProse: Boolean = true,
     /** 普通正文的阅读字号，单位为 CSS px。 */
     val fontSize: Float? = null,
-    /** 段落缺省上下段距，单位为 CSS px。每一侧的作者声明都优先。 */
+    /** 普通正文上下段距，单位为 CSS px。逐侧保留局部作者声明。 */
     val paragraphSpacing: Float? = null,
 ) {
     internal val overrideHeight = lineHeightMultiplier?.let { CssLineHeight(it, proportional = true) }
@@ -54,6 +54,10 @@ internal class CssReaderScope(
         css.position != CssPosition.Absolute && css.position != CssPosition.Fixed && css.float == CssFloat.None &&
         css.writingMode == CssWritingMode.HorizontalTb && css.columnWidth == null && (css.columnCount ?: 1) == 1 &&
         element.tag !in NON_PROSE_CONTAINERS
+    // 普通标题不继承文档的正文行高，保留标题和局部容器显式指定的行高。
+    private val sectionHeight: Boolean = parent?.sectionHeight == true ||
+        (element.tag != "html" && element.tag != "body" && localLineHeight != null)
+    private val heading = ordinary && element.tag in HEADING_TAGS && !sectionHeight
     private val tight: Boolean = parent?.tight == true || css.hasTightLineHeight
     private val compact = parent?.tight == true && css.isSmallRelativeTo(parent.css)
     private val prose = ordinary && !compact && element.isProseBlock()
@@ -69,9 +73,15 @@ internal class CssReaderScope(
         element.children.none { it is StyledElement && it.tag == "br" }
     private val singleImageBox = imageRow && element.tag == "div" &&
         element.children.count { it is StyledElement && it.style.display != CssDisplay.None } == 1
-    private val proseDiv = prose && element.tag == "div"
+    private val flowingText = prose || ordinary && !compact && element.isProseBlock(readingFlow = true)
+    private val localPercent = (lineDeclaration?.value as? CssMeasure)?.takeIf {
+        element.tag == "p" && it.unit == CssUnit.Percent && cascade.hasLocalWinner(CssProperty.LineHeight)
+    }
+    private val paragraphFont = authored.authorFont?.takeIf {
+        flowingText && element.tag != "div" || element.tag == "figure" && css.display == CssDisplay.Block
+    }
     private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
-        css.display == CssDisplay.Block && (imageRow && !singleImageBox || proseDiv || element.tag == "p" && !shortParagraph)
+        css.display == CssDisplay.Block && (imageRow && !singleImageBox || flowingText || element.tag == "p" && !shortParagraph)
     }
     // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
     private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
@@ -127,8 +137,16 @@ internal class CssReaderScope(
             authoredProseCompact = compact, authoredProseStructured = false)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
-        val height = reader.overrideHeight.takeIf { (prose || framedProse || centeredProse || breakRow) && !keepLineHeight }
         val measure = lineDeclaration?.value as? CssMeasure
+        val height = reader.overrideHeight?.let { override ->
+            when {
+                // 局部百分比按最终字号计算，行内后代继承确定的长度。
+                flowingText && localPercent != null -> CssLineHeight(localPercent.length(size, 0f).resolve(size), false)
+                heading || flowingText -> override
+                (framedProse || centeredProse || breakRow) && !keepLineHeight -> override
+                else -> null
+            }
+        }
         val local = if (component && measure != null && (lineUnit == CssUnit.Percent || lineUnit == CssUnit.Em)) {
             CssLocalLineHeight(CssLineHeight(measure.length(size, 0f).resolve(size), proportional = false))
         } else localLineHeight
@@ -160,15 +178,15 @@ internal class CssReaderScope(
         val margin = css.margin
         // 纯图行的顶部 em 来自作者字号，阅读段距仍只补未指定的间距。
         val imageFont = authored.authorFont?.takeIf { imageRow }
-        if (!component && spacing == null && marginFont == null && imageFont == null) return margin
+        if (!component && spacing == null && marginFont == null && imageFont == null && paragraphFont == null) return margin
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int, current: CssLength): CssLength {
             val physical = READER_PHYSICAL_MARGINS[index]
             val logical = READER_LOGICAL_MARGINS[axes.logicalAtPhysical(index)]
             if (spacing != null && (index == 0 || index == 2)) {
-                // 正文 div 的段距按目标元素判断，祖先选择器不算自身限定。纯图行仅覆盖通用清零。
+                // 正文段距按目标元素判断，祖先选择器不算自身限定。纯图行仅覆盖通用清零。
                 val reset = when {
-                    proseDiv -> !cascade.hasLocalWinner(physical, logical)
+                    flowingText -> !cascade.hasLocalWinner(physical, logical)
                     imageRow && current == CssLength(0f) -> !cascade.hasScopedWinner(physical) && !cascade.hasScopedWinner(logical)
                     else -> false
                 }
@@ -179,10 +197,12 @@ internal class CssReaderScope(
                 val value = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure
                 if (value?.unit == CssUnit.Em) return value.length(css.fontSize * scale, 0f)
             }
-            // 空文本块只占用原书的盒间距。百分比仍留给包含块，auto 和继承值沿用级联结果。
-            val font = marginFont ?: imageFont?.takeIf { index == 0 } ?: return current
+            // 正文的书内段距先按作者字号换算，再覆盖阅读字号，横向缩进仍跟随正文。
+            val font = marginFont ?: imageFont?.takeIf { index == 0 }
+                ?: paragraphFont?.takeIf { index == 0 || index == 2 }
+                ?: return current
             val measure = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure ?: return current
-            if (marginFont == null && measure.unit != CssUnit.Em) return current
+            if (imageFont != null && marginFont == null && measure.unit != CssUnit.Em) return current
             return measure.length(font.size, font.root)
         }
         return CssInsets(side(0, margin.top), side(1, margin.right), side(2, margin.bottom), side(3, margin.left))
@@ -312,9 +332,9 @@ private fun StyledElement.isWideSpaceParagraph(): Boolean {
 }
 
 /** 只覆盖普通文本块，外层容器、居中标题和纯图片段落不参与正文排版。 */
-internal fun StyledElement.isProseBlock(allowFrame: Boolean = false): Boolean {
-    if (tag != "p" && tag != "div" || style.whiteSpace != CssWhiteSpace.Normal ||
-        style.textAlign == CssTextAlign.Center || style.textAlign == CssTextAlign.Right ||
+internal fun StyledElement.isProseBlock(allowFrame: Boolean = false, readingFlow: Boolean = false): Boolean {
+    if (tag != "p" && tag != "div" && !(readingFlow && tag == "blockquote") || style.whiteSpace != CssWhiteSpace.Normal ||
+        style.textAlign == CssTextAlign.Center || !readingFlow && style.textAlign == CssTextAlign.Right ||
         !allowFrame && (style.border.horizontal > 0f || style.padding.left.value > 0f || style.padding.right.value > 0f)
     ) return false
     var text = false
@@ -326,7 +346,7 @@ internal fun StyledElement.isProseBlock(allowFrame: Boolean = false): Boolean {
                 if (child.tag == "br" || child.style.display != CssDisplay.Inline) return false
                 // 行内浮动文字不占正文流，仍须有实际正文才覆盖阅读行高。
                 if (child.style.float != CssFloat.None) {
-                    if (!child.hasInlineTextOnly()) return false
+                    if (!(readingFlow && child.tag == "img") && !child.hasInlineTextOnly()) return false
                     continue
                 }
                 if (child.children.isNotEmpty()) text = true

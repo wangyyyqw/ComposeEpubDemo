@@ -66,7 +66,7 @@ class CssReaderInlineMarginTest {
     }
 
     @Test
-    fun `段落跟随阅读字号而表格边距采用书内字号且保留预格式行高`() {
+    fun `正文段距和表格边距采用书内字号且保留横向缩进和预格式行高`() {
         val chapter = chapter("p{margin:1em} body{line-height:1.7} .box{display:inline-block;margin:.25em}",
             additional = listOf(node("table", node("caption", EpubText("表题")),
                 node("tr", node("td", EpubText("格内"), node("span", EpubText("格内行内"), attributes = mapOf("class" to "box")))))),
@@ -76,7 +76,7 @@ class CssReaderInlineMarginTest {
             CssReaderStyle(fontSize = null)).root
         val paragraph = nodes(reading).first { it.tag == "p" }
         assertEquals(18f, paragraph.style.fontSize)
-        assertMargins(paragraph, 18f, 18f, 18f, 18f)
+        assertMargins(paragraph, 16f, 18f, 16f, 18f)
         assertEquals(16f, nodes(authored).first { it.tag == "table" }.style.fontSize)
         assertEquals(16f, nodes(reading).first { it.tag == "table" }.style.fontSize)
         assertMargins(nodes(reading).last { it.tag == "span" }, 4f, 4f, 4f, 4f)

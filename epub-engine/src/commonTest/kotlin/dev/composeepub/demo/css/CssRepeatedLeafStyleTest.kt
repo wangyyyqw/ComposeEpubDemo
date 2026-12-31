@@ -114,7 +114,7 @@ class CssRepeatedLeafStyleTest {
     }
 
     @Test
-    fun 复用作者CSS后阅读行高和段距仍按各节点语义决定() {
+    fun 复用作者CSS时未命中局部规则的段落共用阅读行高和段距() {
         val chapter = chapter("p { line-height:1.3 }", listOf(
             paragraph("正文", "a"), paragraph("诗文", "b", mapOf("class" to "poem")), paragraph("后文", "c"),
         ))
@@ -123,9 +123,9 @@ class CssRepeatedLeafStyleTest {
         assertEquals(prepare(chapter, reader, withoutReuse), root)
         val body = root.child(0)
         assertEquals(32f, body.child(0).style.lineHeight!!, .001f)
-        assertEquals(26f, body.child(1).style.lineHeight!!, .001f)
+        assertEquals(32f, body.child(1).style.lineHeight!!, .001f)
         assertEquals(32f, body.child(2).style.lineHeight!!, .001f)
-        assertEquals(listOf(7f, 20f, 7f), (0..2).map { body.child(it).style.margin.top.value })
+        assertEquals(listOf(7f, 7f, 7f), (0..2).map { body.child(it).style.margin.top.value })
     }
 
     private fun prepare(

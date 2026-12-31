@@ -27,7 +27,7 @@ internal interface CssReaderWinners {
     fun unscaledWinner(property: CssProperty, logical: CssProperty? = null): CssDeclaration?
     fun hasAuthorWinner(property: CssProperty, logical: CssProperty): Boolean
     fun hasScopedWinner(property: CssProperty): Boolean
-    fun hasLocalWinner(property: CssProperty, logical: CssProperty): Boolean
+    fun hasLocalWinner(property: CssProperty, logical: CssProperty = property): Boolean
 }
 
 private val titleClass = Regex("""(?:cover|(?:chapter-|preface-|sub)?title[0-9]*)""", RegexOption.IGNORE_CASE)
@@ -196,6 +196,9 @@ internal class CssCascade(
         val original = rawDeclarations?.get(candidate.order) ?: candidate.declaration
         return CssWinningDeclaration(original, candidate.declaration, candidate.origin, candidate.specificity, candidate.order)
     }
+
+    fun preserveOpeningMargin(logical: CssProperty): Boolean =
+        tag in HEADING_TAGS && hasAuthorWinner(MarginTop, logical) || tag == "p" && hasLocalWinner(MarginTop, logical)
 
     fun hasLocalDeclarations(): Boolean = winners != null || customWinners != null
 
@@ -924,8 +927,9 @@ internal class CssStyleComputer(
         val fit = computed(ObjectFit, inherited.objectFit, null)
         val position = computed(ObjectPosition, inherited.objectPosition, null)
         val intrinsic = aspect?.preferIntrinsic == true
-        if (!intrinsic && fit == null && position == null && align == null) return defaultBoxProperties
-        return CssBoxProperties(intrinsic, fit, position, align)
+        val localTop = display == CssDisplay.Block && cascade.preserveOpeningMargin(MARGINS.logical[axes.logicalAtPhysical(0)])
+        if (!intrinsic && fit == null && position == null && align == null && !localTop) return defaultBoxProperties
+        return CssBoxProperties(intrinsic, fit, position, align, localTop)
     }
 
     private fun decorationProperties(color: UInt?): CssDecorationProperties {

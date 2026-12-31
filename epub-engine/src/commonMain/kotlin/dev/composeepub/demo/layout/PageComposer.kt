@@ -245,6 +245,15 @@ internal class PageComposer(
         checkCancellation()
         check(fitPolicy != ChapterFitPolicy.Pending)
         if (draft.forcedStart && extendsPastPageSpacer(box)) draft.headingBackdrop = box.band
+        // 首个子块的上距可能已经折叠到祖先，仍按原声明判断是否保留。
+        if (layoutContract == ChapterLayoutContract.FrozenPublication && pages.isEmpty() && !draft.hasContent) {
+            val style = box.node.style
+            if (style.margin.top.value > 0f &&
+                (style.components.box.preserveOpeningMargin || style.margin.top.unit == CssLengthUnit.Percent)
+            ) {
+                draft.keepOpeningMargin = true
+            }
+        }
         val startLeading = leading + pendingMargin
         if (!publicationSpecialAxis && box.insetTop > 0f) {
             leading += pendingMargin + box.insetTop

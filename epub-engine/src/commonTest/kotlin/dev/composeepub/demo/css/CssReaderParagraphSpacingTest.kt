@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 
 class CssReaderParagraphSpacingTest {
     @Test
-    fun 带装饰的普通正文不因字数改变行高和段距() {
+    fun 阅读行高和段距覆盖普通正文而居中和带框组件保留固定间距() {
         for (decoration in listOf("", "border:1px solid", "padding-left:2px")) {
             for (align in listOf("left", "center")) {
                 val css = "p{font-size:14px;line-height:20px;margin:3px;text-align:$align;$decoration}"
@@ -21,9 +21,11 @@ class CssReaderParagraphSpacingTest {
                 val body = styleChapter(chapter, reader).element(0)
                 for (index in nodes.indices) {
                     val paragraph = body.element(index)
-                    assertEquals(14f, paragraph.style.fontSize)
-                    assertEquals(20f, paragraph.style.lineHeight)
-                    val margin = 3f
+                    val plain = decoration.isEmpty() && align == "left"
+                    val longCentered = align == "center" && index == nodes.lastIndex
+                    assertEquals(if (plain || longCentered) 24f else 14f, paragraph.style.fontSize)
+                    assertEquals(if (plain) 48f else 20f, paragraph.style.lineHeight)
+                    val margin = if (plain) 10f else 3f
                     assertMargins(paragraph, margin, margin)
                 }
             }
@@ -31,7 +33,7 @@ class CssReaderParagraphSpacingTest {
     }
 
     @Test
-    fun `阅读段距仅补足作者未声明的边距`() {
+    fun `短框保留书内边距和装饰`() {
         for (spacing in listOf(null, 0f, 10f, 40f)) {
             val style = styled("p { margin: 23px 7px 31px 9px; padding: 2px; border: 1px solid; }",
                 node("p", EpubText("普通完整正文需要保留自己的横向内边距和边框。".repeat(2))),
@@ -46,7 +48,7 @@ class CssReaderParagraphSpacingTest {
     }
 
     @Test
-    fun `祖先选择器和内联声明按正常优先级生效`() {
+    fun `阅读段距逐侧覆盖通用与祖先规则但保留当前元素的局部声明`() {
         val body = styled("""
             p { margin: 23px 0 31px; }
             .wrapper p { margin-bottom: 29px; }
@@ -57,11 +59,11 @@ class CssReaderParagraphSpacingTest {
             text(mapOf("data-local" to "")), text(mapOf("style" to "margin-top: 8px")),
             text(mapOf("style" to "margin: -3px 9px 4px 6px")),
             attributes = mapOf("class" to "wrapper"))).element(0)
-        assertMargins(body.element(0), 23f, 29f)
-        assertMargins(body.element(1), 3f, 29f)
-        assertMargins(body.element(2), 23f, 4f)
-        assertMargins(body.element(3), 5f, 29f)
-        assertMargins(body.element(4), 8f, 29f)
+        assertMargins(body.element(0), 10f, 10f)
+        assertMargins(body.element(1), 3f, 10f)
+        assertMargins(body.element(2), 10f, 4f)
+        assertMargins(body.element(3), 5f, 10f)
+        assertMargins(body.element(4), 8f, 10f)
         assertMargins(body.element(5), -3f, 4f)
         assertEquals(CssLength(6f), body.element(5).style.margin.left)
     }
@@ -73,7 +75,7 @@ class CssReaderParagraphSpacingTest {
         }
         val body = styled(":where(.wrapper) p { margin-top: 3px; }",
             node("div", text(), attributes = mapOf("class" to "wrapper")))
-        assertMargins(body.element(0).element(0), 3f, 10f)
+        assertMargins(body.element(0).element(0), 10f, 10f)
     }
 
     @Test
@@ -124,15 +126,15 @@ class CssReaderParagraphSpacingTest {
     }
 
     @Test
-    fun `块容器和后代段落都保留作者边距`() {
+    fun `通用段距只覆盖普通正文且保留容器和提升块边距`() {
         val body = styled("body, div, p { margin: 20px; }",
             node("div", EpubText("块前"), text(), EpubText("块后")),
             node("span", text()), text())
         assertMargins(body, 20f, 20f)
         assertMargins(body.element(0), 20f, 20f)
-        assertMargins(body.element(0).element(1), 20f, 20f)
+        assertMargins(body.element(0).element(1), 10f, 10f)
         assertMargins(body.element(1).element(0), 20f, 20f)
-        assertMargins(body.element(2), 20f, 20f)
+        assertMargins(body.element(2), 10f, 10f)
     }
 
     @Test
@@ -143,10 +145,34 @@ class CssReaderParagraphSpacingTest {
             p::before { content: '前'; margin: 3px; }
         """, text(mapOf("class" to "local")), fontSize = 20f)
         val paragraph = body.element(0)
-        assertMargins(paragraph, 30f, 15f)
+        assertMargins(paragraph, 24f, 10f)
         assertEquals(CssLength(15f), paragraph.style.margin.left)
         assertEquals(StyledElementSource.Before, paragraph.element(0).source)
         assertMargins(paragraph.element(0), 3f, 3f)
+    }
+
+    @Test
+    fun 书内段距使用作者字号且阅读倍率覆盖普通段落的无单位行高() {
+        val css = "body{line-height:1.8}p{margin:.4em 0}.tight{line-height:1.2}.loose{line-height:2.4;margin:1.5em 0}"
+        val paragraphs = arrayOf(text(mapOf("class" to "tight")), text(mapOf("class" to "loose")))
+        val body = styled(css, *paragraphs, spacing = null, fontSize = 18f)
+        assertMargins(body.element(0), 6.4f, 6.4f)
+        assertMargins(body.element(1), 24f, 24f)
+        for (index in 0..1) assertEquals(28.8f, body.element(index).style.lineHeight!!, .001f)
+        val compact = styled(css, *paragraphs, spacing = 0f, fontSize = 18f)
+        assertMargins(compact.element(0), 0f, 0f)
+        assertMargins(compact.element(1), 24f, 24f)
+    }
+
+    @Test
+    fun 普通段落以阅读行高覆盖固定值和重要声明且局部百分比按最终字号计算() {
+        val body = styled("""
+            p { font-size:14px; line-height:20px }
+            .important { line-height:2 !important }
+            .local { line-height:140% }
+        """, text(), text(mapOf("class" to "important")), text(mapOf("class" to "local")), fontSize = 18f)
+        for (index in 0..1) assertEquals(28.8f, body.element(index).style.lineHeight!!, .001f)
+        assertEquals(25.2f, body.element(2).style.lineHeight!!, .001f)
     }
 
     private fun assertMargins(element: StyledElement, top: Float, bottom: Float) {

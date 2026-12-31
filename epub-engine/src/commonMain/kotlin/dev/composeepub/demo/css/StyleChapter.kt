@@ -621,7 +621,7 @@ private class ChapterStyler(
         if (sink.matches(path, source)) sink.collect(cascade, computed, effective, readerStyle, text)
     }
 
-    // 级联已计算字号和盒模型，阅读段距仅补足未声明的段落外边距。
+    // 级联已计算字号和盒模型，阅读段距按最终获胜的局部声明逐侧覆盖通用段距。
     private fun resolveReaderStyle(
         node: StyledElement,
         reader: CssReaderStyle,

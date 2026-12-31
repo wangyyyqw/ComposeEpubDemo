@@ -101,7 +101,8 @@ class OverlapPaintTest {
             first.textLayout.firstBaseline - 1f)
         assertEquals(26f, pages("<p>$body</p>", red).single().lines.first().rect.height, .01f)
         val loose = pages("<h1>$body</h1>", red + "h1{line-height:70px}").single()
-        assertEquals(70f, loose.lines.first().rect.height, .01f)
+        val opening = loose.lines.first()
+        assertEquals(70f, opening.rect.height + opening.textTopTrim, .01f)
     }
 
     @Test

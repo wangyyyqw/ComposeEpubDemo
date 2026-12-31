@@ -330,18 +330,18 @@ class StyleChapterTest {
         val heading = body.element(0).style
         val paragraph = body.element(2)
         assertEquals(listOf("serif"), heading.fontFamilies)
-        assertEquals(42.84f, assertNotNull(heading.lineHeight), 0.001f)
+        assertEquals(40.32f, assertNotNull(heading.lineHeight), 0.001f)
         assertEquals(33.75f, body.element(1).style.lineHeight)
         assertEquals(CssTextAlign.Start, paragraph.style.textAlign)
         assertFalse(paragraph.style.hasDeclaredTextAlign)
         assertFalse(paragraph.style.hasDeclaredTextSpacingTrim)
-        assertEquals(21.6f, assertNotNull(paragraph.style.lineHeight), 0.001f)
+        assertEquals(28.8f, assertNotNull(paragraph.style.lineHeight), 0.001f)
         assertEquals(22.5f, paragraph.element(1).style.fontSize)
         assertEquals(listOf("书内字体", "sans-serif"), paragraph.element(1).style.fontFamilies)
         assertEquals(CssTextAlign.Left, body.element(3).element(0).style.textAlign)
         val poem = body.element(4).element(0).style
         assertEquals(CssTextAlign.Start, poem.textAlign)
-        assertEquals(19.8f, assertNotNull(poem.lineHeight), 0.001f)
+        assertEquals(28.8f, assertNotNull(poem.lineHeight), 0.001f)
         assertEquals(CssTextAlign.Start, styleChapter(chapter).element(0).element(2).style.textAlign)
     }
 
@@ -366,10 +366,10 @@ class StyleChapterTest {
 
         val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
         val paragraph = styleChapter(chapter, reader, baseFontSize = 16f).element(0).element(0)
-        assertEquals(36f, paragraph.style.lineHeight)
-        assertEquals(36f, paragraph.element(0).style.lineHeight)
-        assertEquals(36f, paragraph.element(2).style.lineHeight)
-        assertEquals(36f, paragraph.element(2).element(0).style.lineHeight)
+        assertEquals(32f, paragraph.style.lineHeight)
+        assertEquals(32f, paragraph.element(0).style.lineHeight)
+        assertEquals(32f, paragraph.element(2).style.lineHeight)
+        assertEquals(24f, paragraph.element(2).element(0).style.lineHeight)
         assertEquals(30f, assertNotNull(paragraph.element(3).style.lineHeight), 0.001f)
         assertEquals(30f, assertNotNull(paragraph.element(3).element(0).style.lineHeight), 0.001f)
         assertNull(paragraph.element(4).element(0).style.lineHeight)
@@ -378,7 +378,7 @@ class StyleChapterTest {
         assertEquals(StyledText("强调", listOf(0, 0, 1, 0, 0)), paragraph.element(2).element(0).children.single())
 
         val lineHeightOnly = styleChapter(chapter, reader.copy(fontSize = null), baseFontSize = 16f).element(0).element(0)
-        assertEquals(36f, assertNotNull(lineHeightOnly.element(2).element(0).style.lineHeight), 0.001f)
+        assertEquals(19.2f, assertNotNull(lineHeightOnly.element(2).element(0).style.lineHeight), 0.001f)
     }
 
     @Test
@@ -392,9 +392,9 @@ class StyleChapterTest {
         assertEquals(36f, prose.style.lineHeight)
         assertEquals(36f, prose.element(1).style.lineHeight)
         val poem = prose.element(2).element(0)
-        assertEquals(36f, poem.style.lineHeight)
-        assertEquals(36f, poem.element(0).style.lineHeight)
-        assertEquals(36f, poem.element(1).style.lineHeight)
+        assertEquals(32f, poem.style.lineHeight)
+        assertEquals(32f, poem.element(0).style.lineHeight)
+        assertEquals(32f, poem.element(1).style.lineHeight)
     }
 
     @Test
@@ -649,7 +649,7 @@ class StyleChapterTest {
     }
 
     @Test
-    fun 标题与普通段落边距均按最终字号计算() {
+    fun 标题边距按最终字号而普通段距按书内字号计算() {
         val chapter = chapter(
             """
             body { margin: 1em 1.2em; line-height: 1.7; }
@@ -670,7 +670,7 @@ class StyleChapterTest {
             assertEquals(size * 1.4f, heading.fontSize, 0.001f)
             assertEquals(size * 1.4f * 1.2f, heading.margin.top.value, 0.001f)
             assertEquals(size * 1.4f, heading.margin.bottom.value, 0.001f)
-            assertEquals(size * .5f, body.element(1).style.margin.top.value)
+            assertEquals(8f, body.element(1).style.margin.top.value)
             assertEquals(size * .5f, body.element(2).style.margin.bottom.value)
         }
     }
@@ -723,7 +723,7 @@ class StyleChapterTest {
         val body = styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f).element(0)
         assertEquals(12f, body.style.margin.top.value)
         assertEquals(18f, body.element(0).style.fontSize)
-        assertEquals(13.5f, body.element(0).style.margin.top.value)
+        assertEquals(12f, body.element(0).style.margin.top.value)
     }
 
     @Test

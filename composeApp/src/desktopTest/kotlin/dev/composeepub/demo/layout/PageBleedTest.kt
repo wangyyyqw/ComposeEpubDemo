@@ -254,7 +254,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 独立图集保留章首标题上距和继承行高且不改变普通章节() {
+    fun 独立图集保留章首标题上距且局部行高优先于阅读倍率() {
         val styles = """
             body{line-height:130%}
             h2{font-size:.95em;margin:1em 0;text-align:center}
@@ -273,7 +273,7 @@ class PageBleedTest {
         assertFalse(page.fullPageArtwork)
         val title = page.lines.first().rect
         assertEquals(19f, title.top, .01f)
-        assertEquals(26f, title.height, .01f)
+        assertEquals(19f * 1.8f, title.height + page.lines.first().textTopTrim, .01f)
         val posters = page.images.filter { it.resourcePath?.endsWith("art.jpg") == true }
         assertEquals(8, posters.size)
         val first = posters.first().contentRect
@@ -284,7 +284,7 @@ class PageBleedTest {
         assertEquals(19f, mixed.lines.first().rect.top, .01f)
         val custom = pages(html, styles + "h2{margin-top:7px;line-height:25px}", reader = reader).single()
         assertEquals(7f, custom.lines.first().rect.top, .01f)
-        assertEquals(25f, custom.lines.first().rect.height, .01f)
+        assertEquals(25f, custom.lines.first().let { it.rect.height + it.textTopTrim }, .01f)
     }
 
     @Test
@@ -677,7 +677,8 @@ class PageBleedTest {
             val reader = CssReaderStyle(fontSize = size, lineHeightMultiplier = 1.6f)
             val page = pages("$banner<p>A</p>", css, reader = reader).single()
             assertEquals(Rect(54f, 16f, 162f, 70f), page.images.single().contentRect)
-            assertEquals(size * .75f * 1.8f, page.lines.single().rect.height, .1f)
+            val credit = page.lines.single()
+            assertEquals(size * .75f * 1.8f, credit.rect.height + credit.textBottomTrim, .1f)
         }
     }
 
@@ -1034,7 +1035,7 @@ class PageBleedTest {
             "div>div{font-size:24px}div>div+div{font-size:16px}div>p{font-size:12px;line-height:1.5}"
         val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 2f)
         fun heights(extra: String) = pages(html, css + extra, reader = reader).single().let { page ->
-            (page.tableLines + page.lines).map { it.rect.height }
+            (page.tableLines + page.lines).map { it.rect.height + it.textBottomTrim }
         }
         val natural = heights("section{line-height:normal}")
         assertEquals(natural, heights(""))
