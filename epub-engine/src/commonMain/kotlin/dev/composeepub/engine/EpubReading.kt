@@ -68,7 +68,7 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
     /** 自定义字体、行高、段距及对齐。沿用原分页器的重排和 CFI 恢复。 */
     suspend fun layoutWithStyle(
         width: Int, height: Int, style: EpubTextStyle, devicePixelRatio: Float = 1f,
-    ): EpubPageView = session.pageView(session.layout(width, height, style.style, devicePixelRatio))
+    ): EpubPageView = layoutForColorScheme(IntSize(width, height), false, style, devicePixelRatio)
 
     /** 纸面边界以正文左上角为原点，单位为 CSS 像素。绘制时使用同一正文偏移。 */
     suspend fun layoutPaper(
@@ -86,7 +86,7 @@ class EpubReadingSession internal constructor(private val session: EpubSession) 
             require(paper.isFinite && paper.left <= 0f && paper.top <= 0f &&
                 paper.right >= viewport.width && paper.bottom >= viewport.height) { "纸面必须包含正文区域" }
         }
-        return session.pageView(session.layoutPaper(viewport, style?.style, devicePixelRatio, paper, dark))
+        return session.pageView(session.layoutPaper(viewport, style, devicePixelRatio, paper, dark))
     }
 
     /** 按目录中的真实锚点跳转。纯分组没有目标，返回空值且不移动阅读位置。 */

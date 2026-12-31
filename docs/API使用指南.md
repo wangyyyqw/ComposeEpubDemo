@@ -82,6 +82,23 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
 
 字号、段距和正文尺寸均以 CSS 像素计。样式变化时重新调用 `layoutWithStyle` 保留原文位置。
 
+在原有 `EpubTextStyle` 上调用 `withTypography` 可得到一份新样式，原对象保持不变。正文的 `letterSpacingEm` 按各处应用局部样式前的字号计算，`firstLineIndentEm` 按普通 `p` 的字号计算。传 `null` 沿用书内设置，传 `0f` 清除该项间距。标题、列表、表格、浮动内容和多看图集保留自己的排版。
+
+```kotlin
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubTextOverlay
+import dev.composeepub.engine.EpubTextStyle
+
+suspend fun emphasize(book: EpubReadingSession, startCfi: String, endCfi: String) =
+    book.layoutWithStyle(358, 812, EpubTextStyle(fontSize = 18f).withTypography(
+        letterSpacingEm = 0.05f,
+        firstLineIndentEm = 2f,
+        overlays = listOf(EpubTextOverlay(startCfi, endCfi, fontSizeScale = 1.25f, fontWeight = 700)),
+    ))
+```
+
+`EpubTextOverlay` 使用同章的两个点 CFI，包含起点，不包含终点。无法解析、反向或不属于当前章的范围不参与重排。局部样式可设字体族、字重、斜体、字号倍率（0.75 到 2）和字距（−0.05 到 0.2 em）。局部字距按缩放后的字号计算，未指定时保留原有字距。重叠范围按属性合并，后写的非默认值优先。再次调用 `withTypography` 会替换整组排版设置，传回原样式可撤销覆盖。
+
 `fontSize` 为普通正文的阅读字号。文档的 `html`、`body` 和 `blockquote` 边距和内缩按书内字号计算，表格、表题、单元格及其生成内容也使用书内字号链。例如书内基准为 16px、阅读字号为 18px 时，`body` 的 2.5em 外边距为 40px，普通正文的 2em 首行缩进为 36px，表格的 1.2em 字号为 19.2px。表内 `rem` 以书内根字号为准，百分比边距按包含块宽度计算。
 
 设置阅读字号后，普通正文和独立 `pre` 的固定字号随阅读设置变化，包括类、ID、内联样式及 `!important` 声明。标题、居中短题、带边框的短题、表格和行内元素显式指定的固定字号仍按书内值排版。局部相对字号保留比例。段落中的行内文字和生成内容继承调整后的字号。

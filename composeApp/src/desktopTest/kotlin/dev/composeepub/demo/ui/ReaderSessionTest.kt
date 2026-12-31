@@ -12,8 +12,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.composeepub.demo.css.CssReaderStyle
+import dev.composeepub.engine.EpubReadingSession
+import dev.composeepub.engine.EpubTextOverlay
+import dev.composeepub.engine.EpubTextStyle
 import dev.composeepub.demo.epub.EpubBook
 import dev.composeepub.demo.epub.EpubTocEntry
 import dev.composeepub.demo.epub.withEpubBook
@@ -1298,6 +1302,126 @@ class ReaderSessionTest {
 
     private suspend fun awaitNavigation(reader: ReaderSession) {
         withTimeout(5_000) { while (reader.navigationState is ReaderNavigationState.Loading) delay(1) }
+    }
+
+    @Test
+    fun 阅读字距和缩进按字号重排且恢复时不污染章节缓存() = withSession(
+        listOf("<p>甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸</p>"),
+        "p{letter-spacing:1px;text-indent:1em;text-align:left}",
+    ) { reader, _, _ ->
+        val session = EpubReadingSession(reader)
+        val base = EpubTextStyle(fontSize = 20f, justifyUnspecifiedProse = false)
+        val before = session.layoutWithStyle(140, 600, base)
+        val anchor = session.currentCfi
+        val modified = base.withTypography(letterSpacingEm = .1f, firstLineIndentEm = 2f)
+        val after = session.layoutWithStyle(140, 600, modified)
+        assertEquals(before.sourceText, after.sourceText)
+        assertEquals(anchor, session.currentCfi)
+        assertEquals(20f, before.data.lines.first().rect.left, .1f)
+        assertEquals(40f, after.data.lines.first().rect.left, .1f)
+        assertEquals(0f, after.data.lines[1].rect.left, .1f)
+        assertEquals(2.sp, after.data.lines.first().textLayout.layoutInput.style.letterSpacing)
+        assertTrue(after.data.lines.first().endOffset < before.data.lines.first().endOffset)
+        val reset = session.layoutWithStyle(140, 600, base.withTypography(0f, 0f))
+        assertEquals(0f, reset.data.lines.first().rect.left, .1f)
+        val restored = session.layoutWithStyle(140, 600, base)
+        assertEquals(before.data.lines.map { it.rect }, restored.data.lines.map { it.rect })
+        assertEquals(before.endCfi, restored.endCfi)
+    }
+
+    @Test
+    fun 局部重排跨行内节点和代理对保留原文偏移与命中() = withSession(
+        listOf("<p>甲乙<span>丙😀丁</span>戊己庚辛壬癸</p>"),
+        "p{text-align:left;text-indent:0}span{font-size:16px}",
+    ) { reader, book, _ ->
+        val session = EpubReadingSession(reader)
+        val base = EpubTextStyle(fontSize = 20f, justifyUnspecifiedProse = false)
+        val old = session.layoutWithStyle(140, 600, base)
+        val cfi = ChapterCfiIndex(book.loadChapter(0))
+        val runs = assertNotNull(reader.currentPage).lines.flatMap { it.sourceRuns }
+        val start = assertNotNull(cfi.pointAt(runs.first().domPath, 1))
+        val end = assertNotNull(cfi.pointAt(runs.last().domPath, 1))
+        val range = EpubTextOverlay(start, end, 1.5f, .1f, 700, true)
+        val style = base.withTypography(overlays = listOf(range))
+        val page = session.layoutWithStyle(140, 600, style)
+        assertEquals(old.sourceText, page.sourceText)
+        assertTrue(page.data.lines.first().endOffset < old.data.lines.first().endOffset)
+        val spans = page.data.lines.first().textLayout.layoutInput.text.spanStyles
+        assertTrue(spans.any { it.start == 1 && it.item.fontSize == 1.5.em && it.item.letterSpacing == 3.sp })
+        assertTrue(spans.any { it.start == 2 && it.item.fontSize == 1.2.em && it.item.fontWeight == FontWeight.Bold })
+        val selected = assertNotNull(session.sourceRange(start, end))
+        val bounds = page.boundsForRange(selected)
+        assertTrue(bounds.size >= 2)
+        for (box in bounds) assertNotNull(page.hitTest(box.center))
+        val version = reader.navigationVersion
+        session.layoutWithStyle(140, 600, base.withTypography(overlays = listOf(range.copy())))
+        assertEquals(version, reader.navigationVersion)
+        val reversed = base.withTypography(overlays = listOf(range.copy(startCfi = end, endCfi = start)))
+        assertEquals(old.data.lines.map { it.rect }, session.layoutWithStyle(140, 600, reversed).data.lines.map { it.rect })
+    }
+
+    @Test
+    fun 阅读字距保留标题列表和表格的局部排版() = withSession(
+        listOf("<h2>标题</h2><ul><li><p>列表</p></li></ul><table><tr><td>表格</td></tr></table><p>正文</p>"),
+        "*{margin:0;padding:0;letter-spacing:1px;text-align:left;text-indent:0}table{width:100%}",
+    ) { reader, _, _ ->
+        val session = EpubReadingSession(reader)
+        val style = EpubTextStyle(fontSize = 20f).withTypography(.1f, 1f)
+        val page = session.layoutWithStyle(260, 600, style)
+        val lines = page.data.lines + page.data.tableLines
+        for (text in listOf("标题", "列表", "表格", "正文")) {
+            val line = lines.first { it.textLayout.layoutInput.text.text.contains(text) }
+            assertEquals(if (text == "正文") 2.sp else 1.sp, line.textLayout.layoutInput.style.letterSpacing, text)
+        }
+    }
+
+    @Test
+    fun 局部重排跨页后仍定位当前原文且不影响下一章() = withSession(
+        listOf("<p>${"甲乙丙丁".repeat(70)}</p>", "<p>甲乙丙丁</p>"), "p{text-align:left;text-indent:0}",
+    ) { reader, book, _ ->
+        val session = EpubReadingSession(reader)
+        val base = EpubTextStyle(fontSize = 16f, justifyUnspecifiedProse = false)
+        val first = session.layoutWithStyle(150, 150, base)
+        val cfi = ChapterCfiIndex(book.loadChapter(0))
+        val path = assertNotNull(reader.currentPage).lines.first().sourceRuns.first().domPath
+        fun point(offset: Int) = assertNotNull(cfi.pointAt(path, offset))
+        val anchor = point(122)
+        session.goToCfi(anchor)
+        val style = base.withTypography(overlays = listOf(
+            EpubTextOverlay(point(0), point(240), fontSizeScale = 1.5f),
+            EpubTextOverlay(point(60), point(160), fontWeight = 700),
+        ))
+        val updated = session.layoutForColorScheme(IntSize(150, 150), true, style)
+        assertTrue(122 in updated.data.firstOffset until updated.data.endOffset)
+        assertTrue(updated.data.endOffset - updated.data.firstOffset < first.sourceText.length)
+        val spans = updated.data.lines.flatMap { it.textLayout.layoutInput.text.spanStyles }
+        assertTrue(spans.any { it.item.fontSize == 1.5.em && it.item.fontWeight == FontWeight.Bold })
+        val next = session.goToChapter(1)
+        assertEquals("甲乙丙丁", next.sourceText)
+        assertTrue(next.data.lines.all { line ->
+            line.textLayout.layoutInput.text.spanStyles.none { it.item.fontSize == 1.5.em }
+        })
+    }
+
+    @Test
+    fun 局部重排表格格内文字保留单元格原文范围() = withSession(
+        listOf("<table><tr><td>甲乙丙丁</td><td>戊己</td></tr></table>"),
+        "table{table-layout:fixed;width:160px;border-spacing:0}td{font-size:16px;padding:0;text-align:left}",
+    ) { reader, book, _ ->
+        val session = EpubReadingSession(reader)
+        val base = EpubTextStyle(fontSize = 20f)
+        val before = session.layoutWithStyle(180, 400, base)
+        val path = assertNotNull(reader.currentPage).tableLines.first().sourceRuns.first().domPath
+        val cfi = ChapterCfiIndex(book.loadChapter(0))
+        val start = assertNotNull(cfi.pointAt(path, 0))
+        val end = assertNotNull(cfi.pointAt(path, 4))
+        val overlay = EpubTextOverlay(start, end, fontSizeScale = 2f)
+        val after = session.layoutWithStyle(180, 400, base.withTypography(overlays = listOf(overlay)))
+        assertEquals(before.sourceText, after.sourceText)
+        assertTrue(after.data.tableLines.size > before.data.tableLines.size)
+        assertEquals(before.endCfi, after.endCfi)
+        val selected = assertNotNull(session.sourceRange(start, end))
+        assertTrue(after.boundsForRange(selected).size >= 2)
     }
 
     private fun withSession(

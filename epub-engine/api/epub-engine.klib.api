@@ -4483,6 +4483,37 @@ final class dev.composeepub.engine/EpubTableCell { // dev.composeepub.engine/Epu
         final fun <get-sourcePath>(): kotlin.collections/List<kotlin/Int> // dev.composeepub.engine/EpubTableCell.sourcePath.<get-sourcePath>|<get-sourcePath>(){}[0]
 }
 
+final class dev.composeepub.engine/EpubTextOverlay { // dev.composeepub.engine/EpubTextOverlay|null[0]
+    constructor <init>(kotlin/String, kotlin/String, kotlin/Float = ..., kotlin/Float? = ..., kotlin/Int? = ..., kotlin/Boolean? = ..., kotlin/String? = ...) // dev.composeepub.engine/EpubTextOverlay.<init>|<init>(kotlin.String;kotlin.String;kotlin.Float;kotlin.Float?;kotlin.Int?;kotlin.Boolean?;kotlin.String?){}[0]
+
+    final val endCfi // dev.composeepub.engine/EpubTextOverlay.endCfi|{}endCfi[0]
+        final fun <get-endCfi>(): kotlin/String // dev.composeepub.engine/EpubTextOverlay.endCfi.<get-endCfi>|<get-endCfi>(){}[0]
+    final val fontFamily // dev.composeepub.engine/EpubTextOverlay.fontFamily|{}fontFamily[0]
+        final fun <get-fontFamily>(): kotlin/String? // dev.composeepub.engine/EpubTextOverlay.fontFamily.<get-fontFamily>|<get-fontFamily>(){}[0]
+    final val fontSizeScale // dev.composeepub.engine/EpubTextOverlay.fontSizeScale|{}fontSizeScale[0]
+        final fun <get-fontSizeScale>(): kotlin/Float // dev.composeepub.engine/EpubTextOverlay.fontSizeScale.<get-fontSizeScale>|<get-fontSizeScale>(){}[0]
+    final val fontWeight // dev.composeepub.engine/EpubTextOverlay.fontWeight|{}fontWeight[0]
+        final fun <get-fontWeight>(): kotlin/Int? // dev.composeepub.engine/EpubTextOverlay.fontWeight.<get-fontWeight>|<get-fontWeight>(){}[0]
+    final val italic // dev.composeepub.engine/EpubTextOverlay.italic|{}italic[0]
+        final fun <get-italic>(): kotlin/Boolean? // dev.composeepub.engine/EpubTextOverlay.italic.<get-italic>|<get-italic>(){}[0]
+    final val letterSpacingEm // dev.composeepub.engine/EpubTextOverlay.letterSpacingEm|{}letterSpacingEm[0]
+        final fun <get-letterSpacingEm>(): kotlin/Float? // dev.composeepub.engine/EpubTextOverlay.letterSpacingEm.<get-letterSpacingEm>|<get-letterSpacingEm>(){}[0]
+    final val startCfi // dev.composeepub.engine/EpubTextOverlay.startCfi|{}startCfi[0]
+        final fun <get-startCfi>(): kotlin/String // dev.composeepub.engine/EpubTextOverlay.startCfi.<get-startCfi>|<get-startCfi>(){}[0]
+
+    final fun component1(): kotlin/String // dev.composeepub.engine/EpubTextOverlay.component1|component1(){}[0]
+    final fun component2(): kotlin/String // dev.composeepub.engine/EpubTextOverlay.component2|component2(){}[0]
+    final fun component3(): kotlin/Float // dev.composeepub.engine/EpubTextOverlay.component3|component3(){}[0]
+    final fun component4(): kotlin/Float? // dev.composeepub.engine/EpubTextOverlay.component4|component4(){}[0]
+    final fun component5(): kotlin/Int? // dev.composeepub.engine/EpubTextOverlay.component5|component5(){}[0]
+    final fun component6(): kotlin/Boolean? // dev.composeepub.engine/EpubTextOverlay.component6|component6(){}[0]
+    final fun component7(): kotlin/String? // dev.composeepub.engine/EpubTextOverlay.component7|component7(){}[0]
+    final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/Float = ..., kotlin/Float? = ..., kotlin/Int? = ..., kotlin/Boolean? = ..., kotlin/String? = ...): dev.composeepub.engine/EpubTextOverlay // dev.composeepub.engine/EpubTextOverlay.copy|copy(kotlin.String;kotlin.String;kotlin.Float;kotlin.Float?;kotlin.Int?;kotlin.Boolean?;kotlin.String?){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // dev.composeepub.engine/EpubTextOverlay.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // dev.composeepub.engine/EpubTextOverlay.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // dev.composeepub.engine/EpubTextOverlay.toString|toString(){}[0]
+}
+
 final class dev.composeepub.engine/EpubTextSearch { // dev.composeepub.engine/EpubTextSearch|null[0]
     final val highlightRects // dev.composeepub.engine/EpubTextSearch.highlightRects|{}highlightRects[0]
         final fun <get-highlightRects>(): kotlin.collections/List<androidx.compose.ui.geometry/Rect> // dev.composeepub.engine/EpubTextSearch.highlightRects.<get-highlightRects>|<get-highlightRects>(){}[0]
@@ -4522,6 +4553,8 @@ final class dev.composeepub.engine/EpubTextStyle { // dev.composeepub.engine/Epu
         final fun <get-lineHeightMultiplier>(): kotlin/Float? // dev.composeepub.engine/EpubTextStyle.lineHeightMultiplier.<get-lineHeightMultiplier>|<get-lineHeightMultiplier>(){}[0]
     final val paragraphSpacing // dev.composeepub.engine/EpubTextStyle.paragraphSpacing|{}paragraphSpacing[0]
         final fun <get-paragraphSpacing>(): kotlin/Float? // dev.composeepub.engine/EpubTextStyle.paragraphSpacing.<get-paragraphSpacing>|<get-paragraphSpacing>(){}[0]
+
+    final fun withTypography(kotlin/Float? = ..., kotlin/Float? = ..., kotlin.collections/List<dev.composeepub.engine/EpubTextOverlay> = ...): dev.composeepub.engine/EpubTextStyle // dev.composeepub.engine/EpubTextStyle.withTypography|withTypography(kotlin.Float?;kotlin.Float?;kotlin.collections.List<dev.composeepub.engine.EpubTextOverlay>){}[0]
 }
 
 final class dev.composeepub.engine/EpubVerticalGlyph { // dev.composeepub.engine/EpubVerticalGlyph|null[0]
@@ -4784,6 +4817,7 @@ final val dev.composeepub.engine/dev_composeepub_engine_EpubSourceMarker$stablep
 final val dev.composeepub.engine/dev_composeepub_engine_EpubSourceRange$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubSourceRange$stableprop|#static{}dev_composeepub_engine_EpubSourceRange$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubSourceRun$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubSourceRun$stableprop|#static{}dev_composeepub_engine_EpubSourceRun$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubTableCell$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubTableCell$stableprop|#static{}dev_composeepub_engine_EpubTableCell$stableprop[0]
+final val dev.composeepub.engine/dev_composeepub_engine_EpubTextOverlay$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubTextOverlay$stableprop|#static{}dev_composeepub_engine_EpubTextOverlay$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubTextSearch$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubTextSearch$stableprop|#static{}dev_composeepub_engine_EpubTextSearch$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubTextSlice$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubTextSlice$stableprop|#static{}dev_composeepub_engine_EpubTextSlice$stableprop[0]
 final val dev.composeepub.engine/dev_composeepub_engine_EpubTextStyle$stableprop // dev.composeepub.engine/dev_composeepub_engine_EpubTextStyle$stableprop|#static{}dev_composeepub_engine_EpubTextStyle$stableprop[0]
@@ -5017,6 +5051,7 @@ final fun dev.composeepub.engine/dev_composeepub_engine_EpubSourceMarker$stablep
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubSourceRange$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubSourceRange$stableprop_getter|dev_composeepub_engine_EpubSourceRange$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubSourceRun$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubSourceRun$stableprop_getter|dev_composeepub_engine_EpubSourceRun$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubTableCell$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubTableCell$stableprop_getter|dev_composeepub_engine_EpubTableCell$stableprop_getter(){}[0]
+final fun dev.composeepub.engine/dev_composeepub_engine_EpubTextOverlay$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubTextOverlay$stableprop_getter|dev_composeepub_engine_EpubTextOverlay$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubTextSearch$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubTextSearch$stableprop_getter|dev_composeepub_engine_EpubTextSearch$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubTextSlice$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubTextSlice$stableprop_getter|dev_composeepub_engine_EpubTextSlice$stableprop_getter(){}[0]
 final fun dev.composeepub.engine/dev_composeepub_engine_EpubTextStyle$stableprop_getter(): kotlin/Int // dev.composeepub.engine/dev_composeepub_engine_EpubTextStyle$stableprop_getter|dev_composeepub_engine_EpubTextStyle$stableprop_getter(){}[0]

@@ -22,7 +22,10 @@ data class StyledElement(
 internal val StyledElement.isRubyAnnotation: Boolean
     get() = tag == "rt" || tag == "rtc" || tag == "rp"
 
-data class StyledText(val text: String, val sourcePath: List<Int>? = null) : StyledNode
+data class StyledText(val text: String, val sourcePath: List<Int>? = null) : StyledNode {
+    /** 仅本轮重排的副本持有局部样式。原始文本和 DOM 偏移保持不变。 */
+    internal var pieces: List<ReaderTextPiece>? = null
+}
 
 /** Before/After 生成子树没有原文位置；FirstLetter 仅标识原文首字的样式规则。 */
 enum class StyledElementSource { Document, Before, After, FirstLetter }

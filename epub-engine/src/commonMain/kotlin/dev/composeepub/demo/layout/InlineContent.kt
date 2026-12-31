@@ -20,6 +20,8 @@ import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
+import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.overlaid
 import dev.composeepub.demo.css.firstLine
 import dev.composeepub.demo.css.superscriptShift
 import kotlin.jvm.JvmOverloads
@@ -351,25 +353,44 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         }
     }
 
-    fun addText(raw: String, style: InlineStyle, css: CssStyle, path: List<Int>?, scope: InlineScope? = null) {
-        val authoredRunStyle = scope?.authored
+    inline fun addText(node: StyledText, css: CssStyle, path: List<Int>?, scope: InlineScope?, span: (CssStyle) -> InlineStyle) {
+        val base = scope?.textStyle ?: css
+        val pieces = node.pieces
+        if (pieces == null || path == null) {
+            addText(node.text, span(base), css, path, scope)
+            return
+        }
         val previous = authoredStyle
-        authoredStyle = authoredRunStyle
-        // 水平装饰继续传播祖先；冻结竖排逐字消费当前run自己发起的原始装饰。
-        val spacing = if (!verticalParagraph) style.spacingCss else
-            style.spacingCss?.copy(textDecorationLines = css.textDecorationLines, textDecorationColor = css.textDecorationColor)
-        val decoration = scope?.background
-        val span = if (decoration == null) style.span else style.span.copy(background = androidx.compose.ui.graphics.Color.Unspecified)
-        addText(raw, style.copy(span = span, isAuthoredRun = authoredRunStyle != null, spacingCss = spacing,
-            backgroundBoxStyle = decoration), css.whiteSpace, path, authoredRun = authoredRunStyle != null)
+        authoredStyle = scope?.authored
+        for (piece in pieces) {
+            val adjusted = piece.overlay?.let { base.overlaid(it) } ?: base
+            addText(node.text, span(adjusted).scoped(css, scope), css.whiteSpace, path, piece.range)
+        }
         authoredStyle = previous
     }
 
-    fun addText(raw: String, style: InlineStyle, whiteSpace: CssWhiteSpace, path: List<Int>?, authoredRun: Boolean = false) {
-        if (raw.isNotEmpty() && authoredRun) authoredInlineRuns = true
+    fun addText(raw: String, style: InlineStyle, css: CssStyle, path: List<Int>?, scope: InlineScope? = null) {
+        val previous = authoredStyle
+        authoredStyle = scope?.authored
+        addText(raw, style.scoped(css, scope), css.whiteSpace, path)
+        authoredStyle = previous
+    }
+
+    private fun InlineStyle.scoped(css: CssStyle, scope: InlineScope?): InlineStyle {
+        // 水平装饰继续传播祖先，竖排逐字消费当前文字自身的装饰。
+        val spacing = if (!verticalParagraph) spacingCss else
+            spacingCss?.copy(textDecorationLines = css.textDecorationLines, textDecorationColor = css.textDecorationColor)
+        val decoration = scope?.background
+        val painted = if (decoration == null) span else span.copy(background = androidx.compose.ui.graphics.Color.Unspecified)
+        return copy(span = painted, isAuthoredRun = scope?.authored != null, spacingCss = spacing, backgroundBoxStyle = decoration)
+    }
+
+    fun addText(raw: String, style: InlineStyle, whiteSpace: CssWhiteSpace, path: List<Int>?, range: IntRange? = null) {
+        if (raw.isNotEmpty() && style.isAuthoredRun) authoredInlineRuns = true
         val preserve = whiteSpace == CssWhiteSpace.Pre || whiteSpace == CssWhiteSpace.PreWrap
-        var start = 0
-        while (start < raw.length) {
+        var start = range?.first ?: 0
+        val limit = range?.let { it.last + 1 } ?: raw.length
+        while (start < limit) {
             val c = raw[start]
             val end = if (c == '\r' && raw.getOrNull(start + 1) == '\n') start + 2 else start + 1
             val ch = if (c == '\r' || c == '\u000C') '\n' else c

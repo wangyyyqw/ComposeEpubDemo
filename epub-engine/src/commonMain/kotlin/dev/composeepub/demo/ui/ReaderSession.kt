@@ -6,6 +6,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.AuthorRules
+import dev.composeepub.demo.css.withTypography
+import dev.composeepub.engine.EpubTextStyle
+import dev.composeepub.engine.ReaderTypography
 import dev.composeepub.demo.css.ChapterStyleOptions
 import dev.composeepub.demo.css.prepareStyles
 import dev.composeepub.demo.css.CssStyleSheets
@@ -86,6 +89,7 @@ private const val TurnReservePages = 4
 private data class Pagination(
     val viewport: IntSize, val measurer: TextMeasurer, val readerStyle: CssReaderStyle?, val devicePixelRatio: Float,
     val layoutContract: ChapterLayoutContract, val paper: Rect? = null, val dark: Boolean = false,
+    val typography: ReaderTypography? = null,
 )
 private class ChapterReadFailure(cause: okio.IOException) : okio.IOException(cause.message.orEmpty(), cause)
 
@@ -729,15 +733,19 @@ class ReaderSession internal constructor(
     /** 按正文区域的 CSS 像素尺寸排版并等待当前页。重排时保留原文锚点。 */
     suspend fun layout(
         width: Int, height: Int, style: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
-    ): ReaderPage = layoutPaper(IntSize(width, height), style, devicePixelRatio, null, dark = false)
+    ): ReaderPage = layout(Pagination(IntSize(width, height).readingViewport(), textMeasurer, style,
+        devicePixelRatio, ChapterLayoutContract.FrozenPublication))
 
     internal suspend fun layoutPaper(
-        viewport: IntSize, style: CssReaderStyle?, devicePixelRatio: Float, paper: Rect?, dark: Boolean,
-    ): ReaderPage {
+        viewport: IntSize, style: EpubTextStyle?, devicePixelRatio: Float, paper: Rect?, dark: Boolean,
+    ): ReaderPage = layout(Pagination(viewport.readingViewport(), textMeasurer, style?.style, devicePixelRatio,
+        ChapterLayoutContract.FrozenPublication, paper, dark, style?.typography))
+
+    private suspend fun layout(request: Pagination): ReaderPage {
         check(isActive) { "阅读会话已关闭" }
-        require(viewport.width > 0 && viewport.height > 0) { "正文区域必须为正尺寸" }
+        require(request.viewport.width > 0 && request.viewport.height > 0) { "正文区域必须为正尺寸" }
         if (navigationState is ReaderNavigationState.Failed) cancelNavigation()
-        setEpubContentSize(viewport, textMeasurer, style, devicePixelRatio, paper, dark)
+        setPagination(request)
         return awaitPage()
     }
 
@@ -810,9 +818,7 @@ class ReaderSession internal constructor(
         contentSize: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle?, devicePixelRatio: Float,
         paper: Rect?, dark: Boolean,
     ) {
-        val viewport = if (contentSize.width > 0 && contentSize.height > 0)
-            IntSize(contentSize.width.coerceAtLeast(80), contentSize.height.coerceAtLeast(120)) else contentSize
-        setPagination(Pagination(viewport, measurer, readerStyle, devicePixelRatio,
+        setPagination(Pagination(contentSize.readingViewport(), measurer, readerStyle, devicePixelRatio,
             ChapterLayoutContract.FrozenPublication, paper, dark))
     }
 
@@ -828,6 +834,9 @@ class ReaderSession internal constructor(
     fun setViewport(
         viewport: IntSize, measurer: TextMeasurer, readerStyle: CssReaderStyle? = null, devicePixelRatio: Float = 1f,
     ) = setPagination(Pagination(viewport, measurer, readerStyle, devicePixelRatio, ChapterLayoutContract.RawViewport))
+
+    private fun IntSize.readingViewport() =
+        if (width > 0 && height > 0) IntSize(width.coerceAtLeast(80), height.coerceAtLeast(120)) else this
 
     private fun setPagination(layout: Pagination) {
         require(layout.devicePixelRatio.isFinite() && layout.devicePixelRatio > 0f)
@@ -1482,6 +1491,7 @@ class ReaderSession internal constructor(
                 append(';').append(style.fontSize).append(';').append(style.lineHeightMultiplier)
                 append(';').append(style.paragraphSpacing).append(';').append(style.justifyUnspecifiedProse)
             }
+            request.typography?.appendFingerprint(this)
             append(';').append(fontDependency)
         }.encodeToByteArray().toByteString().sha256().hex()
 
@@ -1713,7 +1723,10 @@ class ReaderSession internal constructor(
                 )
             }
         }
-        val styled = prepared.styled
+        // 缓存只保存书内级联和原文坐标，当前阅读范围在取得缓存后单独投影。
+        val styled = request.typography?.let { typography ->
+            prepared.styled.withTypography(chapter, typography) { context.ensureActive() }
+        } ?: prepared.styled
         val coordinates = prepared.coordinates
         return worker.withLock {
             context.ensureActive()

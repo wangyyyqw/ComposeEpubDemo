@@ -3770,6 +3770,31 @@ public final class dev/composeepub/engine/EpubTableCell {
 	public final fun getSourcePath ()Ljava/util/List;
 }
 
+public final class dev/composeepub/engine/EpubTextOverlay {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;FLjava/lang/Float;Ljava/lang/Integer;Ljava/lang/Boolean;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;FLjava/lang/Float;Ljava/lang/Integer;Ljava/lang/Boolean;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()F
+	public final fun component4 ()Ljava/lang/Float;
+	public final fun component5 ()Ljava/lang/Integer;
+	public final fun component6 ()Ljava/lang/Boolean;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;FLjava/lang/Float;Ljava/lang/Integer;Ljava/lang/Boolean;Ljava/lang/String;)Ldev/composeepub/engine/EpubTextOverlay;
+	public static synthetic fun copy$default (Ldev/composeepub/engine/EpubTextOverlay;Ljava/lang/String;Ljava/lang/String;FLjava/lang/Float;Ljava/lang/Integer;Ljava/lang/Boolean;Ljava/lang/String;ILjava/lang/Object;)Ldev/composeepub/engine/EpubTextOverlay;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndCfi ()Ljava/lang/String;
+	public final fun getFontFamily ()Ljava/lang/String;
+	public final fun getFontSizeScale ()F
+	public final fun getFontWeight ()Ljava/lang/Integer;
+	public final fun getItalic ()Ljava/lang/Boolean;
+	public final fun getLetterSpacingEm ()Ljava/lang/Float;
+	public final fun getStartCfi ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/composeepub/engine/EpubTextSearch {
 	public static final field $stable I
 	public final fun clearHighlight ()V
@@ -3800,6 +3825,8 @@ public final class dev/composeepub/engine/EpubTextStyle {
 	public final fun getJustifyUnspecifiedProse ()Z
 	public final fun getLineHeightMultiplier ()Ljava/lang/Float;
 	public final fun getParagraphSpacing ()Ljava/lang/Float;
+	public final fun withTypography (Ljava/lang/Float;Ljava/lang/Float;Ljava/util/List;)Ldev/composeepub/engine/EpubTextStyle;
+	public static synthetic fun withTypography$default (Ldev/composeepub/engine/EpubTextStyle;Ljava/lang/Float;Ljava/lang/Float;Ljava/util/List;ILjava/lang/Object;)Ldev/composeepub/engine/EpubTextStyle;
 }
 
 public final class dev/composeepub/engine/EpubVerticalGlyph {

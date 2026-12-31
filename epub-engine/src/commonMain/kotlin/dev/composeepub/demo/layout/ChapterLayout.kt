@@ -1044,10 +1044,8 @@ private class ChapterFlow(
             checkCancellation()
             when (node) {
                 is StyledText -> inline().addText(
-                    node.text, span(scope?.textStyle ?: owner.style, background, owner === backgroundRoot),
-                    owner.style, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible },
-                    scope = scope,
-                )
+                    node, owner.style, node.sourcePath.takeIf { atomicOffset == null || owner.style.visibility == CssVisibility.Visible }, scope,
+                ) { span(it, background, owner === backgroundRoot) }
                 is StyledElement -> {
                     val element = if (node.isFramedCaption(owner)) {
                         node.copy(style = node.style.copy(position = CssPosition.Static))

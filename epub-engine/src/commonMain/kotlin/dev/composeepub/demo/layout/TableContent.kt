@@ -194,10 +194,9 @@ internal class TableCellContentBuilder(
     ) {
         checkCancellation()
         when (node) {
-            is StyledText -> inline(paragraphStyle).addText(
-                node.text, span(scope?.textStyle ?: spanStyle, background), spanStyle, node.sourcePath,
-                scope = scope,
-            )
+            is StyledText -> inline(paragraphStyle).addText(node, spanStyle, node.sourcePath, scope) {
+                span(it, background)
+            }
             is StyledElement -> visitElement(node, paragraphStyle, background, inlineDepth, box)
         }
     }
@@ -485,10 +484,8 @@ private class TableInlineBoxContentBuilder(
         checkCancellation()
         when (node) {
             is StyledText -> content.addText(
-                node.text, span(scope?.textStyle ?: owner.style, background), owner.style,
-                node.sourcePath.takeIf { owner.style.visibility == CssVisibility.Visible },
-                scope = scope,
-            )
+                node, owner.style, node.sourcePath.takeIf { owner.style.visibility == CssVisibility.Visible }, scope,
+            ) { span(it, background) }
             is StyledElement -> visitElement(node, background, inlineDepth)
         }
         checkCancellation()
