@@ -2,6 +2,7 @@ package dev.composeepub.demo.position
 
 import androidx.compose.ui.geometry.Offset
 import dev.composeepub.demo.layout.contentBounds
+import dev.composeepub.demo.layout.contentCorners
 import dev.composeepub.demo.layout.expandedTo
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssWritingMode
@@ -83,8 +84,10 @@ private class PageHitTest(
             val path = image.domPath ?: continue
             val clip = page.blockImageClips[image.paintOrder]
             val area = if (clip?.clipEdges?.any == true) viewport.expandedTo(clip.paper, clip.clipEdges) else viewport
-            if (!area.contains(position) || !image.contentRect.contains(page.localPoint(position, image.paintGroupId))) continue
-            if (path in excluded || !above(image.paintGroupId, image.paintOrder)) continue
+            if (!area.contains(position) || path in excluded) continue
+            val local = page.localPoint(position, image.paintGroupId)
+            if (!image.contentRect.contains(local) || image.contentCorners(clip)?.contains(local) == false) continue
+            if (!above(image.paintGroupId, image.paintOrder)) continue
             val rect = page.visualBounds(image.contentRect, image.paintGroupId).intersect(area)
             select(ReaderPageHit(image.anchorOffset, DocumentPoint(path, null), image.cfi, rect), image.paintGroupId, image.paintOrder)
         }

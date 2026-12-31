@@ -135,6 +135,7 @@ internal data class ResolvedImage(
     val objectPosition: CssObjectPosition = CssObjectPosition(),
     val intrinsicSize: Size? = null,
     val icon: SvgPathIcon? = null,
+    val roundedBox: ReaderBackgroundBox? = null,
 )
 
 internal data class InlineStyle(

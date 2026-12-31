@@ -57,10 +57,12 @@ internal class ChapterImages(
     }
 
     fun resolve(node: StyledElement, containingBox: FlowBox): ResolvedImage {
+        val style = node.style
+        val rounded = if (style.hasBorderRadius) style.readerBackgroundBox(containingBox.width) else null
         if (node.tag == "svg") {
             val icon = node.svgPathIcon() ?: return ResolvedImage(null, null, Size.Zero)
             val size = imageSize(node.style, containingBox, icon.viewBox.size)
-            return ResolvedImage(null, null, size, intrinsicSize = icon.viewBox.size, icon = icon)
+            return ResolvedImage(null, null, size, intrinsicSize = icon.viewBox.size, icon = icon, roundedBox = rounded)
         }
         val href = node.attributes["src"] ?: node.attributes["xlink:href"] ?: node.attributes["href"]
             ?: (if (node.tag == "object") node.attributes["data"] else null)
@@ -68,7 +70,6 @@ internal class ChapterImages(
         val path = reference?.key
         val bitmap = path?.let(::load)
         // HTML 尺寸已作为表现提示参与级联，不能在作者指定 auto 后重新读取属性。
-        val style = node.style
         // 优先使用图片头的原始尺寸，采样位图的宽高不参与作者比例的判断。
         val natural = path?.let(intrinsicSizeFor)?.takeIf { it.width > 0 && it.height > 0 }
             ?: bitmap?.let { IntSize(it.width, it.height) }
@@ -79,7 +80,7 @@ internal class ChapterImages(
             reference is EpubImageReference.Archive && resourcePaths?.containsExact(reference.key) == false
         val size = if (missingDecoration) Size.Zero else imageSize(style, containingBox, intrinsic)
         return ResolvedImage(path, bitmap, size, style.objectFit,
-            style.objectPosition, intrinsic)
+            style.objectPosition, intrinsic, roundedBox = rounded)
     }
 
     /** 出血改变可用宽度时复用原有的资源路径、位图和原图尺寸。 */

@@ -5,6 +5,7 @@ import dev.composeepub.demo.css.CssBleed
 import dev.composeepub.demo.css.CssOverflow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -459,13 +461,14 @@ internal data class ReaderImageFit(
     val objectPosition: CssObjectPosition,
     val intrinsicSize: Size?,
     val icon: SvgPathIcon?,
+    val roundedBox: ReaderBackgroundBox?,
 )
 
 internal fun ResolvedImage.readerImageFit(): ReaderImageFit? {
     // 拉伸后两轴的剩余空间均为零，纯百分比定位仍可沿用直接绘制。
-    if (icon == null && objectFit == CssObjectFit.Fill &&
+    if (icon == null && roundedBox == null && objectFit == CssObjectFit.Fill &&
         objectPosition.x.resolve(0f) == 0f && objectPosition.y.resolve(0f) == 0f) return null
-    return ReaderImageFit(objectFit, objectPosition, intrinsicSize, icon)
+    return ReaderImageFit(objectFit, objectPosition, intrinsicSize, icon, roundedBox)
 }
 
 /** 负外边距只影响绘制和命中边界，不参与多看出血判定。 */
@@ -1380,13 +1383,17 @@ internal fun DrawScope.drawPageBitmap(bitmap: ImageBitmap, destination: Rect) {
 /** 平台未接管时沿用原有缩放、裁剪和过滤。 */
 internal expect fun DrawScope.drawSampledImage(bitmap: ImageBitmap, rect: Rect): Boolean
 
+/** 图片在行内盒、表格和浮动定位后，绘制与命中按同一内容框解算圆角。 */
+internal fun ReaderImage.contentCorners(clip: ReaderBlockImageClip?): RoundRect? {
+    val box = clip?.roundedBox ?: imageFit?.roundedBox ?: return null
+    val rect = contentRect
+    val inner = box.innerShape(box.outerForImage(rect), rect)
+    return inner.radius?.insetRoundRect(rect, rect, inner.starts, inner.ends)
+}
+
 private fun DrawScope.drawReaderImage(image: ReaderImage, paint: ReaderPagePaint?, clip: ReaderBlockImageClip? = null) {
-    val rect = image.contentRect
-    val box = clip?.roundedBox
-    if (box != null) {
-        val contentBox = box.innerShape(box.outerForImage(rect), rect)
-        clipPath(contentBox.shape(rect)) { drawImageContent(image, paint, clip) }
-    } else drawImageContent(image, paint, clip)
+    val corners = image.contentCorners(clip) ?: return drawImageContent(image, paint, clip)
+    clipPath(Path().apply { addRoundRect(corners) }) { drawImageContent(image, paint, clip) }
 }
 
 private fun DrawScope.drawImageContent(image: ReaderImage, paint: ReaderPagePaint?, clip: ReaderBlockImageClip?) {

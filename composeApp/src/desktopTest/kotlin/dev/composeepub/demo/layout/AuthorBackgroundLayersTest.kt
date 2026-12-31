@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.withEpubBook
+import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.ReaderImageResources
 import dev.composeepub.demo.ui.decodeDisplayBoxOriginal
@@ -355,6 +357,31 @@ class AuthorBackgroundLayersTest {
             assertEquals(Color.Red, color(70, 40))
             assertEquals(Color.Blue, color(70, 61))
             assertEquals(Color.Blue, color(70, 32))
+        }
+    }
+
+    @Test
+    fun 行内浮动和表格图片按内容圆角绘制并仅在可见区域命中() {
+        val markup = "<img src='red.png'/>"
+        for (body in listOf("<p>甲${markup}乙</p>", "<p><img src='red.png' style='float:left'/>甲</p>",
+            "<table><tr><td>$markup</td></tr></table>", "<p><span>$markup</span></p>", "<div>$markup</div>")) {
+            val css = "span{display:inline-block;padding:4px}div img{display:block}" +
+                "img{width:40px;height:40px;border-radius:50%;vertical-align:middle}"
+            val page = page(css, body)
+            val image = page.images.single()
+            val rect = image.contentRect
+            val corner = rect.topLeft + Offset(2f, 2f)
+            pixels(page) { color ->
+                assertEquals(Color.White, color(corner.x.toInt() + 20, corner.y.toInt() + 20), body)
+                assertEquals(Color.Red, color(rect.center.x.toInt() + 20, rect.center.y.toInt() + 20), body)
+            }
+            withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+                val index = ChapterCfiIndex(book.loadChapter(0))
+                val hit = assertNotNull(page.hitTest(rect.center, index), body)
+                assertEquals(image.domPath, hit.point.sourcePath, body)
+                assertEquals(image.cfi, hit.cfi, body)
+                assertTrue(page.hitTest(corner, index)?.point?.sourcePath != image.domPath, body)
+            }
         }
     }
 
