@@ -9,7 +9,7 @@ import dev.composeepub.demo.css.GRID_TRACK_LIMIT
 import dev.composeepub.demo.css.isPercentBased
 import kotlin.math.floor
 
-internal data class GridDemand(val range: IntRange, val size: Float)
+internal data class GridDemand(val range: IntRange, val size: Float, val minimum: Float = 0f)
 
 /** 同一套轨道算法处理行和列。自动高度的百分比先按内容求值。 */
 internal class GridTracks(
@@ -76,7 +76,11 @@ internal class GridTracks(
     }
 
     private fun grow(item: GridDemand) {
-        var needed = item.size - gap * (item.range.last - item.range.first)
+        val first = item.range.first
+        if (first == item.range.last && tracks[first].fraction != null && tracks[first].min == null) {
+            sizes[first] = maxOf(sizes[first], item.minimum)
+        }
+        var needed = item.size - gap * (item.range.last - first)
         for (i in item.range) needed -= sizes[i]
         if (needed <= 0f) return
         val flex = item.range.filter { (tracks[it].fraction ?: 0f) > 0f }

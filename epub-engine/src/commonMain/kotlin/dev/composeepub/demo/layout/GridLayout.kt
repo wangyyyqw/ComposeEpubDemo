@@ -1,9 +1,11 @@
 package dev.composeepub.demo.layout
 
 import dev.composeepub.demo.css.CssAlignItems
+import dev.composeepub.demo.css.CssBoxAxis
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.grid
+import dev.composeepub.demo.css.isPercentBased
 import dev.composeepub.demo.css.resolveContentWidth
 
 /** 先放置再测量。格位保留文档顺序，显式行列只改变视觉位置。 */
@@ -22,10 +24,19 @@ internal class GridLayout(private val style: CssStyle, private val box: FlowBox)
             val css = item.element.style
             val inset = item.inset.left + item.inset.right
             val preferred = css.resolveContentWidth(box.width, inset, item.maxWidth) + item.horizontalExtras
-            GridDemand(slots[index].columns, preferred)
+            GridDemand(slots[index].columns, preferred, css.minimumGridWidth())
         }
         columns.layout(demands, grid.justifyContent)
         return columns.extent <= box.width + .01f
+    }
+
+    // 比例列尚未定宽。百分比宽度和上限推迟到格内求值，内外边距只计固定部分。
+    private fun CssStyle.minimumGridWidth(): Float {
+        val inset = padding.left.resolve(0f) + padding.right.resolve(0f) + border.horizontal
+        val axis = CssBoxAxis(0f, inset, boxSizing)
+        val content = axis.resolve(width.takeUnless { it.isPercentBased() }, 0f, minWidth,
+            maxWidth.takeUnless { it.isPercentBased() })
+        return content + inset + margin.left.resolve(0f) + margin.right.resolve(0f)
     }
 
     fun fit(item: FlexItem, index: Int): FlexItem {

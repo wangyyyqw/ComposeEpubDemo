@@ -33,6 +33,26 @@ class GridChromeTest {
     }
 
     @Test
+    fun 比例列先给定宽子项留足空间再分配余宽() {
+        checkGrid("grid-template-columns:repeat(3,.25fr);gap:6px",
+            listOf("width:78px", "", ""),
+            listOf(0f, 0f, 78f, 10f), listOf(84f, 0f, 37.5f, 10f), listOf(127.5f, 0f, 37.5f, 10f))
+        checkGrid("grid-template-columns:minmax(auto,1fr) 1fr 1fr;gap:6px",
+            listOf("min-width:100px;padding:0 4px;border:1px solid;margin:0 2px", "", ""),
+            listOf(2f, 0f, 110f, 12f), listOf(120f, 0f, 57f, 12f), listOf(183f, 0f, 57f, 12f))
+        checkGrid("grid-template-columns:repeat(3,1fr);gap:6px",
+            listOf("width:120px;max-width:90px;box-sizing:border-box;padding:0 5px", "", ""),
+            listOf(0f, 0f, 90f, 10f), listOf(96f, 0f, 69f, 10f), listOf(171f, 0f, 69f, 10f))
+    }
+
+    @Test
+    fun 显式零下限与格内百分比不扩大比例轨道() {
+        checkGrid("grid-template-columns:minmax(0,1fr) 1fr 1fr;gap:6px",
+            listOf("width:92px", "width:50%", ""),
+            listOf(0f, 0f, 92f, 10f), listOf(82f, 0f, 38f, 10f), listOf(164f, 0f, 76f, 10f))
+    }
+
+    @Test
     fun 固定宽与比例列按跨度计入列距() {
         checkGrid("grid-template-columns:60px 1fr 2fr;gap:8px 6px",
             listOf("", "", "", "", "grid-column:span 2"),
