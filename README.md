@@ -350,6 +350,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 133 | 织机与对称留空 · [CSS](tools/epub_styles/133-织机与对称留空.css) · [HTML](tools/epub_styles/133-织机与对称留空.html) | 给纵向色带设置两条和三条自动边，核查剩余高度均分。 |
 | 134 | 织机与错落分色 · [CSS](tools/epub_styles/134-织机与错落分色.css) · [HTML](tools/epub_styles/134-织机与错落分色.html) | 对照百分比宽度、限高伸缩和固定外距后的剩余高度。 |
 | 135 | 织机与窄幅织边 · [CSS](tools/epub_styles/135-织机与窄幅织边.css) · [HTML](tools/epub_styles/135-织机与窄幅织边.html) | 交叉轴自动外距与主轴自动外距并用，检查三个色签的横纵位置。 |
+| 136 | 方寸与铜尺横量 · [CSS](tools/epub_styles/136-方寸与铜尺横量.css) · [HTML](tools/epub_styles/136-方寸与铜尺横量.html) | 给固定宽度的横尺设置百分比外距、单侧像素外距和反向逻辑边距，检验自动余量。 |
+| 137 | 方寸与两端收束 · [CSS](tools/epub_styles/137-方寸与两端收束.css) · [HTML](tools/epub_styles/137-方寸与两端收束.html) | 测试最大宽、最小宽、超宽行与绝对定位块的横向起点。 |
+| 138 | 方寸与画中有画 · [CSS](tools/epub_styles/138-方寸与画中有画.css) · [HTML](tools/epub_styles/138-方寸与画中有画.html) | 在定宽边框内部组合相对标题和居中图片，核查 calc 采用的父内容宽度。 |
+| 139 | 方寸与节号成印 · [CSS](tools/epub_styles/139-方寸与节号成印.css) · [HTML](tools/epub_styles/139-方寸与节号成印.html) | 分别用内容宽、最大内容宽和最小宽度限制单字节号，检查两边的固定留白。 |
+| 140 | 方寸与双格书箱 · [CSS](tools/epub_styles/140-方寸与双格书箱.css) · [HTML](tools/epub_styles/140-方寸与双格书箱.html) | 固定宽度的表格和弹性框上下对照，检查内外距是否只计入一次。 |
 
 ### 回归与对照采集
 

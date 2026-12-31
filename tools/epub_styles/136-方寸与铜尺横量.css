@@ -1,0 +1,8 @@
+html, body, h1, h2, h4, div, img { margin: 0; padding: 0; }
+body { color: #2a435b; font: 16px/1.5 serif; }
+h1 { font: bold 22px/32px serif; margin-bottom: 20px; }
+div { width: 100px; height: 24px; margin: 0 auto 16px; background: #b56c39; }
+.a { margin-right: 10%; }
+.b { margin-left: 12px; background: #24425c; }
+.c { direction: rtl; margin-inline-start: 20px; }
+.d { margin-left: 0 !important; background: #24425c; }

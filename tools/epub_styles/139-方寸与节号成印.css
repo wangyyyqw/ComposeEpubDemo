@@ -1,0 +1,7 @@
+html, body, h1, h2, h4, div, img { margin: 0; padding: 0; }
+body { color: #2a435b; font: 16px/1.5 serif; }
+h1 { font: bold 22px/32px serif; margin-bottom: 20px; }
+h2, h4 { text-align: center; color: white; margin: 0 auto 24px; text-indent: 0; }
+h2 { display: block; width: fit-content; padding: 2px 8px; font-size: 1.3em; background: #8b4513; }
+h4 { background: #24425c; padding: 8px 10px; border-radius: 5px; max-width: fit-content; }
+.wide { min-width: 80px; }

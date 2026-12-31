@@ -1,0 +1,6 @@
+html, body, h1, h2, h4, div, img { margin: 0; padding: 0; }
+body { color: #2a435b; font: 16px/1.5 serif; }
+h1 { font: bold 22px/32px serif; margin-bottom: 20px; }
+div { width: 240px; box-sizing: border-box; padding: 18px; border: 2px solid #b56c39; margin: 0 auto; }
+h2 { width: calc(80% - 20px); margin-inline: auto; background: #24425c; text-align: left; text-indent: 0; color: white; font-size: 18px; line-height: 32px; }
+img { display: block; width: 120px; height: 104px; margin: 0 auto; object-fit: cover; }
