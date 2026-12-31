@@ -240,7 +240,7 @@ internal class PageComposer(
     private fun PreparedBox.paintsTogether(): Boolean {
         val style = node.style
         if (style.position != CssPosition.Static || band.zIndex != 0 || band.mixBlendMode != CssMixBlendMode.Normal) return true
-        if (style.display == CssDisplay.Table || style.display == CssDisplay.Flex || band.clipOverflow) return true
+        if (style.display == CssDisplay.Table || style.display == CssDisplay.Flex || style.display == CssDisplay.Grid || band.clipOverflow) return true
         if (node.isImage() && (band.color != null || band.backgroundImage != null || band.gradient != null ||
                 style.border.horizontal + style.border.vertical > 0f || band.borderImage != null)) return true
         return band.opacity < 1f || band.clipPath != null || band.filters.isNotEmpty() ||
@@ -1829,7 +1829,7 @@ internal class PageComposer(
 
     /** 跨行格始终取起始行定位背景；只涂可见格，合并相邻同高区域以免重复采样。 */
     private fun addRowBackgrounds(table: MeasuredTable, origin: Offset, clip: Rect, rows: IntRange) {
-        if (table.element.style.display == CssDisplay.Flex) return
+        if (table.element.style.display != CssDisplay.Table) return
         var rowIndex = -1
         var background: ReaderBackground? = null
         var pending: ReaderBackground? = null
@@ -1908,7 +1908,7 @@ internal class PageComposer(
             val spacing = Float.fromBits(magnitude.toBits() + 1) - magnitude
             return round(x).takeIf { abs(it - x) <= spacing } ?: x
         }
-        val tableCell = table.element.style.display != CssDisplay.Flex
+        val tableCell = table.element.style.display == CssDisplay.Table
         val decoration = if (tableCell) visible.copy(left = align(visible.left), right = align(visible.right)) else visible
         addBackground(style.readerBackground(decoration)?.copy(tableCell = tableCell))
         val starts = area.starts(cell) && !table.rows[cell.row].continuation

@@ -201,7 +201,7 @@ private class CoordinateCollector(index: ChapterDocumentIndex, private val check
                 when (child) {
                     is StyledText -> if (visible && child.sourcePath != null) block.addText(child, node.style.whiteSpace)
                     is StyledElement -> {
-                        val nested = if (node.style.display == CssDisplay.Flex) !child.isImageLeaf() else inFlexItem
+                        val nested = if (node.style.display == CssDisplay.Flex || node.style.display == CssDisplay.Grid) !child.isImageLeaf() else inFlexItem
                         walk(child, nested)
                     }
                 }

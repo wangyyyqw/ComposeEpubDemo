@@ -926,8 +926,39 @@ internal class CssStyleComputer(
         val position = computed(ObjectPosition, inherited.objectPosition, null)
         val intrinsic = aspect?.preferIntrinsic == true
         val localTop = display == CssDisplay.Block && cascade.preserveOpeningMargin(MARGINS.logical[axes.logicalAtPhysical(0)])
-        if (!intrinsic && fit == null && position == null && align == null && !localTop) return defaultBoxProperties
-        return CssBoxProperties(intrinsic, fit, position, align, localTop)
+        val grid = if (display == CssDisplay.Grid || inherited.display == CssDisplay.Grid) gridProperties() else null
+        if (!intrinsic && fit == null && position == null && align == null && !localTop && grid == null) return defaultBoxProperties
+        return CssBoxProperties(intrinsic, fit, position, align, localTop, grid)
+    }
+
+    private fun gridProperties(): CssGrid {
+        val parent = inherited.grid
+        fun axis(column: Boolean): CssGridAxis {
+            val base = if (column) parent?.columns else parent?.rows
+            val template = computed(if (column) GridTemplateColumns else GridTemplateRows,
+                base?.template ?: CssGridTemplate(), CssGridTemplate())
+            val implicit = computed(if (column) GridAutoColumns else GridAutoRows,
+                CssGridTemplate(base?.implicit.orEmpty()), CssGridTemplate())
+            val gapKey = if (column) ColumnGap else RowGap
+            val gap = cascade.winner(gapKey)
+            val length = if (gap.inherits(gapKey)) base?.gap else (gap?.value as? CssMeasure)?.elementLength()
+            return CssGridAxis(template, implicit.tracks,
+                computed(if (column) GridColumnStart else GridRowStart, base?.start ?: CssGridLine(), CssGridLine()),
+                computed(if (column) GridColumnEnd else GridRowEnd, base?.end ?: CssGridLine(), CssGridLine()), length)
+        }
+        val justify = when (computed<CssJustifyContent?>(JustifyContent, inherited.justifyContent, null)) {
+            null -> CssAlignContent.Stretch
+            CssJustifyContent.FlexStart -> CssAlignContent.FlexStart
+            CssJustifyContent.FlexEnd -> CssAlignContent.FlexEnd
+            CssJustifyContent.Center -> CssAlignContent.Center
+            CssJustifyContent.SpaceBetween -> CssAlignContent.SpaceBetween
+            CssJustifyContent.SpaceAround -> CssAlignContent.SpaceAround
+            CssJustifyContent.SpaceEvenly -> CssAlignContent.SpaceEvenly
+        }
+        return CssGrid(axis(true), axis(false), computed(GridAutoFlow, parent?.flow ?: CssGridFlow(), CssGridFlow()),
+            computed(GridTemplateAreas, parent?.areas ?: CssGridAreas(), CssGridAreas()), justify,
+            computed(JustifyItems, parent?.justifyItems ?: CssAlignItems.Stretch, CssAlignItems.Stretch),
+            computed(JustifySelf, parent?.justifySelf, null), boxFont, boxRoot)
     }
 
     private fun decorationProperties(color: UInt?): CssDecorationProperties {

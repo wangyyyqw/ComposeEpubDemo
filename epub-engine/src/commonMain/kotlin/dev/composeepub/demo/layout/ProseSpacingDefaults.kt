@@ -36,7 +36,7 @@ private class ProseContext(node: StyledElement, parent: ProseContext?) {
     private val inlineDepth: Int = if (role == FlowRole.Inline) (parent?.inlineDepth ?: 0) + 1 else 0
     val inline get() = role == FlowRole.Inline
     val ordinaryFlow: Boolean = parent?.ordinaryFlow != false && role != FlowRole.PromotedBlock &&
-        css.float == CssFloat.None && css.display != CssDisplay.Flex && (css.columnCount ?: 1) <= 1 && css.columnWidth == null
+        css.float == CssFloat.None && css.display != CssDisplay.Flex && css.display != CssDisplay.Grid && (css.columnCount ?: 1) <= 1 && css.columnWidth == null
     val candidate = ordinaryFlow && !special && node.source == StyledElementSource.Document && node.tag in PROSE_TAGS &&
         css.display == CssDisplay.Block && css.writingMode == CssWritingMode.HorizontalTb && css.direction == CssDirection.Ltr &&
         css.whiteSpace == CssWhiteSpace.Normal && css.position !in OUT_OF_FLOW && css.initialLetterLines == null
@@ -174,7 +174,7 @@ private val SEMANTIC_ATTRIBUTES = listOf("epub:type", "role", "class")
 private val SEMANTIC_SPACE = Regex("\\s+")
 private val PROSE_TAGS = setOf("p", "div")
 private val OUT_OF_FLOW = setOf(CssPosition.Absolute, CssPosition.Fixed)
-private val GENERATED_BLOCK_DISPLAYS = setOf(CssDisplay.Block, CssDisplay.Flex, CssDisplay.ListItem)
+private val GENERATED_BLOCK_DISPLAYS = setOf(CssDisplay.Block, CssDisplay.Flex, CssDisplay.Grid, CssDisplay.ListItem)
 internal val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val EXCLUDED_TAGS = HEADINGS + setOf(
     "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody", "tfoot", "tr", "td", "th",

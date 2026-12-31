@@ -73,7 +73,7 @@ internal fun CssStyle.resolveBlockMargins(containingWidth: Float, borderWidth: F
 private fun CssStyle.allowsAutoMargins(replaced: Boolean): Boolean {
     if (float != CssFloat.None || position == CssPosition.Absolute || position == CssPosition.Fixed) return false
     return when (display) {
-        CssDisplay.Block, CssDisplay.ListItem, CssDisplay.Table, CssDisplay.Flex, CssDisplay.TableCaption -> true
+        CssDisplay.Block, CssDisplay.ListItem, CssDisplay.Table, CssDisplay.Flex, CssDisplay.Grid, CssDisplay.TableCaption -> true
         // 只有独立成块的自然宽图片在此参与分配，普通行内图片由段落排版。
         CssDisplay.Inline, CssDisplay.InlineBlock -> replaced && width == null
         else -> false

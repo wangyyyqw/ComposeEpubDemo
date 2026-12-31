@@ -172,13 +172,13 @@ internal class TableCellContentBuilder(
         paragraphStyle: CssStyle,
     ) {
         // 弹性格内浮图交给局部分页器。图片直接充当弹性项时仍按普通图片测量。
-        val wrap = !blockAtRoot && !columnFlow && owner.style.display != CssDisplay.Flex
+        val wrap = !blockAtRoot && !columnFlow && owner.style.display != CssDisplay.Flex && owner.style.display != CssDisplay.Grid
         for (child in owner.children) {
             val first = paragraphs.size
             if (wrap && child is StyledElement && child.style.display != CssDisplay.None &&
                 child.style.float != CssFloat.None && child.isImage()
             ) flush() else visit(child, spanStyle, background, inlineDepth, box, paragraphStyle)
-            if (cellSource && owner.style.display == CssDisplay.Flex && child is StyledElement &&
+            if (cellSource && (owner.style.display == CssDisplay.Flex || owner.style.display == CssDisplay.Grid) && child is StyledElement &&
                 child.style.display == CssDisplay.Block && paragraphs.size > first
             ) paragraphs[first] = paragraphs[first].copy(flexChild = child)
         }
@@ -314,7 +314,7 @@ internal class TableCellContentBuilder(
             }
         }
         // 初测仍收集格内原文与固有宽度。外表列宽确定后再用实际净宽排内表和弹性栏。
-        if (cellSource && (style.display == CssDisplay.Table || style.display == CssDisplay.Flex)) {
+        if (cellSource && (style.display == CssDisplay.Table || style.display == CssDisplay.Flex || style.display == CssDisplay.Grid)) {
             paragraphs[first] = paragraphs[first].copy(innerContainer = node, innerParagraphs = paragraphs.size - first)
         }
         // 相邻内格之间不在章节锚点串中插入段落分隔。

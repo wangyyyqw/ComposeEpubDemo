@@ -231,6 +231,7 @@ final enum class dev.composeepub.demo.css/CssDirection : kotlin/Enum<dev.compose
 final enum class dev.composeepub.demo.css/CssDisplay : kotlin/Enum<dev.composeepub.demo.css/CssDisplay> { // dev.composeepub.demo.css/CssDisplay|null[0]
     enum entry Block // dev.composeepub.demo.css/CssDisplay.Block|null[0]
     enum entry Flex // dev.composeepub.demo.css/CssDisplay.Flex|null[0]
+    enum entry Grid // dev.composeepub.demo.css/CssDisplay.Grid|null[0]
     enum entry Inline // dev.composeepub.demo.css/CssDisplay.Inline|null[0]
     enum entry InlineBlock // dev.composeepub.demo.css/CssDisplay.InlineBlock|null[0]
     enum entry ListItem // dev.composeepub.demo.css/CssDisplay.ListItem|null[0]

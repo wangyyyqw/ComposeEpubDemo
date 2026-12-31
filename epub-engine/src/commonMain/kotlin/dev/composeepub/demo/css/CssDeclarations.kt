@@ -127,7 +127,7 @@ private val PROPERTIES = CssProperty.entries.associateBy { property ->
     "-webkit-text-fill-color" to WebkitTextFillColor,
     "-webkit-backdrop-filter" to WebkitBackdropFilter,
     "-duokan-bleed" to DuokanBleed, "qrbleed" to DuokanBleed,
-    "font-variant" to FontVariantCaps,
+    "font-variant" to FontVariantCaps, "grid-column-gap" to ColumnGap, "grid-row-gap" to RowGap,
 )
 
 private val GLOBAL_KEYWORDS = mapOf(
@@ -299,6 +299,25 @@ private fun expandPlainDeclaration(
         return radiusProperties.zip(values) { property, radius -> CssDeclaration(property, radius, important) }
     }
     expandBorderDeclaration(name, lower, important, keyword)?.let { return it }
+    if (name == "grid-column" || name == "grid-row" || name == "grid-area") {
+        return gridPlacement(name, value, important, keyword)
+    }
+    if (name == "grid" || name == "grid-template") {
+        return gridShorthand(name, value, important, keyword)
+    }
+    if (name == "place-self" || name == "place-items" || name == "place-content") {
+        val keys = when (name) {
+            "place-items" -> listOf(AlignItems, JustifyItems)
+            "place-self" -> listOf(AlignSelf, JustifySelf)
+            else -> listOf(AlignContent, JustifyContent)
+        }
+        val words = lower.cssWords()
+        if (words.size !in 1..2) return emptyList()
+        return keys.mapIndexed { index, property ->
+            val part = words.getOrElse(index) { words.first() }
+            CssDeclaration(property, keyword ?: parseLonghand(property, part, part) ?: return emptyList(), important)
+        }
+    }
     if (name == "flex") {
         if (keyword != null) return listOf(FlexGrow, FlexShrink, FlexBasis).map { CssDeclaration(it, keyword, important) }
         val (grow, shrink, basis) = cssFlexShorthand(value) ?: return emptyList()
@@ -328,7 +347,7 @@ private fun expandPlainDeclaration(
             CssDeclaration(FlexWrap, wrap ?: CssFlexWrap.NoWrap, important),
         )
     }
-    if (name == "gap") {
+    if (name == "gap" || name == "grid-gap") {
         if (keyword != null) return listOf(RowGap, ColumnGap).map { CssDeclaration(it, keyword, important) }
         val values = parseBox(listOf(RowGap, ColumnGap), lower) ?: return emptyList()
         return listOf(
@@ -464,14 +483,18 @@ private fun parseLonghand(
     InitialLetter -> cssInitialLetter(lower)
     FlexDirection -> cssFlexDirection(lower)
     FlexWrap -> cssFlexWrap(lower)
-    JustifyContent -> cssJustifyContent(lower)
-    AlignItems -> cssAlignItems(lower)
-    AlignSelf -> if (lower == "auto") CssKeyword.Auto else cssAlignItems(lower)
+    JustifyContent -> cssJustifyContent(lower) ?: cssAlignContent(lower)
+    GridTemplateAreas -> cssGridAreas(value)
+    GridTemplateColumns, GridTemplateRows -> cssGridTemplate(lower)
+    GridAutoColumns, GridAutoRows -> cssGridTemplate(lower, implicit = true)
+    GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd -> cssGridLine(value)
+    GridAutoFlow -> cssGridFlow(lower)
+    JustifyItems, AlignItems -> cssAlignItems(lower)
+    JustifySelf, AlignSelf -> if (lower == "auto") CssKeyword.Auto else cssAlignItems(lower)
     AlignContent -> cssAlignContent(lower)
     FlexGrow, FlexShrink -> cssFlexFactor(lower)
     FlexBasis -> cssFlexBasis(lower)
-    RowGap -> parseSpacing(lower)
-    ColumnGap -> parseBoxLength(property, lower)?.takeUnless { it is CssMeasure && it.unit == CssUnit.Percent }
+    RowGap, ColumnGap -> parseBoxLength(property, lower)
     ColumnCount -> cssColumnCount(lower) ?: if (lower == "auto") CssKeyword.Auto else null
     ColumnWidth -> cssColumnWidth(lower) ?: if (lower == "auto") CssKeyword.Auto else null
     BoxShadow -> cssBoxShadow(lower)

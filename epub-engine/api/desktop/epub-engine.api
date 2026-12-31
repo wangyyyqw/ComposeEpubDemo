@@ -464,6 +464,7 @@ public final class dev/composeepub/demo/css/CssDirection : java/lang/Enum {
 public final class dev/composeepub/demo/css/CssDisplay : java/lang/Enum {
 	public static final field Block Ldev/composeepub/demo/css/CssDisplay;
 	public static final field Flex Ldev/composeepub/demo/css/CssDisplay;
+	public static final field Grid Ldev/composeepub/demo/css/CssDisplay;
 	public static final field Inline Ldev/composeepub/demo/css/CssDisplay;
 	public static final field InlineBlock Ldev/composeepub/demo/css/CssDisplay;
 	public static final field ListItem Ldev/composeepub/demo/css/CssDisplay;

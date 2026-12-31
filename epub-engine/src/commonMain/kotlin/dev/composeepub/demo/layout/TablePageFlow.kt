@@ -2,6 +2,12 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dev.composeepub.demo.css.CssDisplay
+
+// 网格行距只属于同页相邻行。分页点使用前一组的底，续页原点使用下一组的顶。
+private fun MeasuredTable.groupBottom(end: Int): Float =
+    if (element.style.display == CssDisplay.Grid && end < rows.size) rows[end - 1].let { it.top + it.height }
+    else rowYs[end]
 
 internal class TablePiece(
     val table: MeasuredTable,
@@ -12,7 +18,7 @@ internal class TablePiece(
 ) {
     val topCaption = table.caption?.takeUnless { it.bottom }?.flowHeight ?: 0f
     val bottomCaption = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
-    val height = topCaption + headerOffset + (table.rowYs[endRow] - table.rowYs[startRow]) + bottomCaption
+    val height = topCaption + headerOffset + (table.groupBottom(endRow) - table.rowYs[startRow]) + bottomCaption
 }
 
 /** 行界用于选择格子，表内纵坐标允许停在行内。所有游标只属于本次试排。 */
@@ -34,7 +40,7 @@ internal class TablePageFlow(
     } ?: 0
     private val topCaption = table.caption?.takeUnless { it.bottom }?.flowHeight ?: 0f
     private val bottomCaption = table.caption?.takeIf { it.bottom }?.flowHeight ?: 0f
-    private val split = table.cells.none { it.nestedFlex != null } && table.cells.any {
+    private val split = table.element.style.display != CssDisplay.Grid && table.cells.none { it.nestedFlex != null } && table.cells.any {
         it.nested.isNotEmpty() || it.rowspan > 1 && it.lines.any { line -> line.line.sourceRuns.isNotEmpty() } ||
             it.lines.size > 1 && it.rect.height >= minOf(height, table.width) / 2
     }
@@ -59,7 +65,8 @@ internal class TablePageFlow(
         for (candidate in first..last) {
             checkCancellation()
             if (candidate > row + 1 && table.rows[candidate - 1].continuation) break
-            val size = overhead + (rows[candidate] - top) + if (candidate == last) bottomCaption else 0f
+            val bottom = if (table.element.style.display == CssDisplay.Grid) table.groupBottom(candidate) else rows[candidate]
+            val size = overhead + (bottom - top) + if (candidate == last) bottomCaption else 0f
             if (size + (if (candidate == last) tail(size) else 0f) > available) break
             end = candidate
         }

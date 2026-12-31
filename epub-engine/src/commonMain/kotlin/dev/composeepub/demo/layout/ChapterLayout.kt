@@ -567,13 +567,13 @@ private class ChapterFlow(
         val box = BlockBox(node, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {
-            CssDisplay.Table, CssDisplay.Flex -> null
+            CssDisplay.Table, CssDisplay.Flex, CssDisplay.Grid -> null
             else -> multicols.measure(node, box.content, prepared.offset)
         }
         val verticalText = node.isCenteredVerticalText()
         val table = if (gallery || verticalText) null else when (style.display) {
             CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
-            CssDisplay.Flex -> {
+            CssDisplay.Flex, CssDisplay.Grid -> {
                 val flex = if (box.style === style) node else node.copy(style = box.style)
                 flexes.measure(flex, box.content, prepared.offset, parent.width)
             }
@@ -1007,7 +1007,7 @@ private class ChapterFlow(
 
     private suspend fun nestedContent(node: StyledElement, box: FlowBox, offset: Int, insets: BoxInsets?): Boolean {
         val emit: suspend () -> Unit = when {
-            node.style.display == CssDisplay.Flex -> {
+            node.style.display == CssDisplay.Flex || node.style.display == CssDisplay.Grid -> {
                 val table = flexes.measure(node, box, offset) ?: return false
                 suspend { prepared.table(table, box) }
             }

@@ -143,7 +143,7 @@ internal class MulticolLayout(
             if (child.source != StyledElementSource.Document && child.style.display != CssDisplay.Inline) return true
             if (child.style.float != CssFloat.None) return true
             if (child.style.writingMode != CssWritingMode.HorizontalTb) return true
-            if (child.style.display == CssDisplay.Table || child.style.display == CssDisplay.Flex) return true
+            if (child.style.display == CssDisplay.Table || child.style.display == CssDisplay.Flex || child.style.display == CssDisplay.Grid) return true
             if (child.isImage() && child.style.display == CssDisplay.Block) return true
             if (child.tag == "hr") return true
             if ((child.style.columnCount ?: 0) >= 2 || child.style.columnWidth != null) return true

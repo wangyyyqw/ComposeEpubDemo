@@ -19,6 +19,8 @@ internal enum class CssProperty(val inherited: Boolean = false) {
     BoxShadow, TextShadow(true), OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, AlignContent,
     FlexGrow, FlexShrink, FlexBasis, RowGap, ColumnGap,
+    GridTemplateColumns, GridTemplateRows, GridTemplateAreas, GridAutoColumns, GridAutoRows, GridAutoFlow,
+    GridColumnStart, GridColumnEnd, GridRowStart, GridRowEnd, JustifyItems, JustifySelf,
     ColumnCount, ColumnWidth, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
     VerticalAlign, TextDecorationLine, TextDecorationStyle, TextDecorationColor, TextDecorationThickness,
     TextOrientation(true), TextCombineUpright(true), RubyPosition(true), RubyAlign(true),
@@ -1192,6 +1194,7 @@ internal fun cssDisplay(value: String): Any? = when (value.cssWords().joinToStri
     "inline-block", "inline flow-root" -> CssDisplay.InlineBlock
     "list-item", "block list-item", "list-item block" -> CssDisplay.ListItem
     "table", "block table", "inline-table" -> CssDisplay.Table
+    "grid", "block grid" -> CssDisplay.Grid
     "flex", "block flex" -> CssDisplay.Flex
     "inline-flex", "inline flex" -> CssInlineFlex
     "table-row-group" -> CssDisplay.TableRowGroup

@@ -235,7 +235,7 @@ internal fun superscriptShift(parentFontSize: Float): Float = -(parentFontSize /
 
 enum class CssDisplay {
     Inline, Block, None, InlineBlock, ListItem, Table, Flex,
-    TableRowGroup, TableHeaderGroup, TableFooterGroup, TableRow, TableCell, TableCaption,
+    TableRowGroup, TableHeaderGroup, TableFooterGroup, TableRow, TableCell, TableCaption, Grid,
 }
 
 enum class CssTextAlign { Start, End, Left, Right, Center, Justify }

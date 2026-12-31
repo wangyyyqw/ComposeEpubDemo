@@ -25,6 +25,7 @@ import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledNode
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.alignSelf
+import dev.composeepub.demo.css.grid
 import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.isPercentBased
 import dev.composeepub.demo.css.overflow
@@ -56,7 +57,9 @@ internal class FlexLayout(
         val items = measureItems(flow, box, startOffset, source?.let { InlineItems(it) })
         items.forEach { it.needsPages = it.element.needsNestedLayout() }
         val nested = items.any { it.needsPages }
-        val table = when (style.flexDirection) {
+        val table = if (style.display == CssDisplay.Grid) {
+            measureGrid(flow, box, items) { item, width -> if (nested) prepareNested(item, width) }
+        } else when (style.flexDirection) {
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(flow, box, items, containingWidth) { item, width ->
                 if (nested) prepareNested(item, width)
             }
@@ -97,6 +100,7 @@ internal class FlexLayout(
             val intrinsic = parts.maxOf { it.flexContentWidth() }
             FlexItem(content, intrinsic, BoxInsets(child.style, box.width), box, child.style)
         }
+        if (element.style.display == CssDisplay.Grid) return measureGrid(element, box, items) { _, _ -> }
         return when (element.style.flexDirection) {
             CssFlexDirection.Row, CssFlexDirection.RowReverse -> measureRow(element, box, items, containingWidth) { _, _ -> }
             CssFlexDirection.Column -> measureColumn(element, box, items, containingWidth) { _, _ -> }
@@ -266,6 +270,42 @@ internal class FlexLayout(
         }
     } ?: 0f
 
+    /** 网格复用格内图文测量与命中，轨道和分页组独立于弹性分配。 */
+    private inline fun measureGrid(
+        element: StyledElement, box: FlowBox, items: List<FlexItem>, prepare: (FlexItem, Float) -> Unit,
+    ): MeasuredTable? {
+        if (items.isEmpty() || element.style.grid == null) return null
+        val layout = GridLayout(element.style, box)
+        if (!layout.place(items, checkCancellation)) return null
+        val fitted = items.mapIndexed { index, item -> layout.fit(item, index) }
+        val widths = fitted.map { layout.width(it) }
+        val heights = fitted.mapIndexed { index, item ->
+            checkCancellation()
+            val width = widths[index]
+            if (width <= 0f && item.content.paragraphs.isNotEmpty()) return null
+            prepare(item, width)
+            if (item.nestedUnsupported || item.pages.size > 1) return null
+            measureOuterHeight(item, width)
+        }
+        layout.measureRows(heights)
+        val groups = layout.groups()
+        if (groups.any { it.height > viewportHeight - box.pageInsets + .01f }) return null
+        var row = 0
+        val cells = fitted.mapIndexed { index, item ->
+            val band = layout.band(index)
+            // 格位裁剪会丢失换行后的文字，交给普通块流重新分页。
+            if (heights[index] > band.height + .01f && item.content.paragraphs.isNotEmpty()) return null
+            while (row < groups.lastIndex && groups[row + 1].top <= band.top) row++
+            val width = widths[index]
+            val rect = rowRect(item, band, layout.left(item, index, width), width)
+            measuredCell(item, rect, row, index, width)
+        }
+        val height = maxOf(groups.last().top + groups.last().height, box.definiteHeight ?: 0f)
+        val painted = element.forFlexCells()
+        return MeasuredTable(painted, box.width, height, listOf(0f), groups.map { it.top } + height,
+            groups.map { it.height }, groups, cells, null, 0, 0f, items.first().content.startOffset, items.last().content.endOffset)
+    }
+
     private inline fun measureRow(
         element: StyledElement, box: FlowBox, items: List<FlexItem>, containingWidth: Float,
         prepare: (FlexItem, Float) -> Unit,
@@ -301,7 +341,8 @@ internal class FlexLayout(
     }
 
     private fun StyledElement.forFlexCells() = copy(style = style.copy(
-        display = CssDisplay.Flex, backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets(),
+        display = if (style.display == CssDisplay.Grid) CssDisplay.Grid else CssDisplay.Flex,
+        backgroundColor = null, backgroundGradient = null, border = CssBorders(), margin = CssInsets(),
     ))
 
     /** 同行基线两侧分别取最大外沿距离，避免上方大字和下方留白相互挤压。 */
@@ -682,7 +723,7 @@ internal class FlexLayout(
 
     private fun StyledElement.needsNestedLayout(): Boolean {
         checkCancellation()
-        if (style.display == CssDisplay.Flex) return true
+        if (style.display == CssDisplay.Flex || style.display == CssDisplay.Grid) return true
         if (style.display == CssDisplay.Block && source != StyledElementSource.Document && !isImage()) return true
         // 子块的背景和边框需要完整盒子，按文字行测量会把背景拆成逐行色块。
         return children.any { child ->
@@ -862,7 +903,7 @@ private fun FlexItem.continuedCell(
 
 internal class NestedFlex(val page: ReaderPage, val origin: Offset)
 
-private data class FlexItem(
+internal data class FlexItem(
     val content: TableCellContent,
     val maxWidth: Float,
     val inset: BoxInsets,

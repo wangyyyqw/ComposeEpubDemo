@@ -60,7 +60,7 @@ internal class NestedTableLayout(
         val available = style.resolveBoxWidth(width).coerceAtMost(width)
         if (available <= 0f) return false
         val box = FlowBox(0f, available, height, false, readerPaintBackground(background, style.backgroundColor))
-        val table = if (style.display == CssDisplay.Flex) {
+        val table = if (style.display == CssDisplay.Flex || style.display == CssDisplay.Grid) {
             FlexLayout(paragraphs, images, checkCancellation, height.toInt())
                 .measureCell(node, box, blocks, limit, width) ?: return false
         } else TableLayout(paragraphs, images, checkCancellation, height.toInt())

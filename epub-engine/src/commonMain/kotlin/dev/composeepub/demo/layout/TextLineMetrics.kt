@@ -72,7 +72,7 @@ internal fun CssStyle.allowsTextEdgeTrim(ignoreBackground: Boolean = false): Boo
     writingMode == CssWritingMode.HorizontalTb && height == null &&
         (ignoreBackground || (backgroundColor?.shr(24) ?: 0u) == 0u) &&
         padding.top.value == 0f && padding.bottom.value == 0f &&
-        display != CssDisplay.ListItem && display != CssDisplay.Table && display != CssDisplay.Flex
+        display != CssDisplay.ListItem && display != CssDisplay.Table && display != CssDisplay.Flex && display != CssDisplay.Grid
 
 /** 仅在本次章节构流内复用。键包含实际字串、跨度和字体，禁止用字号推测回退字体范围。 */
 internal class ChapterTextMetrics(val devicePixelRatio: Float = 1f, val projectRuns: Boolean = false) {

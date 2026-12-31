@@ -43,6 +43,7 @@ internal data class CssBoxProperties(
     val objectPosition: CssObjectPosition? = null,
     val alignSelf: CssAlignItems? = null,
     val preserveOpeningMargin: Boolean = false,
+    val grid: CssGrid? = null,
 )
 
 internal data class CssDecorationProperties(
