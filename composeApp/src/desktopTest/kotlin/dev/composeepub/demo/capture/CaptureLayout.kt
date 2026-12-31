@@ -56,7 +56,13 @@ internal fun captureChapter(
 private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterCfiIndex,
     styles: CaptureStyles): CaptureJson {
     val images = page.captureImages().mapKeys { it.key.resourceRef() }
-    val lines = capturePaintedLines(page)
+    val original = capturePaintedLines(page)
+    val lines = original.map { it.captureHostLine(cfi) }
+    // 页边界来自宿主行时跳过纯盒行，独立图片等其他来源保留原锚点。
+    val start = if (page.firstCfi != null && page.firstCfi == original.firstNotNullOfOrNull { it.firstCfi })
+        lines.firstNotNullOfOrNull { it.firstCfi } else page.firstCfi
+    val end = if (page.endCfi != null && page.endCfi == original.lastOrNull { it.endCfi != null }?.endCfi)
+        lines.lastOrNull { it.endCfi != null }?.endCfi else page.endCfi
     val painted = prepareReaderPagePaint(page, capturePalette)
     val objects = captureObjects(page, lines, cfi, styles, painted)
     // 按最终绘制顺序关联同页对象，同文注音和非文字对象都不会干扰索引。
@@ -65,8 +71,8 @@ private fun capturePage(page: ReaderPage, index: Int, png: String, cfi: ChapterC
     }
     return mapOf(
         "index" to index,
-        "startCfi" to page.firstCfi,
-        "endCfi" to page.endCfi,
+        "startCfi" to start,
+        "endCfi" to end,
         "sourceRange" to listOf(page.firstOffset, page.endOffset),
         "lines" to lines.map { captureLine(it, styles, painted) },
         "objects" to objects.map { it.fields },
@@ -194,6 +200,22 @@ private fun captureRuby(ruby: ReaderRuby, line: ReaderLine, cfi: ChapterCfiIndex
                 "style" to rawSpan(span.item, layout.layoutInput.style.fontSize.value))
         },
     )
+}
+
+/** 对照数据的行锚点只描述宿主原文，盒内 CFI 单独随对象导出。阅读器仍使用原行定位。 */
+private fun ReaderLine.captureHostLine(cfi: ChapterCfiIndex): ReaderLine {
+    if (sourceMarkers.none { it.kind == ReaderSourceMarkerKind.InlineBox }) return this
+    val first = sourceRuns.firstOrNull()
+    val last = sourceRuns.lastOrNull()
+    val images = sourceMarkers.filter { it.kind == ReaderSourceMarkerKind.Image && it.domPath != null }
+    val start = images.firstOrNull()?.takeIf { first == null || it.layoutOffset < first.layoutStart }
+        ?.domPath?.let { cfi.pointAt(it) } ?: first?.let { cfi.pointAt(it.domPath, it.domStart) }
+    val end = images.lastOrNull()?.takeIf { last == null || it.layoutOffset >= last.layoutEnd }
+        ?.domPath?.let { cfi.pointAt(it) } ?: last?.let { run ->
+            val alias = run.aliases.lastOrNull { it.layoutOffset == run.layoutEnd - 1 }
+            if (alias == null) cfi.pointAt(run.domPath, run.domEnd) else cfi.pointAt(alias.domPath, alias.domEnd)
+        }
+    return copy(firstCfi = start, endCfi = end)
 }
 
 private fun captureLine(line: ReaderLine, styles: CaptureStyles, painted: ReaderPagePaint): CaptureJson {

@@ -148,6 +148,46 @@ class CaptureStylesTest {
     }
 
     @Test
+    fun 长盒独占宿主行时采集分离行页锚点并保留阅读定位() {
+        val css = ".wide{display:inline-block;width:320px}"
+        val box = "<span class='wide'>甲乙</span>"
+        render("<p>$box</p>", css, "甲乙") { data, pages ->
+            val page = pages.single()
+            val record = data.records("pages").single()
+            val line = record.records("lines").single()
+            assertEquals("", line["displayText"])
+            for (key in listOf("startCfi", "endCfi")) {
+                assertNull(line[key])
+                assertNull(record[key])
+            }
+            val anchor = assertNotNull(page.inlineBoxes.single().contentCfi)
+            assertEquals(anchor, record.records("objects").single()["cfi"])
+            assertEquals(anchor, page.firstCfi)
+            assertEquals(page.tableLines.single().endCfi, page.endCfi)
+        }
+        render("<p>${box}正文$box</p>", css, "甲乙正文甲乙") { data, pages ->
+            val record = data.records("pages").single()
+            val text = pages.single().lines[1]
+            assertEquals(listOf("", "正文", ""), record.records("lines").map { it["displayText"] })
+            assertEquals(text.firstCfi, record["startCfi"])
+            assertEquals(text.endCfi, record["endCfi"])
+        }
+    }
+
+    @Test
+    fun 行尾长盒不替代宿主文字的结束锚点() {
+        render("<p>前<span>甲乙</span></p>", "span{display:inline-block;width:280px}", "前甲乙") { data, pages ->
+            val page = pages.single()
+            val record = data.records("pages").single()
+            val line = record.records("lines").single()
+            assertEquals("前", line["displayText"])
+            assertEquals(page.firstCfi?.replaceAfterLast(":", "1)"), line["endCfi"])
+            assertEquals(line["endCfi"], record["endCfi"])
+            assertEquals(page.tableLines.single().endCfi, page.lines.single().endCfi)
+        }
+    }
+
+    @Test
     fun `空行内盒保留元素命中且采集不伪造文字锚点`() {
         render("<p>前<span id='mark'></span>后</p>",
             "body{margin:0 8px} #mark{display:inline-block;width:19px;height:19px;margin:0 4px;color:red}", "前后") { data, pages ->
