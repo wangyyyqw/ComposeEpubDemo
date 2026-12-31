@@ -380,6 +380,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 163 | 夜渡与泊位 · [CSS](tools/epub_styles/163-夜渡与泊位.css) · [HTML](tools/epub_styles/163-夜渡与泊位.html) | 交叉轴从右到左，观察反向主轴上的边框和对齐位置。 |
 | 164 | 夜渡与帆影 · [CSS](tools/epub_styles/164-夜渡与帆影.css) · [HTML](tools/epub_styles/164-夜渡与帆影.html) | 在反向纵列中放入图文混排，检查星标、文字和锚点。 |
 | 165 | 夜渡与长航 · [CSS](tools/epub_styles/165-夜渡与长航.css) · [HTML](tools/epub_styles/165-夜渡与长航.html) | 用十七站长卷检查超页反向纵列保留原文顺序和连续分页。 |
+| 166 | 层岩与下缘 · [CSS](tools/epub_styles/166-层岩与下缘.css) · [HTML](tools/epub_styles/166-层岩与下缘.html) | 反向换行从底部开始，检查原文顺序与视觉层次能否分别保留。 |
+| 167 | 层岩与上缘 · [CSS](tools/epub_styles/167-层岩与上缘.css) · [HTML](tools/epub_styles/167-层岩与上缘.html) | 反向换行靠上排列，同时检查每行横向末端对齐。 |
+| 168 | 层岩与双逆 · [CSS](tools/epub_styles/168-层岩与双逆.css) · [HTML](tools/epub_styles/168-层岩与双逆.html) | 主轴与交叉轴同时反转，对照四个编号的摆放和原文次序。 |
+| 169 | 层岩与石纹 · [CSS](tools/epub_styles/169-层岩与石纹.css) · [HTML](tools/epub_styles/169-层岩与石纹.html) | 反向换行时按行均匀留白，检查第三块中的行内图锚点。 |
+| 170 | 层岩与断层 · [CSS](tools/epub_styles/170-层岩与断层.css) · [HTML](tools/epub_styles/170-层岩与断层.html) | 二十八块带编号的岩样超页后，从第一项起按原文逐页显示。 |
 
 ### 回归与对照采集
 
