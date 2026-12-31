@@ -475,6 +475,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 258 | 书衣与天头 · [CSS](tools/epub_styles/258-书衣与天头.css) · [HTML](tools/epub_styles/258-书衣与天头.html) | 满页标题改用内容盒，比较标题中心位移和正文起页位置。 |
 | 259 | 书衣与短序 · [CSS](tools/epub_styles/259-书衣与短序.css) · [HTML](tools/epub_styles/259-书衣与短序.html) | 默认续框的圆角书卡中，封面图占内容宽度一半并保持比例。 |
 | 260 | 书衣与长序 · [CSS](tools/epub_styles/260-书衣与长序.css) · [HTML](tools/epub_styles/260-书衣与长序.html) | 显式切片的书卡跨页，检查圆角、图像尺寸和正文连续性。 |
+| 261 | 浅塘与水尺 · [CSS](tools/epub_styles/261-浅塘与水尺.css) · [HTML](tools/epub_styles/261-浅塘与水尺.html) | 自动高度容器里的百分比图高按固有比例回退。 |
+| 262 | 浅塘与岸线 · [CSS](tools/epub_styles/262-浅塘与岸线.css) · [HTML](tools/epub_styles/262-浅塘与岸线.html) | 直接包含块定高，图片按百分比取确定的内容高。 |
+| 263 | 浅塘与倒影 · [CSS](tools/epub_styles/263-浅塘与倒影.css) · [HTML](tools/epub_styles/263-浅塘与倒影.html) | 祖先定高但中间层为自动高度，检查带百分比的混合算式。 |
+| 264 | 浅塘与芦苇 · [CSS](tools/epub_styles/264-浅塘与芦苇.css) · [HTML](tools/epub_styles/264-浅塘与芦苇.html) | 只有最小高度的容器中，行内图片的百分比最大高度不误用版心。 |
+| 265 | 浅塘与双塘 · [CSS](tools/epub_styles/265-浅塘与双塘.css) · [HTML](tools/epub_styles/265-浅塘与双塘.html) | 两层百分比连续求值与中间层自动高度并排对照，核对双图位置。 |
 
 ### 回归与对照采集
 

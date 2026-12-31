@@ -1,0 +1,8 @@
+html, body, h2, p, section, div { margin: 0; padding: 0; }
+body { color: #204556; font: 16px/1.5 serif; }
+section { width: 82%; margin: 10px auto; background: #e6ebdf; }
+h2 { font: 22px/34px serif; text-align: center; }
+img { display: block; margin: 0 auto; width: 88px; padding: 3px 8px 5px 4px; border: 3px solid #b74939; object-fit: contain; background: #285057; }
+p { text-indent: 0; width: 82%; margin: 0 auto; }
+div { height: 200px; }
+img { height: 40%; }
