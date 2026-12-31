@@ -1,0 +1,8 @@
+html, body, h2, p, figure { margin: 0; padding: 0; }
+body { color: #224153; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+figure { text-align: center; margin: 0 auto 12px; background: #f3eadb; width: 266px; }
+img { box-sizing: border-box; padding: 4px; border: 2px solid #32616c; background: #faf6ec; }
+p { width: 266px; margin: 0 auto; }
+img { display: block; width: 164px; aspect-ratio: 2; margin: 0 auto; }
+figure + figure img { box-sizing: content-box; }

@@ -395,6 +395,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 178 | 潮注与长符 · [CSS](tools/epub_styles/178-潮注与长符.css) · [HTML](tools/epub_styles/178-潮注与长符.html) | 让横图、竖图、近方形图使用同一注号占位，核查等比显示。 |
 | 179 | 潮注与笺表 · [CSS](tools/epub_styles/179-潮注与笺表.css) · [HTML](tools/epub_styles/179-潮注与笺表.html) | 比较表格与正文里固定字号文字和普通文字的图形注号。 |
 | 180 | 潮注与回链 · [CSS](tools/epub_styles/180-潮注与回链.css) · [HTML](tools/epub_styles/180-潮注与回链.html) | 组合 EPUB 注释回链、掌阅及 QQ 阅读图形注号，观察锚点和原文。 |
+| 181 | 海窗与定框 · [CSS](tools/epub_styles/181-海窗与定框.css) · [HTML](tools/epub_styles/181-海窗与定框.html) | 对照宽推高和高推宽，检查边框盒与内容框各自的尺寸和相邻边界。 |
+| 182 | 海窗与随形 · [CSS](tools/epub_styles/182-海窗与随形.css) · [HTML](tools/epub_styles/182-海窗与随形.html) | 上排使用原图比例，下排固定方框，观察行内图框和居中基线。 |
+| 183 | 海窗与折边 · [CSS](tools/epub_styles/183-海窗与折边.css) · [HTML](tools/epub_styles/183-海窗与折边.html) | 比较边框盒与内容盒中宽高比、内距和边框的实际占宽。 |
+| 184 | 海窗与半格 · [CSS](tools/epub_styles/184-海窗与半格.css) · [HTML](tools/epub_styles/184-海窗与半格.html) | 以 6.25px 外距核查块级图片和背景的亚像素边缘。 |
+| 185 | 海窗与内景 · [CSS](tools/epub_styles/185-海窗与内景.css) · [HTML](tools/epub_styles/185-海窗与内景.html) | 比较百分比宽度的圆角窗框内完整显示与靠右下裁剪。 |
 
 ### 回归与对照采集
 
