@@ -291,6 +291,10 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 074 | 浮动避让与居中长段 · [CSS](tools/epub_styles/074-浮动避让与居中长段.css) · [HTML](tools/epub_styles/074-浮动避让与居中长段.html) | 首个普通块的负上距与祖先折叠，左浮动图与右图一起上移，单图 div 不补段距。标题行越过浮动外框底部后按整行居中。阅读字号 20px、行高 1.6 时，两层 0.8em 的长段字号 12.8px、行高 20.48px，短句保留 15.36px 行高。 |
 | 075 | 多看全屏窄图与阅读状态栏 · [CSS](tools/epub_styles/075-多看全屏窄图与阅读状态栏.css) · [HTML](tools/epub_styles/075-多看全屏窄图与阅读状态栏.html) · [书脊](tools/epub_styles/075-多看全屏窄图与阅读状态栏.properties) | 《白之书》分卷 SVG 引用非主封面，书脊声明 `duokan-page-fullscreen`。样书复用 042 的 `art.png`，命中 `art~slim.png` 后铺满纸面，隐藏时间、电量和进度。窄图解码失败时沿用原图的显示与角标规则。 |
 | 076 | 负外边距与嵌套装饰 · [CSS](tools/epub_styles/076-负外边距与嵌套装饰.css) · [HTML](tools/epub_styles/076-负外边距与嵌套装饰.html) | 《白之书》「假面舞会」使用三边出血头图和 −84% 上下外边距。白色圆角卡片上移后，内层背景与 3px 点线框可随父盒进入版心外，四边点线完整，保留父盒的 overflow 裁剪。样书使用自制吊饰和回退字体。 |
+| 077 | 潮汐手记与响应式扉页 · [CSS](tools/epub_styles/077-潮汐手记与响应式扉页.css) · [HTML](tools/epub_styles/077-潮汐手记与响应式扉页.html) | 切换 320px 和 600px 版心，居中扉页宽度应为 288px 和 420px。标题随视口缩放，题签按扉页净宽计算。 |
+| 078 | 潮汐手记与观测网格 · [CSS](tools/epub_styles/078-潮汐手记与观测网格.css) · [HTML](tools/epub_styles/078-潮汐手记与观测网格.html) | 在 @supports 中嵌套媒体查询。版心小于 480px 时每行两站，达到 480px 时每行三站，首尾两条深色横幅各占整行。 |
+| 079 | 潮汐手记与潮位表 · [CSS](tools/epub_styles/079-潮汐手记与潮位表.css) · [HTML](tools/epub_styles/079-潮汐手记与潮位表.html) | 日期和水位列按视口宽度计算并限制上下界。检查跨行日期、末列余宽及通栏尾注。 |
+| 080 | 潮汐手记与跨页旁注 · [CSS](tools/epub_styles/080-潮汐手记与跨页旁注.css) · [HTML](tools/epub_styles/080-潮汐手记与跨页旁注.html) | 在媒体查询中检测浮动和 clamp()。正文沿右侧旁注绕排，越过旁注后恢复整行。放大阅读字号跨页检查四段编号和引语。 |
 
 ### 回归与对照采集
 

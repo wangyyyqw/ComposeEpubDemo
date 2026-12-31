@@ -1,0 +1,16 @@
+html, body { margin: 0; padding: 0; }
+body { color: #193f49; font-size: 16px; }
+h2 { margin: 12px 0; font-size: 24px; line-height: 32px; }
+.log { counter-reset: entry; }
+p { counter-increment: entry; line-height: 1.65; text-indent: 0; margin: 0 0 8px; }
+p::before { content: counter(entry, decimal-leading-zero) "　"; color: #ae4c24; font-weight: bold; }
+.note { background: #e0ede6; padding: 8px; margin-bottom: 8px; font-size: 14px; line-height: 22px; }
+@media (min-width: 300px) {
+  @supports (float: right) and (width: clamp(6em, 28%, 10em)) {
+    .note { float: right; width: clamp(6em, 28%, 10em); margin-left: 12px; }
+  }
+}
+blockquote {
+  margin: 12px 0; padding: 8px 12px; border-left: 4px solid #ae4c24;
+  background: #f9f5e9; line-height: 1.6; break-inside: avoid;
+}

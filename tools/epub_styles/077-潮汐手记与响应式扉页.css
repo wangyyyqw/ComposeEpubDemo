@@ -1,0 +1,21 @@
+html, body, h1, p { margin: 0; padding: 0; }
+body { font-size: 16px; color: #193f49; }
+.cover {
+  --inset: clamp(12px, 5vw, 24px);
+  width: min(420px, 100% - 2 * var(--inset));
+  box-sizing: border-box;
+  margin: 16px auto;
+  padding: 24px var(--inset);
+  border: 2px solid #276562;
+  background: linear-gradient(160deg, #f9f4df, #c8e4de);
+  text-align: center;
+}
+.issue { font-size: 13px; line-height: 18px; letter-spacing: 2px; }
+h1 { margin: 16px 0; font-size: clamp(28px, 8vw + 4px, 44px); line-height: 1.25; }
+.rule { width: max(64px, 25%); height: 3px; margin: 0 auto 16px; background: #be542a; }
+p { text-indent: 0; font-size: 15px; line-height: 24px; }
+.stamp {
+  width: calc(min(60%, 180px) - 8px);
+  margin: 22px auto 0; padding: 5px 0; font-size: 13px; line-height: 18px;
+  border: 1px solid #276562; border-radius: 16px;
+}
