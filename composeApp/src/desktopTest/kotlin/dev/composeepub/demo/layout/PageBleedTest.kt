@@ -368,6 +368,30 @@ class PageBleedTest {
     }
 
     @Test
+    fun 路径图标继承镂空与透明度且局部描边随路径变换() {
+        val html = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"
+                fill-rule="evenodd" fill-opacity="50%" style="fill:blue">
+            <path fill="green" style="fill:red" d="M0 0H60V60H0Z M20 20H40V40H20Z"/>
+            <path fill="none" d="M10 30H40" stroke="currentColor" stroke-width="10"
+                stroke-linecap="round" transform="translate(60 0)"/>
+            </svg><p>釉色</p>"""
+        val page = pages(html, "svg{display:block;width:120px;height:60px;color:blue}").single()
+        val rect = page.images.single().contentRect.translate(-paper.topLeft)
+        val x = rect.left.toInt()
+        val y = rect.top.toInt()
+        pixels(page) { color ->
+            val pink = color(x + 10, y + 10)
+            assertEquals(1f, pink.red, .01f)
+            assertEquals(.5f, pink.green, .01f)
+            assertEquals(.5f, pink.blue, .01f)
+            assertEquals(Color.White, color(x + 30, y + 30))
+            assertEquals(Color.Blue, color(x + 67, y + 30))
+            assertEquals(Color.Blue, color(x + 85, y + 30))
+            assertEquals(Color.White, color(x + 85, y + 38))
+        }
+    }
+
+    @Test
     fun 来源行内的路径图标按视框绘制并保留间距() {
         val html = """<div><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
             <path d="M18,2H6A2,2 0 0,0 4,4V20H20V4Z M18,12H6V8H18V12Z" fill="#7d7d7d"/>

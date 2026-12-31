@@ -35,7 +35,7 @@ internal fun StyledElement.isInlineNoteImage(): Boolean {
 private val fallbackNoteIcon by lazy {
     val bubble = PathParser().parsePathString("M1 1H19V15H9L4 19V15H1Z").toPath()
     val lines = PathParser().parsePathString("M4 5H16V7H4ZM4 9H13V11H4Z").toPath()
-    SvgPathIcon(Rect(0f, 0f, 20f, 20f), listOf(bubble to Color(0xFF487CA5), lines to Color.White))
+    SvgPathIcon(Rect(0f, 0f, 20f, 20f), listOf(SvgShape(bubble, Color(0xFF487CA5)), SvgShape(lines, Color.White)))
 }
 
 internal class ChapterImages(

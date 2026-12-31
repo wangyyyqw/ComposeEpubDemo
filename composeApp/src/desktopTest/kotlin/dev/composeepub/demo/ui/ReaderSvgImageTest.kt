@@ -70,6 +70,20 @@ class ReaderSvgImageTest {
     }
 
     @Test
+    fun 组变换和局部矩阵叠加时描边与百分比透明度保留() {
+        val bytes = svg("width='80' height='40'", """
+            <g transform="translate(10 0)" fill="red" fill-opacity="50%">
+              <path transform="matrix(1 0 0 1 40 0)" d="M0 0H20V40H0Z"/>
+              <path transform="rotate(90 20 20)" d="M10 20H30" stroke="blue" stroke-width="6"/>
+            </g>""")
+        val pixels = assertNotNull(planSvgImage(bytes, null, false)?.decode(bytes)).toPixelMap()
+        assertEquals(.5f, pixels[60, 20].alpha, .01f)
+        assertEquals(Color.Blue, pixels[30, 12])
+        assertEquals(Color.Transparent, pixels[22, 20])
+        assertEquals(Color.Transparent, pixels[10, 30])
+    }
+
+    @Test
     fun 包内和内嵌矢量图共用受管采样并保留命中() = runBlocking {
         val uri = "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(picture)
         val body = "<p>前</p><img src='shape.svg' width='20'/><img src='$uri' width='20'/><p>后</p>"

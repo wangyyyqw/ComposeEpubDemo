@@ -2,22 +2,18 @@ package dev.composeepub.demo.ui
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Canvas
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.vector.PathParser
 import com.fleeksoft.ksoup.nodes.Element
-import dev.composeepub.demo.css.CssKeyword
-import dev.composeepub.demo.css.cssColor
-import dev.composeepub.demo.css.cssSplit
 import dev.composeepub.demo.epub.localName
 import dev.composeepub.demo.epub.readSvgDocument
 import dev.composeepub.demo.epub.readSvgHeader
 import dev.composeepub.demo.epub.svgLength
 import dev.composeepub.demo.layout.fitSvg
+import dev.composeepub.demo.layout.svgShape
+import dev.composeepub.demo.layout.svgStyle
+import dev.composeepub.demo.layout.svgTransform
 
 /** 与位图共用尺寸报价和像素预留。只在实际解码时解析图元并创建目标位图。 */
 internal fun planSvgImage(bytes: ByteArray, width: Int?, nativeSampling: Boolean): ReaderImageDecodePlan? {
@@ -41,9 +37,6 @@ internal fun planSvgImage(bytes: ByteArray, width: Int?, nativeSampling: Boolean
     }
 }
 
-private val svgProperties = listOf("fill", "color", "fill-rule", "fill-opacity", "stroke", "stroke-width",
-    "stroke-opacity", "display", "visibility", "opacity")
-private val transformPattern = Regex("""(translate|scale|rotate)\s*\(([^()]*)\)""")
 private val separators = Regex("""[\s,]+""")
 
 /** 只解释本地静态图元。不执行脚本、不取外部资源，不能呈现的复合图交给缺图降级。 */
@@ -54,16 +47,15 @@ private class SvgRenderer(private val canvas: Canvas, private val box: Rect) {
     fun render(node: Element, parent: Map<String, String>): Boolean {
         val tag = node.localName()
         if (tag == "title" || tag == "desc" || tag == "metadata" || tag == "defs") return true
-        val style = parent.toMutableMap()
-        for (key in svgProperties) if (node.hasAttr(key)) style[key] = node.attr(key).trim()
-        for (entry in node.attr("style").cssSplit(";")) {
-            val key = entry.substringBefore(':').trim()
-            if (key in svgProperties) style[key] = entry.substringAfter(':').trim()
-        }
+        val style = svgStyle(parent) { node.attr(it) }
         if (style["display"] == "none" || style["visibility"] == "hidden") return true
         if (node.hasAttr("clip-path") || node.hasAttr("mask") || node.hasAttr("filter")) return false
+        val transform = node.attr("transform").trim().takeIf { it.isNotEmpty() }?.let {
+            svgTransform(it) ?: return false
+        }
         canvas.save()
-        val supported = transform(node.attr("transform").trim()) && when (tag) {
+        if (transform != null) canvas.concat(transform)
+        val supported = when (tag) {
             "svg", "g" -> node.children().all { render(it, style) }
             else -> shape(node, tag, style)
         }
@@ -71,57 +63,11 @@ private class SvgRenderer(private val canvas: Canvas, private val box: Rect) {
         return supported
     }
 
-    private fun transform(value: String): Boolean {
-        var at = 0
-        for (match in transformPattern.findAll(value)) {
-            if (value.substring(at, match.range.first).trim(' ', ',').isNotEmpty()) return false
-            val args = match.groupValues[2].trim().split(separators)
-                .map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return false }
-            val x = args.first()
-            when (match.groupValues[1]) {
-                "translate" -> if (args.size <= 2) canvas.translate(x, args.getOrElse(1) { 0f }) else return false
-                "scale" -> if (args.size <= 2) canvas.scale(x, args.getOrElse(1) { x }) else return false
-                "rotate" -> when (args.size) {
-                    1 -> canvas.rotate(x)
-                    3 -> {
-                        canvas.translate(args[1], args[2])
-                        canvas.rotate(x)
-                        canvas.translate(-args[1], -args[2])
-                    }
-                    else -> return false
-                }
-            }
-            at = match.range.last + 1
-        }
-        return at == value.length
-    }
-
     private fun shape(node: Element, tag: String, style: Map<String, String>): Boolean {
         val path = path(node, tag) ?: return false
         if (path.isEmpty) return false
-        if (style["fill-rule"] == "evenodd") path.fillType = PathFillType.EvenOdd
-        val opacity = style["opacity"]?.toFloatOrNull() ?: 1f
-        for (key in listOf("fill", "stroke")) {
-            if (key == "fill" && tag == "line") continue
-            val value = style[key] ?: if (key == "fill") "black" else continue
-            if (value == "none") continue
-            val color = when (val parsed = cssColor(value)) {
-                is UInt -> parsed
-                CssKeyword.CurrentColor -> cssColor(style["color"] ?: "black") as? UInt ?: return false
-                else -> return false
-            }
-            val paint = Paint()
-            paint.color = Color(color.toInt())
-            val alpha = opacity * (style["$key-opacity"]?.toFloatOrNull() ?: 1f)
-            paint.alpha = (paint.alpha * alpha).coerceIn(0f, 1f)
-            if (key == "stroke") {
-                paint.style = PaintingStyle.Stroke
-                paint.strokeWidth = svgLength(style["stroke-width"] ?: "1") ?: return false
-                if (paint.strokeWidth <= 0f) continue
-            }
-            canvas.drawPath(path, paint)
-            painted = true
-        }
+        val shape = svgShape(path, style, line = tag == "line") ?: return false
+        if (shape.draw(canvas)) painted = true
         return true
     }
 
