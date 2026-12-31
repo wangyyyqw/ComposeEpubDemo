@@ -321,6 +321,24 @@ class ReaderPagePaintSpanOrderTest {
     }
 
     @Test
+    fun 长文字标记按字宽落在侧边框外或首行预留区内() {
+        val css = "ul{margin:0;padding-left:132px}li{font-size:18px;list-style-type:'XXXVIII.';" +
+            "border-left:4px solid red;padding-left:16px}.inside{list-style-position:inside}"
+        withFixture("<ul><li>甲</li><li class='inside'>乙</li></ul>", css) { _, page ->
+            assertEquals("甲乙", page.sourceText)
+            for ((i, line) in page.lines.withIndex()) {
+                val marker = assertNotNull(line.listMarker)
+                val image = raster(page) { drawReaderListMarker(line, marker, white, false) }
+                val right = (image.width - 1 downTo 0).first { x ->
+                    (0 until image.height).any { y -> image.getRGB(x, y) != Color.White.toArgb() }
+                } / 3f
+                val edge = if (i == 0) 132f else line.rect.left
+                assertTrue(edge - right in 5f..11f, "第 ${i + 1} 项标记右沿 $right，边界 $edge")
+            }
+        }
+    }
+
+    @Test
     fun `实心列表标记使用回退字体的实际基线和行带裁剪`() {
         val css = "ul{margin:0;padding-left:40px}li{font-family:serif;font-size:18px;line-height:1.6;list-style-type:disc}"
         withFixture("<p>A</p><ul><li>甲</li></ul>", css) { _, page ->

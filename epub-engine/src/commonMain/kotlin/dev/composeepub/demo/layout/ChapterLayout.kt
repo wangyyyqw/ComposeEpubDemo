@@ -417,7 +417,10 @@ private class ChapterFlow(
     }
     private val lists = mutableListOf<ListMarkerContext>()
     private var pendingMarker: PendingMarker? = null
-    private class PendingMarker(val context: ListMarkerContext, val owner: StyledElement, var consumed: Boolean = false)
+    private class PendingMarker(val context: ListMarkerContext, val owner: StyledElement) {
+        var consumed = false
+        var borderLeft = 0f
+    }
     private val collapsedTopNodes = mutableListOf<StyledElement>()
 
     private fun isTopCollapsed(node: StyledElement): Boolean = collapsedTopNodes.any { it === node }
@@ -586,6 +589,7 @@ private class ChapterFlow(
         } else {
             box
         }
+        pendingMarker?.takeIf { it.owner === node }?.borderLeft = activeBox.borderLeft
         val band = pageBand(node, activeBox, bleed)
         val preparedGallery = if (gallery) prepareGallery(node, activeBox.content, parent) else null
         if (gallery && preparedGallery == null) return
@@ -1142,7 +1146,12 @@ private class ChapterFlow(
             val style = block.style
             val text = pending.context.next(style)
             if ((text.isEmpty() && style.listStyleImage == null) || style.visibility != CssVisibility.Visible) return null
-            return markers.prepare(text, pending.owner.sourcePath, style, box.paintBackground, style.listStyleImage?.let(images::background))
+            val marker = markers.prepare(text, pending.owner.sourcePath, style, box.paintBackground,
+                style.listStyleImage?.let(images::background))
+            val inset = box.left - pending.borderLeft
+            return if (inset > 0f && style.listStylePosition == dev.composeepub.demo.css.CssListStylePosition.Outside) {
+                marker.copy(outsideInset = inset)
+            } else marker
         }
 
         /** 多看模板常同时声明左浮动与下沉，段首单字只交给下沉排版一次。 */

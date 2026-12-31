@@ -35,6 +35,7 @@ internal data class ReaderListMarker(
     val shape: CssListStyleType?,
     val paint: ReaderPaintStyle,
     val image: ImageBitmap? = null,
+    val outsideInset: Float = 0f,
 ) {
     val insideIndent: Float get() = (if (shape != null) layout.layoutInput.style.fontSize.value * 1.067f
         else layout.multiParagraph.getLineWidth(0)) + layout.layoutInput.style.fontSize.value * .333f
@@ -103,7 +104,7 @@ internal fun List<MeasuredLine>.withListMarker(marker: ReaderListMarker?): List<
     ) }
 }
 
-/** 冻结gutter为20；内置符号画几何，作者字符串和序号画真实字体。 */
+/** 文字标记与首行缩进共用实测字宽和间隔，几何符号保留原有的 20px 槽宽。 */
 internal fun DrawScope.drawReaderListMarker(line: ReaderLine, marker: ReaderListMarker, palette: ReaderPaintPalette?, preserveExplicit: Boolean) {
     val size = marker.layout.layoutInput.style.fontSize.value
     val color = palette?.textColor(marker.paint, preserveExplicit) ?: Color(marker.paint.color.toInt())
@@ -115,12 +116,13 @@ internal fun DrawScope.drawReaderListMarker(line: ReaderLine, marker: ReaderList
         withTransform({ translate(left, top); scale(scale, scale, Offset.Zero) }) { drawImage(image) }
         return
     }
-    val left = maxOf(1f, line.rect.left - 20f)
     val top = line.rect.top + (line.rect.height - marker.layout.size.height) / 2f
     if (marker.shape == null) {
+        val left = line.rect.left - marker.outsideInset - marker.insideIndent
         withTextStyleCache { drawText(marker.layout, color = color, topLeft = Offset(left, top)) }
         return
     }
+    val left = maxOf(1f, line.rect.left - 20f)
     val diameter = size * .4f
     // 几何标记用实际字母基线，扣除整数行框与字形上沿的偏移。
     val cursor = marker.layout.getCursorRect(0)
