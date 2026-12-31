@@ -365,6 +365,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 148 | 春汛与两行沉舟 · [CSS](tools/epub_styles/148-春汛与两行沉舟.css) · [HTML](tools/epub_styles/148-春汛与两行沉舟.html) | 同页比较下沉首字和浮动首字的占位、行数和回流。 |
 | 149 | 春汛与上下两声 · [CSS](tools/epub_styles/149-春汛与上下两声.css) · [HTML](tools/epub_styles/149-春汛与上下两声.html) | 首字组合字符跨两个节点，比较普通排版、显式配色和下沉时的原文锚点。 |
 | 150 | 春汛与首行藏风 · [CSS](tools/epub_styles/150-春汛与首行藏风.css) · [HTML](tools/epub_styles/150-春汛与首行藏风.html) | 首行和首字分别设定相对字号，检查叠加顺序与第二行的恢复。 |
+| 151 | 织锦与半扇窗 · [CSS](tools/epub_styles/151-织锦与半扇窗.css) · [HTML](tools/epub_styles/151-织锦与半扇窗.html) | 比较两条不同行高轨道内的半高子项和固定高度参照。 |
+| 152 | 织锦与跨格排线 · [CSS](tools/epub_styles/152-织锦与跨格排线.css) · [HTML](tools/epub_styles/152-织锦与跨格排线.html) | 核查跨两行子项的高度包含行距，单行项按各自格高求值。 |
+| 153 | 织锦与两重锦带 · [CSS](tools/epub_styles/153-织锦与两重锦带.css) · [HTML](tools/epub_styles/153-织锦与两重锦带.html) | 比较拉伸与明确定高网格项的内层半高纹样，检查边缘内距。 |
+| 154 | 织锦与横竖牵引 · [CSS](tools/epub_styles/154-织锦与横竖牵引.css) · [HTML](tools/epub_styles/154-织锦与横竖牵引.html) | 同时设置水平、垂直自动外距，核查从右向左布列后的格内对齐。 |
+| 155 | 织锦与余线收拢 · [CSS](tools/epub_styles/155-织锦与余线收拢.css) · [HTML](tools/epub_styles/155-织锦与余线收拢.html) | 针对不同轨道的百分比最大和最小高度检查拉伸边界。 |
 
 ### 回归与对照采集
 
