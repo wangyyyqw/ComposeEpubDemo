@@ -98,7 +98,7 @@ internal class PreparedPositioned(
 }
 
 /** 复用普通块排版与绘制组，在独立坐标中只计算一次盒模型。外边距归定位阶段处理。 */
-internal fun CssStyle.positionedRoot(parent: FlowBox, intrinsic: Float?, image: Boolean): CssStyle {
+internal fun CssStyle.positionedRoot(parent: FlowBox, intrinsic: Float?, image: Boolean, stretchHeight: Float?): CssStyle {
     val offsets = positionOffsets
     val left = offsets?.left?.resolve(parent.width)
     val right = offsets?.right?.resolve(parent.width)
@@ -113,12 +113,25 @@ internal fun CssStyle.positionedRoot(parent: FlowBox, intrinsic: Float?, image: 
     val resolved = if (image || width != null) width else CssLength(auto.coerceAtLeast(0f))
     // 外边偏移已由 PreparedPositioned 消费，子页根不能再按普通相对定位平移一次。
     val local = components.copy(position = components.position.copy(offsets = null))
+    val resolvedHeight = if (image) height else positionedHeight(parent.width, stretchHeight)
     return copy(
         display = if (display == CssDisplay.Inline || display == CssDisplay.InlineBlock) CssDisplay.Block else display,
         position = if (image) position else CssPosition.Relative, float = CssFloat.None, clear = CssClear.None,
-        margin = CssInsets(), width = resolved, breakBefore = false, breakAfter = false,
+        margin = CssInsets(), width = resolved, height = resolvedHeight, breakBefore = false, breakAfter = false,
         backgroundPosition = backgroundPosition.withComponents(local),
     )
+}
+
+/** 包含块高度明确且上下偏移齐全时才拉伸。最小和最大高度仍由普通块解析。 */
+private fun CssStyle.positionedHeight(width: Float, available: Float?): CssLength? {
+    if (height != null || aspectRatio != null || available == null) return height
+    val offsets = positionOffsets ?: return null
+    val top = offsets.top?.resolve(available) ?: return null
+    val bottom = offsets.bottom?.resolve(available) ?: return null
+    val inset = if (boxSizing == CssBoxSizing.BorderBox) 0f else
+        padding.top.resolve(width) + padding.bottom.resolve(width) + border.vertical
+    val room = available - top - bottom - margin.top.resolve(width) - margin.bottom.resolve(width) - inset
+    return CssLength(room.coerceAtLeast(0f))
 }
 
 internal fun PageBand.paddingBounds(top: Float, bottom: Float): Rect {

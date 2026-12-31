@@ -722,7 +722,8 @@ private class ChapterFlow(
         val viewport = if (style.position == CssPosition.Fixed) paper else
             Rect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat())
         val bounds = owner?.band?.paddingBounds(0f, owner.insetTop + owner.insetBottom + owner.resolveHeight(0f))
-        val height = bounds?.height?.takeIf { owner.node.style.height != null } ?: viewport.height
+        val stretchHeight = if (owner == null) viewport.height else bounds?.height?.takeIf { owner.node.style.height != null }
+        val height = stretchHeight ?: viewport.height
         val parent = FlowBox(0f, bounds?.width ?: viewport.width, height, false, containing.paintBackground,
             definiteHeight = height)
         val intrinsic = if (style.width == null && !node.isImage() && node.hasOnlyTextFloatInlines(checkCancellation)) {
@@ -732,7 +733,7 @@ private class ChapterFlow(
         } else if (style.position == CssPosition.Absolute && style.width == null && node.tag in HEADINGS) {
             positionedHeadingWidth(node, parent)
         } else null
-        val local = node.copy(style = style.positionedRoot(parent, intrinsic, node.isImage()))
+        val local = node.copy(style = style.positionedRoot(parent, intrinsic, node.isImage(), stretchHeight))
         val page = measurePositioned(local, parent) ?: return false
         prepared.positioned(PreparedPositioned(page, style, owner, viewport))
         return true

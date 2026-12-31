@@ -198,6 +198,25 @@ class PositionedPaginationTest {
     }
 
     @Test
+    fun 绝对定位按上下偏移拉伸自动高度且限高后再分配外距() {
+        val body = "<section><div>题</div></section><p>尾</p>"
+        val css = """
+            section{position:relative;width:200px;height:80px;padding:4px 8px;border:2px solid blue}
+            div{position:absolute;inset:10% 12px 20% 18px;padding:4px 8px;background:red}
+        """
+        for ((extra, height) in listOf("margin:2px 0" to 57.6f, "max-height:24px;margin:auto" to 32f,
+            "box-sizing:border-box;max-height:24px;margin:auto" to 24f)) {
+            val page = render(body, css + "div{$extra}").single()
+            val panel = page.backgrounds.single().rect
+            assertEquals(20f, panel.left, .01f)
+            assertEquals(186f, panel.width, .01f)
+            assertEquals(height, panel.height, .01f, extra)
+            assertEquals(41.6f, panel.center.y, .01f, extra)
+            assertEquals(92f, page.line("尾").rect.top, .01f)
+        }
+    }
+
+    @Test
     fun 最近定位祖先按内边距盒定位且不撑高正文() {
         val body = "<p>前</p><div class='box'><div><div class='title'>题</div></div><p>图</p></div><p>尾</p>"
         val css = """
