@@ -306,7 +306,7 @@ internal class ReaderImageResources(
                     sharedImage(ImageDecodeKey(source.key, width, controlled), owner, source.encoded,
                         decodeRequest = request) { pin, task ->
                         pin?.bytes?.let { bytes ->
-                            if (request == null) decode(bytes) { sampler?.invoke(it, width) }
+                            if (request == null) decode(bytes, targetWidth = width) { sampler?.invoke(it, width) }
                             else decodePlanned(bytes, width, request, task)
                         }
                     }
@@ -426,7 +426,7 @@ internal class ReaderImageResources(
         try {
             val bytes = encoded.bytes ?: return DisplaySource(keys, null, null)
             val bounds = try {
-                planImageDecode?.invoke(bytes, null)
+                planImage(bytes, null)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -482,7 +482,7 @@ internal class ReaderImageResources(
         try {
             val bytes = encoded.bytes ?: return DisplaySource(keys, null, null)
             val bounds = try {
-                planImageDecode?.invoke(bytes, null)
+                planImage(bytes, null)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -602,7 +602,7 @@ internal class ReaderImageResources(
     ): ImageBitmap? = sharedImage(ImageDecodeKey(reference.key, width)) { _, _ ->
         if (width == null) return@sharedImage load(reference, readArchive)
         val bytes = readArchive(reference.key) ?: return@sharedImage null
-        decode(bytes) { sampleFullPage?.invoke(it, width) ?: decodeImage(it) }
+        decode(bytes, targetWidth = width) { sampleFullPage?.invoke(it, width) ?: decodeImage(it) }
     }
 
     private suspend fun sharedImage(
@@ -786,13 +786,24 @@ internal class ReaderImageResources(
         }
     }
 
+    // 宿主显式替换解码器时，空值也由宿主决定，不能绕过它重新解码。
+    private fun svgPlan(bytes: ByteArray, width: Int?) =
+        if (policy.options?.decoder == null) planSvgImage(bytes, width, nativeSampling) else null
+
+    private fun planImage(bytes: ByteArray, width: Int?) =
+        svgPlan(bytes, width) ?: planImageDecode?.invoke(bytes, width)
+
     private suspend fun decode(
-        bytes: ByteArray, byteLimit: Int = policy.maxImageBytes, decoder: (ByteArray) -> ImageBitmap? = decodeImage,
+        bytes: ByteArray, byteLimit: Int = policy.maxImageBytes, targetWidth: Int? = null,
+        decoder: (ByteArray) -> ImageBitmap? = decodeImage,
     ): ImageBitmap? {
         if (bytes.isEmpty() || bytes.size > byteLimit) return null
         currentCoroutineContext().ensureActive()
         val bitmap = try {
-            decoder(bytes)
+            val svg = svgPlan(bytes, targetWidth)
+            if (svg == null) decoder(bytes)
+            else if (svg.peakEstimatedPixelBytes <= policy.maxEstimatedPixelBytes) svg.decode(bytes)
+            else null
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -809,7 +820,7 @@ internal class ReaderImageResources(
         if (bytes.isEmpty() || bytes.size > byteLimit) return null
         currentCoroutineContext().ensureActive()
         val bitmap = try {
-            val plan = planImageDecode?.invoke(bytes, targetWidth) ?: return null
+            val plan = planImage(bytes, targetWidth) ?: return null
             if (plan.sourceSize != request.expectedSourceSize || plan.outputSize != request.outputSize ||
                 plan.peakEstimatedPixelBytes !in 1L..request.peakEstimatedPixelBytes) return null
             plan.decode(bytes)

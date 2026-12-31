@@ -2,7 +2,6 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -16,6 +15,7 @@ import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.cssColor
+import dev.composeepub.demo.epub.svgBounds
 
 /** 仅把直接由填充路径组成的图标作为替换元素，内嵌 image 的 SVG 封面仍由原有逻辑处理。 */
 internal fun StyledElement.isPathIcon(): Boolean =
@@ -30,10 +30,7 @@ internal class SvgPathIcon(val viewBox: Rect, val paths: List<Pair<Path, Color>>
 
 internal fun StyledElement.svgViewBox(): Rect? {
     val raw = attributes.entries.firstOrNull { it.key.equals("viewBox", true) }?.value ?: return null
-    val values = raw.trim().split(Regex("""[\s,]+"""), limit = 5)
-        .map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return null }
-    if (values.size != 4 || values[2] <= 0f || values[3] <= 0f) return null
-    return Rect(Offset(values[0], values[1]), Size(values[2], values[3]))
+    return svgBounds(raw)
 }
 
 internal fun StyledElement.svgPathIcon(): SvgPathIcon? {

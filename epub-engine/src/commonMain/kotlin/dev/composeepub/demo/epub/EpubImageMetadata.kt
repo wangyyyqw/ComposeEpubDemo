@@ -18,7 +18,7 @@ internal data class EpubImageMetadata(
 internal const val EPUB_IMAGE_HEADER_BYTES = 256 * 1024
 
 /**
- * 对应冻结 image_size.dart:29–162；保留其 PNG/JPEG/GIF/BMP/WebP 头语义，不解析 SVG。
+ * 保留冻结 PNG/JPEG/GIF/BMP/WebP 头语义，独立 SVG 仅解析根元素尺寸。
  * ZIP 入口和此扫描均至多消费 256KiB；JPEG 每轮检查调用期取消且至少前进一个字节。
  */
 internal fun readEpubImageSize(bytes: ByteArray, checkCancellation: () -> Unit = {}): IntSize? {
@@ -45,7 +45,7 @@ internal fun readEpubImageSize(bytes: ByteArray, checkCancellation: () -> Unit =
         else -> null
     }
     if (offsets != null) return if (end >= offsets.second + 2) size(uint16(offsets.first, true).toLong(), uint16(offsets.second, true).toLong()) else null
-    if (end < 30 || bytes.decodeToString(0, 4) != "RIFF" || bytes.decodeToString(8, 12) != "WEBP") return null
+    if (end < 30 || bytes.decodeToString(0, 4) != "RIFF" || bytes.decodeToString(8, 12) != "WEBP") return readSvgHeader(bytes)?.size
     return when (bytes.decodeToString(12, 16)) {
         "VP8X" -> size((uint32(24, true) and 0xffffff) + 1, (uint16(27, true).toLong() or (byte(29).toLong() shl 16)) + 1)
         "VP8 " -> if (byte(23) == 0x9d && byte(24) == 1 && byte(25) == 0x2a) size((uint16(26, true) and 0x3fff).toLong(), (uint16(28, true) and 0x3fff).toLong()) else null

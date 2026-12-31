@@ -149,7 +149,8 @@ class BookshelfCoverResources(
 
     private suspend fun plan(owner: LibraryOwner, bytes: ByteArray): Planned? {
         if (!mayLoad(owner)) return null
-        val first = planner(bytes, policy.maxSize.width) ?: return null
+        fun coverPlan(width: Int) = planSvgImage(bytes, width, nativeSampling) ?: planner(bytes, width)
+        val first = coverPlan(policy.maxSize.width) ?: return null
         if (!mayLoad(owner)) return null
         val source = first.sourceSize
         val initial = readerImageDecodeRequest(source, policy.maxSize.width, nativeSampling) ?: return null
@@ -161,7 +162,7 @@ class BookshelfCoverResources(
         if (request.outputSize.width > policy.maxSize.width || request.outputSize.height > policy.maxSize.height) return null
         val selected = if (request.outputSize == first.outputSize) first else {
             if (!mayLoad(owner)) return null
-            planner(bytes, width) ?: return null
+            coverPlan(width) ?: return null
         }
         if (!mayLoad(owner) || !matches(selected, request)) return null
         return Planned(selected, request)
