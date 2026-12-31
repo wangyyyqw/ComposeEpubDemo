@@ -162,6 +162,42 @@ class PositionedPaginationTest {
     }
 
     @Test
+    fun 双侧定位按边框盒分配自动外距且单侧定位不居中() {
+        val body = "<section><div>题</div></section><p>尾</p>"
+        val css = """
+            section{position:relative;width:200px;height:80px}
+            div{position:absolute;inset:8px 20px 12px 10px;width:64px;height:14px;
+                padding:2px 7px;border:1px solid blue;margin:auto;background:red}
+        """
+        for ((extra, rect) in listOf(
+            "" to Rect(55f, 28f, 135f, 48f),
+            "margin:4px auto auto 5px" to Rect(15f, 12f, 95f, 32f),
+            "margin:auto 6px 4px auto" to Rect(94f, 44f, 174f, 64f),
+            "left:auto;top:auto" to Rect(100f, 48f, 180f, 68f),
+            "right:auto;bottom:auto" to Rect(10f, 8f, 90f, 28f),
+        )) {
+            val page = render(body, css + "div{$extra}").single()
+            assertEquals(rect, page.borders.single().rect, extra)
+            assertTrue(rect.contains(page.line("题").rect.center), extra)
+            assertEquals(80f, page.line("尾").rect.top, .01f)
+            assertEquals("题尾", page.sourceText)
+        }
+    }
+
+    @Test
+    fun 双侧固定偏移按包含块方向选择水平起点() {
+        val body = "<section><div>题</div></section>"
+        val css = """
+            section{position:relative;width:200px;height:80px;direction:rtl}
+            div{position:absolute;direction:ltr;inset:0 20px 0 10px;width:60px;height:20px;background:red}
+        """
+        for ((extra, x) in listOf("" to 120f, "margin:auto" to 65f, "width:190px;margin:auto" to -10f)) {
+            val page = render(body, css + "div{$extra}").single()
+            assertEquals(x, page.backgrounds.single().rect.left, .01f, extra)
+        }
+    }
+
+    @Test
     fun 最近定位祖先按内边距盒定位且不撑高正文() {
         val body = "<p>前</p><div class='box'><div><div class='title'>题</div></div><p>图</p></div><p>尾</p>"
         val css = """

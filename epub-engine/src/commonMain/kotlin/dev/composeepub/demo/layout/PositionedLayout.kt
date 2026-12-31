@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dev.composeepub.demo.css.CssBoxSizing
 import dev.composeepub.demo.css.CssClear
+import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
 import dev.composeepub.demo.css.CssInsets
@@ -17,6 +18,7 @@ import dev.composeepub.demo.css.CssVisibility
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
+import dev.composeepub.demo.css.autoMargin
 import dev.composeepub.demo.css.positionOffsets
 import dev.composeepub.demo.css.zIndex
 
@@ -68,9 +70,25 @@ internal class PreparedPositioned(
         val top = offsets?.top?.resolve(bounds.height)
         val right = offsets?.right?.resolve(bounds.width)
         val bottom = offsets?.bottom?.resolve(bounds.height)
-        val x = if (left == null && right != null) bounds.right - right - width - margin.right.resolve(bounds.width)
-            else bounds.left + (left ?: 0f) + margin.left.resolve(bounds.width)
+        // 两端都已定位时，自动外距分配边框盒之外的余量。纵向百分比外距也以宽度为基准。
+        fun leading(free: Float, start: CssLength, end: CssLength, horizontal: Boolean): Float {
+            val rtl = horizontal && (owner?.node?.style?.direction ?: style.direction) == CssDirection.Rtl
+            return when {
+                start == autoMargin && end == autoMargin ->
+                    if (horizontal && free < 0f) (if (rtl) free else 0f) else free / 2f
+                start == autoMargin || rtl && end != autoMargin -> free - end.resolve(bounds.width)
+                else -> start.resolve(bounds.width)
+            }
+        }
+        val x = when {
+            left != null && right != null -> bounds.left + left +
+                leading(bounds.width - left - right - width, margin.left, margin.right, true)
+            right != null -> bounds.right - right - width - margin.right.resolve(bounds.width)
+            else -> bounds.left + (left ?: 0f) + margin.left.resolve(bounds.width)
+        }
         val y = when {
+            top != null && bottom != null -> bounds.top + top +
+                leading(bounds.height - top - bottom - height, margin.top, margin.bottom, false)
             top != null -> bounds.top + top + margin.top.resolve(bounds.width)
             bottom != null -> bounds.bottom - bottom - height - margin.bottom.resolve(bounds.width)
             else -> staticTop + margin.top.resolve(bounds.width)

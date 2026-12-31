@@ -358,6 +358,7 @@ internal class CssStyleComputer(
     }
 
     private val inlineFlex = cascade.winner(Display)?.value === CssInlineFlex
+    private val positionType = computed(Position, inherited.position, CssPosition.Static)
     private val display = if (inlineFlex) CssDisplay.InlineBlock else computed(Display, inherited.display, CssDisplay.Inline)
     private val boxBasis = authorFont?.takeIf { usesAuthorBox() }
     private val boxFont = boxBasis?.size ?: fontSize
@@ -509,7 +510,7 @@ internal class CssStyleComputer(
             visibility = computed(Visibility, inherited.visibility, CssVisibility.Visible),
             float = computed(FloatFlow, CssFloat.None, CssFloat.None),
             clear = computed(Clear, CssClear.None, CssClear.None),
-            position = computed(Position, inherited.position, CssPosition.Static),
+            position = positionType,
             flexDirection = computed(FlexDirection, inherited.flexDirection, CssFlexDirection.Row),
             flexWrap = computed(FlexWrap, inherited.flexWrap, CssFlexWrap.NoWrap),
             justifyContent = computed(JustifyContent, inherited.justifyContent, CssJustifyContent.FlexStart),
@@ -1094,9 +1095,10 @@ internal class CssStyleComputer(
         if (declaration.inherits(property)) return parentLength(declaration?.property ?: property)
         if (declaration?.value === fitContentWidth) return fitContentWidth
         if (declaration?.value == CssKeyword.Auto && property in MARGINS.physical) {
-            // 普通块的上下自动外边距为零，弹性和网格子项等格位确定后再分配。
+            // 普通块的上下自动外边距为零，弹性、网格和脱离文流的定位盒留到布局时分配。
             val item = inherited.display == CssDisplay.Flex || inherited.isInlineFlex || inherited.display == CssDisplay.Grid
-            return if (item || property == MarginLeft || property == MarginRight) autoMargin else null
+            val positioned = positionType == CssPosition.Absolute || positionType == CssPosition.Fixed
+            return if (item || positioned || property == MarginLeft || property == MarginRight) autoMargin else null
         }
         val measure = declaration?.value as? CssMeasure ?: return null
         return when (property) {
