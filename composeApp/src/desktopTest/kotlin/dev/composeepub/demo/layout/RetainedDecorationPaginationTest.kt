@@ -136,6 +136,33 @@ class RetainedDecorationPaginationTest {
     }
 
     @Test
+    fun 纯文字块仅在显式克隆时逐页保留边框和内缩() {
+        val text = (1..9).joinToString("\n") { "L$it" }
+        val css = "#frame{white-space:pre;border:2px solid red;padding:4px;"
+        for (tag in listOf("div", "p")) {
+            val body = element(tag, "frame", EpubText(text))
+            for (name in listOf("box-decoration-break", "-webkit-box-decoration-break")) {
+                val result = run(chapter(css + "$name:clone}", body))
+                assertEquals(listOf(4, 4, 1), result.pages.map { it.lines.size })
+                assertEquals(text, result.pages.joinToString("") { it.sourceText })
+                assertEquals(ChapterFitPolicy.CloneStrict0, result.usage.last().policy)
+                for (page in result.pages) {
+                    val frame = page.borders.single()
+                    assertTrue(frame.clone)
+                    assertEquals(Color.Red.toArgb(), paint(page).getRGB(100, 0))
+                    assertEquals(6f, page.lines.first().rect.top - frame.rect.top, .01f)
+                    // 续页前的片段铺到页底，末片才按最后一行的实际位置收口。
+                    val bottom = if (page === result.pages.last()) page.lines.last().rect.bottom + 6f else 100f
+                    assertEquals(bottom, frame.rect.bottom, .01f)
+                }
+            }
+            val sliced = run(chapter(css + "box-decoration-break:slice;-webkit-box-decoration-break:clone}", body))
+            assertEquals(0, sliced.usage.last().clonedContainers)
+            assertFalse(sliced.pages[1].borders.single().starts)
+        }
+    }
+
+    @Test
     fun `叶子与页根边框不会凭DOM成为实际保留容器`() {
         for (tag in listOf("p", "div", "nav")) {
             val result = run(chapter("#frame { border-top:1px solid red; border-bottom:1px solid red; white-space:pre }",

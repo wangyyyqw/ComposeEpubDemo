@@ -427,7 +427,9 @@ internal class PreparedChapterFlow(
 
     private fun closeBox(box: PreparedBox) {
         box.lastContent?.endings?.add(box)
-        if (!box.hasBlockChild || !box.retains) return
+        // 没有块级子项的正文只接受作者显式克隆，普通边框仍按连续段落切片。
+        val cloneText = !box.hasBlockChild && box.hasFlowText && box.node.requestsTextClone()
+        if (!cloneText && (!box.hasBlockChild || !box.retains)) return
         val clone = box.node.style.clonesDecoration()
         box.band.container = RetainedContainer(box.insetTop, box.insetBottom, clone)
         if (layoutContract == ChapterLayoutContract.FrozenPublication && preflight.maySpecialAxis) retainedBands += box.band
@@ -680,6 +682,11 @@ private val containerTags = setOf("div", "section", "article", "aside", "main", 
 private val parsedBlockTags = containerTags + setOf("html", "body", "p", "pre", "nav", "ul", "ol", "li", "dl", "dt", "dd",
     "figcaption", "table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "hr", "form", "fieldset")
 
+private fun StyledElement.requestsTextClone(): Boolean =
+    style.display == CssDisplay.Block && style.writingMode == CssWritingMode.HorizontalTb &&
+        tag != "html" && tag != "body" &&
+        (style.boxDecorationBreak ?: style.webkitBoxDecorationBreak) == CssBoxDecorationBreak.Clone
+
 internal fun CssStyle.clonesDecoration(table: CssStyle? = null): Boolean = when (
     boxDecorationBreak ?: webkitBoxDecorationBreak ?: table?.boxDecorationBreak ?: table?.webkitBoxDecorationBreak
 ) {
@@ -713,6 +720,7 @@ private fun inspectFlow(root: StyledElement, checkCancellation: () -> Unit): Flo
         val role = node.flowRole(inlineDepth)
         if (node.style.display == CssDisplay.InlineBlock && node.style.canGrowForReaderText &&
             node.style.clonesDecoration()) result.mayClone = true
+        if (node.requestsTextClone()) result.mayClone = true
         if (role != FlowRole.Inline && parent != null) {
             if (parent.retainsFlowRole(role == FlowRole.PromotedBlock) && parent.style.clonesDecoration()) result.mayClone = true
             // 提升盒自身可能包含实际块；这里只保持候选，不承诺形成片段。
