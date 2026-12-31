@@ -65,9 +65,9 @@ class OverlapPaintTest {
         val frame = page.borders.single().rect
         val title = page.backgrounds.single().rect
         val x = (frame.left - paper.left).toInt()
-        assertEquals(317f, frame.height, .01f)
-        assertEquals(frame.bottom - 225f * 1.125f, title.top, .01f)
-        assertTrue(title.top - frame.top > 60f, "白底上方应露出等比放大的黑框顶部竖线段")
+        assertEquals(282f, frame.height, .01f)
+        assertEquals(frame.bottom - 225f, title.top, .01f)
+        assertEquals(57f, title.top - frame.top, .01f)
         pixels(page) { color ->
             assertEquals(Color.Black, color(x, (frame.top - paper.top).toInt() + 20))
             assertEquals(Color.White, color(x, (title.top - paper.top).toInt() + 20))
@@ -230,7 +230,7 @@ class OverlapPaintTest {
     }
 
     @Test
-    fun 椭圆说明框保留字号和宽度并让各行落在轮廓内() {
+    fun 椭圆说明框仅改变底色轮廓且保留原行宽与字号() {
         val text = "测试文字".repeat(8)
         val body = "<div><p>$text</p><p>$text</p></div>"
         val css = "div{width:80%;margin:auto;padding:6px;background:red;text-align:center}p{font-size:12px;line-height:16px}"
@@ -239,25 +239,32 @@ class OverlapPaintTest {
         val frame = page.backgrounds.single().rect
         assertEquals(plain.backgrounds.single().rect.width, frame.width, .01f)
         assertEquals(plain.sourceText, page.sourceText)
-        assertTrue(page.lines.size > plain.lines.size)
-        for (line in page.lines) {
-            assertEquals(plain.lines.first().textLayout.layoutInput.style.fontSize, line.textLayout.layoutInput.style.fontSize)
-            val r = line.rect
-            val x = maxOf(frame.center.x - r.left, r.right - frame.center.x) / (frame.width / 2f)
-            val y = maxOf(frame.center.y - r.top, r.bottom - frame.center.y) / (frame.height / 2f)
-            assertTrue(x * x + y * y <= 1.001f)
+        assertEquals(plain.lines.map { it.rect }, page.lines.map { it.rect })
+        for ((original, rounded) in plain.lines.zip(page.lines)) {
+            assertEquals(original.textLayout.layoutInput.style.fontSize, rounded.textLayout.layoutInput.style.fontSize)
+        }
+        val x = (frame.left - paper.left).toInt() + 3
+        val y = (frame.top - paper.top).toInt() + 3
+        pixels(plain) { color -> assertEquals(Color.Red, color(x, y)) }
+        pixels(page) { color ->
+            assertEquals(Color.White, color(x, y))
+            assertEquals(Color.Red, color((frame.center.x - paper.left).toInt(), y))
         }
     }
 
     @Test
-    fun 章首通栏纯色标题只补齐顶部背景且保留文字坐标() {
+    fun 章首通栏标题按实际外距进入页眉且保留文字坐标() {
         val css = "h1,div{margin:-28px -28px 20px;padding:48px 0 16px;text-align:center;background:blue}"
         val page = pages("<h1>1</h1><p>正文</p>", css).single()
         val plain = pages("<h1>1</h1><p>正文</p>", css + "h1{background:none}").single()
         assertEquals(plain.lines.map { it.rect }, page.lines.map { it.rect })
-        pixels(page) { color ->
-            assertEquals(Color.Blue, color(4, 0))
-            assertEquals(Color.Blue, color(235, 0))
+        val flush = pages("<h1>1</h1>", css + "h1{margin-top:-32px}").single()
+        for (x in listOf(4, 235)) {
+            pixels(page) { color ->
+                assertEquals(Color.White, color(x, 3))
+                assertEquals(Color.Blue, color(x, 4))
+            }
+            pixels(flush) { color -> assertEquals(Color.Blue, color(x, 0)) }
         }
         for (body in listOf("<div>卡片</div>", "<h1 style='margin-right:0'>窄标题</h1>",
             "<h1 style='border:1px solid red'>边框</h1>")) {
@@ -320,6 +327,20 @@ class OverlapPaintTest {
             pixels(page) { color ->
                 val point = overlap.center - paper.topLeft
                 assertEquals(Color.Red, color(point.x.toInt(), point.y.toInt()), box)
+            }
+        }
+    }
+
+    @Test
+    fun 章首标题负外距只让背景伸入页眉且保留文字命中() {
+        for (padding in listOf(0, 6, 28)) {
+            pages("<h2>序言</h2>", "h2{margin:-20px 0 0;padding-top:${padding}px;background:blue}") { page, index ->
+                assertEquals(-20f, page.backgrounds.single().rect.top, .01f)
+                assertEquals(maxOf(0f, padding - 20f), page.lines.single().rect.top, .01f)
+                val first = page.boundsForRange(0, 1).single()
+                assertTrue(first.center.y > 0f)
+                assertEquals(page.lines.single().sourceRuns.single().domPath, page.hitTest(first.center, index)?.point?.sourcePath)
+                pixels(page) { color -> assertEquals(Color.Blue, color(60, 14)) }
             }
         }
     }

@@ -492,6 +492,13 @@ internal class PageComposer(
         emphasis: HorizontalEmphasisBounds? = measured.line.horizontalEmphasisBounds(measured.box.ascent),
     ) {
         checkCancellation()
+        // 章首负外距允许背景和注音延伸到页眉，正文和命中区域从版心开始。
+        if (pages.isEmpty() && !draft.hasContent && !publicationSpecialAxis &&
+            measured.sourceText.any { it != '\uFFFC' && !it.isWhitespace() }
+        ) {
+            val margin = if (measured.box.trimMargin && !draft.keepOpeningMargin) negativeMargin else pendingMargin
+            leading = maxOf(leading, -margin)
+        }
         val (top, topTrim) = place(measured.box, endings, emphasis = emphasis)
         placeLine(measured, left, top, topTrim)
         val bottomEdge = measured.box.bottomEdge
