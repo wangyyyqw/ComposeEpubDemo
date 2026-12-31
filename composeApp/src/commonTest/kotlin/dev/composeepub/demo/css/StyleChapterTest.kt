@@ -665,8 +665,8 @@ class StyleChapterTest {
             val body = styleChapter(chapter, CssReaderStyle(fontSize = target), baseFontSize = 16f).element(0)
             val size = target ?: 16f
             val heading = body.element(0).style
-            assertEquals(size, body.style.margin.top.value)
-            assertEquals(size * 1.2f, body.style.margin.left.value, 0.001f)
+            assertEquals(16f, body.style.margin.top.value)
+            assertEquals(16f * 1.2f, body.style.margin.left.value, 0.001f)
             assertEquals(size * 1.4f, heading.fontSize, 0.001f)
             assertEquals(size * 1.4f * 1.2f, heading.margin.top.value, 0.001f)
             assertEquals(size * 1.4f, heading.margin.bottom.value, 0.001f)
@@ -721,7 +721,7 @@ class StyleChapterTest {
             node("p", EpubText("继承正文相对基准")),
         )
         val body = styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f).element(0)
-        assertEquals(13.5f, body.style.margin.top.value)
+        assertEquals(12f, body.style.margin.top.value)
         assertEquals(18f, body.element(0).style.fontSize)
         assertEquals(13.5f, body.element(0).style.margin.top.value)
     }
@@ -747,7 +747,7 @@ class StyleChapterTest {
         val body = styleChapter(chapter, CssReaderStyle(fontSize = 20f), baseFontSize = 16f).element(0)
         val horizontal = body.element(0).style.margin
         assertEquals(15f, horizontal.top.value)
-        assertEquals(60f, horizontal.right.value)
+        assertEquals(48f, horizontal.right.value)
         assertEquals(CssLength(10f, CssLengthUnit.Percent), horizontal.bottom)
         assertEquals(-7.5f, horizontal.left.value)
         val vertical = body.element(1).style.margin
@@ -756,7 +756,7 @@ class StyleChapterTest {
         assertEquals(40f, vertical.bottom.value)
         assertEquals(-15f, vertical.left.value)
         val keywords = body.element(2).style.margin
-        assertEquals(CssInsets(CssLength(0f), CssLength(0f), CssLength(0f), CssLength(60f)), keywords)
+        assertEquals(CssInsets(CssLength(0f), CssLength(0f), CssLength(0f), CssLength(48f)), keywords)
     }
 
     @Test

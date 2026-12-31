@@ -55,15 +55,15 @@ class TableCaptionFlowTest {
     }
 
     @Test
-    fun `阅读字号18时表题字号行高及段距同步缩放`() {
+    fun `阅读字号18时表题保留书内字号行高和相对外边距`() {
         render("top", "margin-bottom:.5em") { _, pages ->
             val page = pages.single()
             val caption = page.tableLines.single { it.textLayout.layoutInput.text.text == "题" }
             val paint = page.backgrounds.single { it.color == Color.Blue }.rect
             val cell = page.backgrounds.single { it.color == Color.White }.rect
-            assertEquals(18.sp, caption.textLayout.layoutInput.style.fontSize)
-            assertEquals(30.6.sp, caption.textLayout.layoutInput.style.lineHeight)
-            assertEquals(paint.bottom + 9f, cell.top, .5f)
+            assertEquals(16.sp, caption.textLayout.layoutInput.style.fontSize)
+            assertEquals(27.2.sp, caption.textLayout.layoutInput.style.lineHeight)
+            assertEquals(paint.bottom + 8f, cell.top, .5f)
         }
     }
 

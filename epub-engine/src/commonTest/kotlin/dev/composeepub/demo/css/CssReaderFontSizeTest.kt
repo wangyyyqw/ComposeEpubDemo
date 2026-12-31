@@ -184,7 +184,7 @@ class CssReaderFontSizeTest {
     }
 
     @Test
-    fun 相对定位的单行窄列卷名按相对字号重算字宽并继承行高() {
+    fun 相对定位的单行窄列卷名按书内相对字号计算字宽并继承行高() {
         val title = node("div", node("table", node("tbody", node("tr",
             node("td", EpubText("卷名")), node("td", EpubText("第一卷")),
         ))))
@@ -198,14 +198,14 @@ class CssReaderFontSizeTest {
         val cells = row("")
         val main = cells.element(0).style
         val number = cells.element(1).style
-        assertEquals(21.6f, main.fontSize, .01f)
-        assertEquals(15.12f, number.fontSize, .01f)
-        assertEquals(25.92f, main.width!!.value, .01f)
-        assertEquals(18.144f, number.width!!.value, .01f)
+        assertEquals(19.2f, main.fontSize, .01f)
+        assertEquals(13.44f, number.fontSize, .01f)
+        assertEquals(23.04f, main.width!!.value, .01f)
+        assertEquals(16.128f, number.width!!.value, .01f)
         assertEquals(main.fontSize * 1.6f, main.lineHeight!!, .01f)
         assertEquals(number.fontSize * 1.6f, number.lineHeight!!, .01f)
-        assertEquals(27f, row("body{line-height:1.25}").element(0).style.lineHeight!!, .01f)
-        assertEquals(21.6f, row("div{position:static}").element(0).style.fontSize, .01f)
+        assertEquals(24f, row("body{line-height:1.25}").element(0).style.lineHeight!!, .01f)
+        assertEquals(19.2f, row("div{position:static}").element(0).style.fontSize, .01f)
     }
 
     @Test
@@ -408,7 +408,7 @@ class CssReaderFontSizeTest {
     }
 
     @Test
-    fun `表题格内和生成内容跟随阅读字号并保留表格作者行高倍率`() {
+    fun `表题格内和生成内容保留书内字号及作者行高倍率`() {
         val chapter = chapter(
             """
             body { line-height:1.7 } td { padding:.4em .6em }
@@ -424,27 +424,27 @@ class CssReaderFontSizeTest {
         val authored = styleChapter(chapter, CssReaderStyle(fontSize = null, lineHeightMultiplier = null), baseFontSize = 16f).element(0)
         val body = reading(chapter)
         assertEquals(18f, body.element(0).style.fontSize)
-        assertEquals(30.6f, checkNotNull(body.element(0).style.lineHeight), .00001f)
+        assertEquals(18f * 1.6f, checkNotNull(body.element(0).style.lineHeight), .00001f)
         assertEquals(22.5f, body.element(0).element(0).style.fontSize)
-        assertEquals(38.25f, body.element(0).element(0).style.lineHeight)
+        assertEquals(22.5f * 1.6f, body.element(0).element(0).style.lineHeight)
         val table = body.element(1)
         val caption = table.element(0).style
         assertEquals(16f, authored.element(1).element(0).style.fontSize)
-        assertEquals(18f, caption.fontSize)
-        assertEquals(30.6f, caption.lineHeight)
+        assertEquals(16f, caption.fontSize)
+        assertEquals(27.2f, caption.lineHeight)
         assertEquals(8f, caption.margin.bottom.value)
         val row = table.element(1).element(0)
-        assertEquals(18f, row.element(0).style.fontSize)
+        assertEquals(16f, row.element(0).style.fontSize)
         val cell = row.element(1)
-        assertEquals(7.2f, cell.style.padding.top.value, .00001f)
-        assertEquals(9f, cell.element(0).style.fontSize)
+        assertEquals(6.4f, cell.style.padding.top.value, .00001f)
+        assertEquals(8f, cell.element(0).style.fontSize)
         assertEquals(20f, cell.element(2).style.fontSize)
         assertEquals(10f, cell.element(2).element(0).style.fontSize)
-        for ((css, expected) in listOf("" to 18f * 1.6f, "body { line-height:normal }" to null)) {
+        for ((css, expected) in listOf("" to 16f * 1.6f, "body { line-height:normal }" to null)) {
             val defaults = styleChapter(chapter(css, node("table", node("caption", EpubText("表题")))),
                 CssReaderStyle(fontSize = 18f), baseFontSize = 16f, baseLineHeight = null).element(0)
             assertEquals(expected, defaults.element(0).element(0).style.lineHeight)
-            assertEquals(18f, defaults.element(0).element(0).style.fontSize)
+            assertEquals(16f, defaults.element(0).element(0).style.fontSize)
         }
     }
 

@@ -79,7 +79,7 @@ internal class CssReaderScope(
         (element.tag !in PROSE_BASES || cascade.hasScopedWinner(CssProperty.FontSize))
     // 文档基准被固定字号截断时，沿相对字号链恢复阅读比例。局部固定字号和 rem 不再叠乘。
     private val scale: Float = when {
-        reader.fontSize == null || css.fontSize <= 0f -> 1f
+        authored.inTable || reader.fontSize == null || css.fontSize <= 0f -> 1f
         centeredLabel && fontMeasure?.unit == CssUnit.Px -> 1f
         element.tag in PROSE_BASES && fontMeasure?.unit == CssUnit.Px && !cascade.hasScopedWinner(CssProperty.FontSize) ->
             reader.fontSize / css.fontSize

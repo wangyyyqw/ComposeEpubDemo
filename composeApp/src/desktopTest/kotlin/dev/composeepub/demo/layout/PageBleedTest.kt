@@ -98,7 +98,7 @@ class PageBleedTest {
     }
 
     @Test
-    fun 窄列相对字号与列宽和行高沿用作者基准() {
+    fun 宽窄表格列的相对字号与行高均沿用作者基准() {
         val css = "table{margin:0 auto}td{font-size:.5em;width:1em;line-height:100%;padding:0}"
         val body = "<table cellspacing='10'><tr><td>甲乙<br/><br/>丙</td></tr></table>"
         for (size in listOf(16f, 20f, 24f)) {
@@ -107,7 +107,7 @@ class PageBleedTest {
             assertEquals(4, page.tableLines.size)
             for (line in page.tableLines) assertEquals(8f, line.rect.height, .01f)
             val wider = pages(body, "$css td{width:5em}", reader = reader).single()
-            assertEquals(size / 2, wider.tableLines.first().rect.height, .01f)
+            assertEquals(8f, wider.tableLines.first().rect.height, .01f)
         }
     }
 
@@ -236,8 +236,8 @@ class PageBleedTest {
             assertTrue(result.size > 1)
             assertTrue(result.none { it.fullPageArtwork })
             val image = result.first().images.single().contentRect
-            assertEquals(font * 3, image.top, .1f)
-            assertEquals(((216f - font) * .92f - font * 3) * .65f, image.width, .1f)
+            assertEquals(16f + font * 2, image.top, .1f)
+            assertEquals(((216f - 16f) * .92f - font * 3) * .65f, image.width, .1f)
             assertEquals(616f / 428f, image.height / image.width, .001f)
             val lines = result.flatMap { it.lines + it.tableLines }
             val heading = lines.first { it.textLayout.layoutInput.text.text == "制作信息" }

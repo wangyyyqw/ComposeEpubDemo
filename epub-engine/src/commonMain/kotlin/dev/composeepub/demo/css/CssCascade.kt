@@ -300,6 +300,7 @@ internal data class ComputedCss(
     val documentDark: Boolean = false,
     val dark: Boolean = documentDark,
     val authorFont: CssAuthorFont? = null,
+    val inTable: Boolean = false,
 )
 
 internal class CssStyleComputer(
@@ -318,10 +319,11 @@ internal class CssStyleComputer(
         val root = if (chapterRootFont == null) size else font.root
         if (size == font.size && root == font.root) font else CssAuthorFont(font.base, root, size)
     }
-    // 单字宽的相对字号列用作者字号同时解析字形、em 列宽与行高，避免阅读字号放大整列。
-    private val fontSize = authorFont?.size?.takeIf { usesNarrowCellFont() }
+    // 表格及后代沿用同一条作者字号链，表题、单元格和伪元素的 em、rem 与文字共用基准。
+    private val inTable = parent.inTable || cascade.winner(Display)?.value == CssDisplay.Table
+    private val fontSize = authorFont?.size?.takeIf { inTable || usesNarrowCellFont() }
         ?: resolveFontSize(baseFontSize, inherited.fontSize, chapterRootFont ?: baseFontSize)
-    private val rootFont = chapterRootFont ?: fontSize
+    private val rootFont = if (inTable && authorFont != null) authorFont.root else chapterRootFont ?: fontSize
 
     private fun usesNarrowCellFont(): Boolean {
         if (cascade.winner(Display)?.value != CssDisplay.TableCell) return false
@@ -565,6 +567,7 @@ internal class CssStyleComputer(
             documentDark = parent.documentDark,
             dark = dark,
             authorFont = authorFont,
+            inTable = inTable,
         )
     }
 
@@ -661,6 +664,8 @@ internal class CssStyleComputer(
         if (cascade.role == CssBoxRole.Text || display != CssDisplay.Block || inherited.display == CssDisplay.Flex ||
             inherited.isInlineFlex ||
             computed(FloatFlow, CssFloat.None, CssFloat.None) != CssFloat.None) return false
+        // 横排文档和引用块即使没有指定宽高，边距和内缩也由书内字号决定。
+        if (cascade.role == CssBoxRole.AuthorSpacing && !axes.vertical) return true
         // 单条短文本的局部 em 宽度和内外边距共用阅读字号。自定字号或自动居中仍用作者盒。
         if (cascade.role == CssBoxRole.ShortEntry && !axes.vertical && cascade.winner(FontSize) == null &&
             cascade.winner(MarginLeft, MARGINS.logical[axes.logicalAtPhysical(3)])?.value != CssKeyword.Auto &&

@@ -899,9 +899,10 @@ internal fun StyledElement.isEmptyTextBlock(): Boolean {
     }
 }
 
-internal enum class CssBoxRole { Text, Container, HeadingFrame, ShortEntry }
+internal enum class CssBoxRole { Text, Container, HeadingFrame, ShortEntry, AuthorSpacing }
 
 private fun CssElementContext.boxRole(): CssBoxRole {
+    if (tag == "html" || tag == "body" || tag == "blockquote") return CssBoxRole.AuthorSpacing
     if (tag in TEXT_BLOCKS || parent?.tag in HEADING_TAGS) return CssBoxRole.Text
     val first = element.children.firstOrNull { checkCancellation(); it is EpubElement } as? EpubElement
     if (first?.tag in HEADING_TAGS) return CssBoxRole.HeadingFrame

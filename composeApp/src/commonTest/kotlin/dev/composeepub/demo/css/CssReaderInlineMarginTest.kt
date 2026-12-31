@@ -66,7 +66,7 @@ class CssReaderInlineMarginTest {
     }
 
     @Test
-    fun `段落与表格边距随字号缩放且保留预格式行高`() {
+    fun `段落跟随阅读字号而表格边距采用书内字号且保留预格式行高`() {
         val chapter = chapter("p{margin:1em} body{line-height:1.7} .box{display:inline-block;margin:.25em}",
             additional = listOf(node("table", node("caption", EpubText("表题")),
                 node("tr", node("td", EpubText("格内"), node("span", EpubText("格内行内"), attributes = mapOf("class" to "box")))))),
@@ -78,11 +78,11 @@ class CssReaderInlineMarginTest {
         assertEquals(18f, paragraph.style.fontSize)
         assertMargins(paragraph, 18f, 18f, 18f, 18f)
         assertEquals(16f, nodes(authored).first { it.tag == "table" }.style.fontSize)
-        assertEquals(18f, nodes(reading).first { it.tag == "table" }.style.fontSize)
-        assertMargins(nodes(reading).last { it.tag == "span" }, 4.5f, 4.5f, 4.5f, 4.5f)
+        assertEquals(16f, nodes(reading).first { it.tag == "table" }.style.fontSize)
+        assertMargins(nodes(reading).last { it.tag == "span" }, 4f, 4f, 4f, 4f)
         val caption = nodes(reading).first { it.tag == "caption" }
-        assertEquals(18f, caption.style.fontSize)
-        assertEquals(30.6f, caption.style.lineHeight)
+        assertEquals(16f, caption.style.fontSize)
+        assertEquals(27.2f, caption.style.lineHeight)
         for ((structured, expected) in listOf(false to 34f, true to null)) {
             val pre = node("pre", EpubText("组件 abc"), attributes = mapOf("style" to
                 if (structured) "line-height:normal;text-align:center" else ""))

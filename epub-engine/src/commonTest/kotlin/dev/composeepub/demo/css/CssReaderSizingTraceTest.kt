@@ -13,6 +13,35 @@ import kotlin.test.assertIs
 
 class CssReaderSizingTraceTest {
     @Test
+    fun 横排正文区未声明宽度时页边距使用书内字号而缩进随阅读字号变化() {
+        val source = chapter("body{margin:2em 2.5em;padding-inline:calc(.5rem + 2px)}" +
+            "p{text-indent:2em}blockquote{margin:1em 3em}",
+            node("h1", null, EpubText("标题")), node("p", null, EpubText(SAMPLE)),
+            node("blockquote", null, EpubText(SAMPLE)))
+        for (size in listOf(16f, 18f, 24f)) {
+            val body = prepare(source, size).child(0)
+            assertEquals(40f, body.style.margin.left.value)
+            assertEquals(32f, body.style.margin.bottom.value)
+            assertEquals(10f, body.style.padding.right.value)
+            assertEquals(2f * size, body.child(1).style.textIndent)
+            assertEquals(48f, body.child(2).style.margin.left.value)
+            assertEquals(size, body.child(2).style.fontSize)
+        }
+    }
+
+    @Test
+    fun 文档边距沿作者相对字号链换算并保留百分比和固定值() {
+        val source = chapter("html{font-size:125%;margin:1rem}body{font-size:75%;margin:4px 10%;padding-inline:1em}",
+            node("p", null, EpubText(SAMPLE)))
+        val root = prepare(source, 24f)
+        assertEquals(20f, root.style.margin.left.value)
+        val body = root.child(0).style
+        assertEquals(4f, body.margin.top.value)
+        assertEquals(36f, body.margin.right.resolve(360f))
+        assertEquals(15f, body.padding.left.value)
+    }
+
+    @Test
     fun 空文本块按书内字号计算外边距且不影响同样式的有内容标题() {
         val source = chapter("""
             h1, p { font-size:1.25em; margin:.67em 0 }
