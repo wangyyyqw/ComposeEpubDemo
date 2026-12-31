@@ -1,0 +1,10 @@
+html, body, h2, section, div, p { margin: 0; padding: 0; }
+body { color: #244849; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+.frame { width: 228px; margin: 0 auto 12px; padding: 8px; background: #f6eedb; }
+.before { margin-bottom: 16px; height: 10px; background: #695348; }
+.after { margin-top: 14px; height: 10px; background: #695348; }
+section { margin: 22px 0 24px; background: #c87347; }
+p { height: 24px; margin: 8px 0; background: #447b72; }
+.upper section { overflow: visible; }
+.lower section { overflow: clip; }

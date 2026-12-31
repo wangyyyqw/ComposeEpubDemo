@@ -340,6 +340,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 123 | 院落与漏窗叠景 · [CSS](tools/epub_styles/123-院落与漏窗叠景.css) · [HTML](tools/epub_styles/123-院落与漏窗叠景.html) | 组合两层圆角和多边形裁剪，检查渐变、边框和斜边。 |
 | 124 | 院落与借景入画 · [CSS](tools/epub_styles/124-院落与借景入画.css) · [HTML](tools/epub_styles/124-院落与借景入画.html) | 给普通图片的父块添加圆角边框，检查图片与窗沿的交界。 |
 | 125 | 院落与横窗透光 · [CSS](tools/epub_styles/125-院落与横窗透光.css) · [HTML](tools/epub_styles/125-院落与横窗透光.html) | 对比单轴 clip 与双轴 clip，检验子块在开放轴上的直角。 |
+| 126 | 回廊与两扇屏风 · [CSS](tools/epub_styles/126-回廊与两扇屏风.css) · [HTML](tools/epub_styles/126-回廊与两扇屏风.html) | 对比可见溢出与双轴裁剪，核查父子外距与兄弟外距折叠。 |
+| 127 | 回廊与夹墙藏间 · [CSS](tools/epub_styles/127-回廊与夹墙藏间.css) · [HTML](tools/epub_styles/127-回廊与夹墙藏间.html) | 比较隐藏和自动滚动容器，确认上下各保留 8px 子块外距。 |
+| 128 | 回廊与叠院深浅 · [CSS](tools/epub_styles/128-回廊与叠院深浅.css) · [HTML](tools/epub_styles/128-回廊与叠院深浅.html) | 嵌套两级外距，区分纵向滚动和仅裁剪纵轴的首尾留白。 |
+| 129 | 回廊与门槛高低 · [CSS](tools/epub_styles/129-回廊与门槛高低.css) · [HTML](tools/epub_styles/129-回廊与门槛高低.html) | 分别用内距、逻辑边框阻断父子外距折叠，检查两侧背景范围。 |
+| 130 | 回廊与回廊有风 · [CSS](tools/epub_styles/130-回廊与回廊有风.css) · [HTML](tools/epub_styles/130-回廊与回廊有风.html) | 组合相邻正负外距和容器内的两段，检查折叠后的色块间距。 |
 
 ### 回归与对照采集
 
