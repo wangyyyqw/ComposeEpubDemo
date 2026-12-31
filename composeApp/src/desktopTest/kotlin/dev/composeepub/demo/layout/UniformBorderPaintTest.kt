@@ -120,6 +120,50 @@ class UniformBorderPaintTest {
     }
 
     @Test
+    fun 多色圆角保留弧线和每一侧的颜色且双线有空隙() {
+        val radius = CssClipPath(CssClipPathKind.Inset, insetRadiiX = List(4) { CssLength(16f) })
+        for (style in listOf(CssBorderStyle.Solid, CssBorderStyle.Double)) {
+            val dark = CssBorderSide(6f, style, 0xFF000000u)
+            // 品红在 RGBA 和 BGRA 下的通道顺序相同。
+            val magenta = CssBorderSide(9f, style, 0xFFFF00FFu)
+            val sides = CssBorders(dark, magenta, dark, magenta)
+            val box = ReaderBackgroundBox(sides, CssInsets(), CssBackgroundClip.BorderBox, radius)
+            val border = ReaderBorder(sides, Rect(4f, 5f, 60f, 45f), true, true, roundedBox = box)
+            val pixels = raster { drawReaderBorder(border, BlendMode.SrcOver) }
+            fun pixel(x: Int, y: Int, component: Int = 0) = pixels[(y * 192 + x) * 4 + component].toInt() and 255
+            assertEquals(255, pixel(15, 18, 1))
+            assertEquals(0, pixel(96, 18))
+            assertEquals(255, pixel(16, 75))
+            assertEquals(0, pixel(16, 75, 1))
+            assertEquals(0, pixel(27, 30, 1))
+            assertEquals(255, pixel(48, 48, 1))
+            val gap = if (style == CssBorderStyle.Double) 255 else 0
+            assertEquals(gap, pixel(96, 24))
+            assertEquals(gap, pixel(25, 75, 1))
+        }
+    }
+
+    @Test
+    fun 超高圆角等比缩小后再计算内圈和底色() {
+        val side = CssBorderSide(8f, CssBorderStyle.Solid, 0xFF000000u)
+        val sides = CssBorders(side, side, side, side)
+        fun draw(scale: Float): ByteArray {
+            val radius = CssClipPath(CssClipPathKind.Inset,
+                insetRadiiX = listOf(22f, 12f, 14f, 22f).map { CssLength(it * scale) },
+                insetRadiiY = listOf(20f, 10f, 14f, 20f).map { CssLength(it * scale) })
+            val box = ReaderBackgroundBox(sides, CssInsets(), CssBackgroundClip.PaddingBox, radius)
+            val rect = Rect(4f, 5f, 60f, 45f)
+            val border = ReaderBorder(sides, rect, true, true, roundedBox = box)
+            return raster {
+                val inner = box.paddingBox(rect)
+                drawPath(box.innerShape(rect, inner).shape(inner), Color.Gray)
+                drawReaderBorder(border, BlendMode.SrcOver)
+            }
+        }
+        assertContentEquals(draw(1f), draw(2f))
+    }
+
+    @Test
     fun 缺边虚线沿底部圆角绘制且不补画顶边() {
         val side = CssBorderSide(2f, CssBorderStyle.Dashed, 0xFF000000u)
         val sides = CssBorders(left = side, right = side, bottom = side)

@@ -24,6 +24,7 @@ import kotlin.math.floor
 /** 圆角取自原边框盒，轮廓扩张时直角仍保持直角。 */
 internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: Boolean = false): Path {
     val rounded = radius ?: return Path().apply { addRect(rect) }
+    if (delta < 0f && !outline) return innerShape(rect.inflate(-delta), rect).shape(rect)
     fun grow(length: CssLength, extent: Float): CssLength {
         val value = length.resolve(extent - delta * 2f)
         if (outline && value == 0f) return CssLength(0f)
@@ -41,17 +42,22 @@ internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: B
     return clipPathFor(adjusted, rect, starts, ends) ?: Path()
 }
 
-/** 百分比圆角按外框解算，再扣除每个角到实际绘制区的水平及竖直距离。 */
+/** 相邻圆角挤在一起时四角共用最小缩放比例，再扣除各边到内圈的距离。 */
 internal fun ReaderBackgroundBox.innerShape(bounds: Rect, area: Rect): ReaderBackgroundBox {
-    val rounded = radius ?: return this
-    fun inner(length: CssLength, extent: Float, width: Float) =
-        CssLength((length.resolve(extent) - width).coerceAtLeast(0f))
+    val rounded = radius?.takeIf { it.insetRadiiX.isNotEmpty() } ?: return this
+    val outer = rounded.insetRoundRect(bounds, bounds, starts, ends)
+    val corners = listOf(outer.topLeftCornerRadius, outer.topRightCornerRadius,
+        outer.bottomRightCornerRadius, outer.bottomLeftCornerRadius)
+    val horizontal = maxOf(corners[0].x + corners[1].x, corners[2].x + corners[3].x)
+    val vertical = maxOf(corners[0].y + corners[3].y, corners[1].y + corners[2].y)
+    val scale = minOf(1f, bounds.width / maxOf(bounds.width, horizontal), bounds.height / maxOf(bounds.height, vertical))
+    fun inner(value: Float, width: Float) = CssLength((value * scale - width).coerceAtLeast(0f))
     return copy(radius = rounded.copy(
-        insetRadiiX = rounded.insetRadiiX.mapIndexed { i, length ->
-            inner(length, bounds.width, if (i == 0 || i == 3) area.left - bounds.left else bounds.right - area.right)
+        insetRadiiX = corners.mapIndexed { i, corner ->
+            inner(corner.x, if (i == 0 || i == 3) area.left - bounds.left else bounds.right - area.right)
         },
-        insetRadiiY = rounded.insetRadiiY.mapIndexed { i, length ->
-            inner(length, bounds.height, if (i < 2) area.top - bounds.top else bounds.bottom - area.bottom)
+        insetRadiiY = corners.mapIndexed { i, corner ->
+            inner(corner.y, if (i < 2) area.top - bounds.top else bounds.bottom - area.bottom)
         },
     ))
 }

@@ -2,6 +2,7 @@ package dev.composeepub.demo.layout
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -87,16 +88,17 @@ private fun DrawScope.drawReaderBorderContent(border: ReaderBorder, inkBlend: Bl
     )
     listOf(sides.top, sides.right, sides.bottom, sides.left).forEachIndexed { index, side ->
         if (widths[index] <= 0f) return@forEachIndexed
-        val next = (index + 1) % 4
-        val clip = Path().apply {
-            moveTo(outer[index].x, outer[index].y)
-            lineTo(outer[next].x, outer[next].y)
-            lineTo(inner[next].x, inner[next].y)
-            lineTo(inner[index].x, inner[index].y)
-            close()
-        }
-        clipPath(clip) { drawBorderSide(side, box, index) }
+        clipPath(borderSideClip(outer, inner, index)) { drawBorderSide(side, box, index) }
     }
+}
+
+private fun borderSideClip(outer: List<Offset>, inner: List<Offset>, index: Int) = Path().apply {
+    val next = (index + 1) % 4
+    moveTo(outer[index].x, outer[index].y)
+    lineTo(outer[next].x, outer[next].y)
+    lineTo(inner[next].x, inner[next].y)
+    lineTo(inner[index].x, inner[index].y)
+    close()
 }
 
 /** 按外框解算百分比半径，内圈同步收缩。续页接缝向外延伸后裁掉横边。 */
@@ -150,8 +152,12 @@ private fun DrawScope.drawRoundedSides(box: ReaderBackgroundBox, rect: Rect, ble
     val visible = listOf(sides.top, sides.right, sides.bottom, sides.left).filter { it.effectiveWidth > 0f }
     val first = visible.firstOrNull() ?: return false
     val ink = first.color ?: return false
-    val dashed = first.style == CssBorderStyle.Dashed && visible.all { it == first }
-    if (!dashed && visible.any { it.style != CssBorderStyle.Solid || it.color != ink }) return false
+    when (first.style) {
+        CssBorderStyle.Dashed -> if (visible.any { it != first }) return false
+        CssBorderStyle.Solid, CssBorderStyle.Double -> if (visible.any { it.style != first.style }) return false
+        else -> return false
+    }
+    val dashed = first.style == CssBorderStyle.Dashed
     val outer = rect.copy(
         top = if (box.starts) rect.top else rect.top - sides.top.effectiveWidth,
         bottom = if (box.ends) rect.bottom else rect.bottom + sides.bottom.effectiveWidth,
@@ -160,15 +166,46 @@ private fun DrawScope.drawRoundedSides(box: ReaderBackgroundBox, rect: Rect, ble
     val path = if (dashed) Path().apply { addPath(contour) } else contour
     path.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
     val inner = box.paddingBox(outer)
-    if (!inner.isEmpty) path.addPath(box.innerShape(outer, inner).shape(inner))
+    val inset = box.innerShape(outer, inner)
+    if (!inner.isEmpty) path.addPath(inset.shape(inner))
+    if (first.style == CssBorderStyle.Double) {
+        for (fraction in listOf(1f / 3f, 2f / 3f)) {
+            val stripe = lerp(outer, inner, fraction)
+            if (!stripe.isEmpty) path.addPath(box.innerShape(outer, stripe).shape(stripe))
+        }
+    }
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {
         if (dashed) {
             // 沿外轮廓连续排布虚线，仅保留落在边框环内的半幅描边。
             val stroke = Stroke(2f * first.effectiveWidth, pathEffect = PathEffect.dashPathEffect(first.dashIntervals()))
             clipPath(path) { drawPath(contour, Color(ink.toInt()), style = stroke, blendMode = blend) }
-        } else drawPath(path, Color(ink.toInt()), blendMode = blend)
+        } else if (visible.all { it.color == ink }) drawPath(path, Color(ink.toInt()), blendMode = blend)
+        else drawBorderColors(inset, outer, inner, path, blend)
     }
     return true
+}
+
+/** 颜色分界按相邻边宽的比例向内延伸，直到进入圆角内沿，避免直角裁片切断弧线。 */
+private fun DrawScope.drawBorderColors(box: ReaderBackgroundBox, outer: Rect, inner: Rect, ring: Path, blend: BlendMode) {
+    val sides = listOf(box.border.top, box.border.right, box.border.bottom, box.border.left)
+    val corners = listOf(outer.topLeft, outer.topRight, outer.bottomRight, outer.bottomLeft)
+    val targets = listOf(inner.topLeft, inner.topRight, inner.bottomRight, inner.bottomLeft)
+    val radius = box.radius?.takeIf { it.insetRadiiX.isNotEmpty() }
+    val joins = targets.mapIndexed { i, target ->
+        if (inner.isEmpty) return@mapIndexed outer.center
+        val vector = target - corners[i]
+        if (radius == null || vector == Offset.Zero) return@mapIndexed target
+        val rx = radius.insetRadiiX[i].value
+        val ry = radius.insetRadiiY[i].value
+        val x = if (vector.x == 0f) Float.POSITIVE_INFINITY else rx / kotlin.math.abs(vector.x)
+        val y = if (vector.y == 0f) Float.POSITIVE_INFINITY else ry / kotlin.math.abs(vector.y)
+        target + vector * minOf(x, y)
+    }
+    sides.forEachIndexed { i, side ->
+        if (side.effectiveWidth <= 0f) return@forEachIndexed
+        val color = side.color ?: return@forEachIndexed
+        clipPath(borderSideClip(corners, joins, i)) { drawPath(ring, Color(color.toInt()), blendMode = blend) }
+    }
 }
 
 // 冻结 Flutter 的完整等边实线框一次描边，四角与外沿只计算一次覆盖率。
