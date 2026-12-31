@@ -36,7 +36,7 @@ class PositionedPaginationTest {
     }
 
     @Test
-    fun 悬挂标题的资料框保留段落和行内大字的作者行高与段距() {
+    fun 悬挂标题的资料框与普通段落共用阅读行高和段距且大字保留比例() {
         val css = "*{margin:0;padding:0}p{font-size:.8em;line-height:1.35em;margin:1em 0}" +
             "strong{font-size:1.2em}.panel{position:relative;border:3px double blue}" +
             ".label{position:absolute;top:-10px;background:blue}"
@@ -48,11 +48,13 @@ class PositionedPaginationTest {
             val (panel, prose) = content.children.filterIsInstance<StyledElement>()
             val paragraph = panel.children.filterIsInstance<StyledElement>().last()
             val strong = paragraph.children.single() as StyledElement
-            assertEquals(21.6f, paragraph.style.lineHeight)
-            assertEquals(21.6f, strong.style.lineHeight)
-            assertEquals(16f, paragraph.style.margin.top.value)
-            assertEquals(16f, paragraph.style.margin.bottom.value)
-            assertEquals(25.6f, prose.style.lineHeight)
+            assertEquals(20f, paragraph.style.fontSize)
+            assertEquals(32f, paragraph.style.lineHeight)
+            assertEquals(24f, strong.style.fontSize)
+            assertEquals(38.4f, strong.style.lineHeight)
+            assertEquals(10f, paragraph.style.margin.top.value)
+            assertEquals(10f, paragraph.style.margin.bottom.value)
+            assertEquals(32f, prose.style.lineHeight)
             assertEquals(10f, prose.style.margin.top.value)
         }
     }
