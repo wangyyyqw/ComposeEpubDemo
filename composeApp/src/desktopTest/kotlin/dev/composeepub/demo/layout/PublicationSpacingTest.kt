@@ -47,6 +47,18 @@ class PublicationSpacingTest {
         }
     }
 
+    @Test
+    fun 列表首尾项与列表边距相加后再和相邻块折叠() {
+        val body = "<p>首</p><ul><li>甲</li><li>乙</li></ul><ol><li>丙</li><li>丁</li></ol><p>末</p>"
+        val css = "ol,ul{margin:12px 0 18px 30px;padding:0}li{margin:5px 0 7px}"
+        fun gaps(extra: String) = pages(body, css + extra, height = 500).single().lines.zipWithNext { a, b ->
+            kotlin.math.round(b.rect.top - a.rect.bottom).toInt()
+        }
+        assertEquals(listOf(17, 7, 25, 7, 25), gaps(""))
+        assertEquals(listOf(11, 4, 25, 4, 25), gaps("li{margin-top:-3px}p{margin:14px 0 11px}"))
+        assertEquals(listOf(20, 7, 31, 7, 31), gaps("ol,ul{padding:3px 0 6px}"))
+    }
+
     private fun pages(body: String, css: String, height: Int = 160, trim: Boolean = true): List<ReaderPage> {
         val reset = "html,body,p,figure,figcaption{margin:0;padding:0}"
         val entries = progressBookEntries(listOf(body), reset + css) + mapOf(

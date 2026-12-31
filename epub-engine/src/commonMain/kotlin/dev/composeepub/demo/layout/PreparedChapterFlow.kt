@@ -52,6 +52,8 @@ internal class PreparedBox(
     val marginBottom: Float,
     initialHasBlockChild: Boolean = false,
 ) {
+    var lastListItem: StyledElement? = null
+    var lastItemMargin = 0f
     var hasBlockChild = initialHasBlockChild
     var hasPromotedChild = false
     var lastContent: PreparedContent? = null
@@ -349,7 +351,7 @@ internal class PreparedChapterFlow(
             for (parent in boxes.dropLast(1)) parent.lastContent = end
         }
         emit(end)
-        emit(PreparedMargin(box.marginBottom))
+        emit(PreparedMargin(bottomMargin(box)))
         boxes.removeAt(boxes.lastIndex)
         if (box.hasContent || box.hasEmptyExtent) boxes.lastOrNull()?.let { parent ->
             parent.hasBlockChild = true
@@ -363,6 +365,16 @@ internal class PreparedChapterFlow(
             emit(PreparedGroup(events, box.node.style.breakInsideAvoid, box.node.style.breakAfterAvoid,
                 layoutContract == ChapterLayoutContract.FrozenPublication && box.node.tag == "figure"))
         }
+    }
+
+    // 末项下距归入列表外距后才参与兄弟折叠。
+    private fun bottomMargin(box: PreparedBox): Float {
+        val parent = boxes.getOrNull(boxes.lastIndex - 1)
+        if (box.node.tag == "li" && parent != null && parent.lastListItem === box.node) {
+            parent.lastItemMargin = box.marginBottom
+            return 0f
+        }
+        return box.marginBottom + box.lastItemMargin
     }
 
     /** 独立背景必须只有一个排版块，实际是否占满版心由分页后的边框盒决定。 */

@@ -421,20 +421,31 @@ private class ChapterFlow(
 
     private fun isTopCollapsed(node: StyledElement): Boolean = collapsedTopNodes.any { it === node }
 
+    // 普通列表按首尾项分配上下留白，带边框或独立格式上下文的列表保留原盒。
+    private fun StyledElement.flowList() = layoutContract == ChapterLayoutContract.FrozenPublication &&
+        (tag == "ul" || tag == "ol") && style.display == CssDisplay.Block &&
+        style.writingMode == CssWritingMode.HorizontalTb && style.float == CssFloat.None &&
+        !style.outOfFlowPosition && !style.clipOverflow && style.border.vertical == 0f
+
+    private fun topMargin(node: StyledElement, width: Float): Float =
+        node.style.margin.top.resolve(width) + if (node.flowList()) node.style.padding.top.resolve(width) else 0f
+
     /** 首个普通流块的上外边距与祖先折叠；浮动、绝对定位和只含空白的文本不阻断折叠。 */
     private fun planTopMarginCollapse(node: StyledElement, width: Float): Float {
         val consumed = isTopCollapsed(node)
-        val own = node.style.margin.top.resolve(width)
+        val own = topMargin(node, width)
         if (consumed) return 0f
         val chain = mutableListOf<StyledElement>()
         val childMargin = firstInFlowTopMargin(node, width, chain)
         if (childMargin != null) chain.forEach { if (!isTopCollapsed(it)) collapsedTopNodes += it }
-        return collapseTopMargins(own, childMargin)
+        return collapseTopMargins(node, own, childMargin)
     }
 
     /** 正外边距取大、负外边距取小，异号相加；与 CSS 折叠结果一致。 */
-    private fun collapseTopMargins(first: Float, second: Float?): Float = when {
+    private fun collapseTopMargins(parent: StyledElement, first: Float, second: Float?): Float = when {
         second == null -> first
+        // 正式分页把列表上距加到首项，再与前一个在流块折叠。
+        parent.flowList() -> first + second
         first >= 0f && second >= 0f -> maxOf(first, second)
         first <= 0f && second <= 0f -> minOf(first, second)
         else -> first + second
@@ -445,7 +456,7 @@ private class ChapterFlow(
         val style = node.style
         if (style.display != CssDisplay.Block && style.display != CssDisplay.ListItem) return null
         if (style.float != CssFloat.None || style.position == CssPosition.Absolute || style.position == CssPosition.Fixed) return null
-        if (style.clipOverflow || style.border.top.effectiveWidth > 0f || style.padding.top.resolve(width) > 0f) return null
+        if (style.clipOverflow || style.border.top.effectiveWidth > 0f || !node.flowList() && style.padding.top.resolve(width) > 0f) return null
         var child: StyledElement? = null
         for (candidate in node.children) {
             when (candidate) {
@@ -464,12 +475,12 @@ private class ChapterFlow(
         val target = child ?: return null
         if (target.style.clear != CssClear.None) return null
         val childWidth = style.resolveFlowWidth(width)
-        val own = target.style.margin.top.resolve(childWidth)
+        val own = topMargin(target, childWidth)
         val nextChain = mutableListOf<StyledElement>()
         val deeper = firstInFlowTopMargin(target, childWidth, nextChain)
         chain += target
         chain += nextChain
-        return collapseTopMargins(own, deeper)
+        return collapseTopMargins(target, own, deeper)
     }
 
     suspend fun block(
@@ -581,8 +592,14 @@ private class ChapterFlow(
             node.tag == "body" && style.writingMode != CssWritingMode.HorizontalTb
         val marginTop = if (pageRootVerticalBody) 0f else activeBox.margin.top.resolve(parent.width)
         val marginBottom = if (pageRootVerticalBody) 0f else activeBox.margin.bottom.resolve(parent.width)
-        prepared.block(PreparedBox(node, band, activeBox.insetTop, activeBox.insetBottom, activeBox::resolveHeight, promoted,
-            marginTop, marginBottom, initialHasBlockChild = gallery)) {
+        val list = node.flowList()
+        val preparedBox = PreparedBox(node, band, if (list) 0f else activeBox.insetTop, if (list) 0f else activeBox.insetBottom,
+            activeBox::resolveHeight, promoted, marginTop, marginBottom + if (list) activeBox.insetBottom else 0f,
+            initialHasBlockChild = gallery)
+        if (list) preparedBox.lastListItem = node.children.lastOrNull {
+            it is StyledElement && it.style.display != CssDisplay.None
+        } as? StyledElement
+        prepared.block(preparedBox) {
             if (preparedGallery != null) {
                 prepared.gallery(preparedGallery)
             } else if (multicol != null) {
