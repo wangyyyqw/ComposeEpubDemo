@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -71,5 +72,29 @@ class ReaderInlineFlowTest {
         assertEquals(base + 10f, distance(10f), .1f)
         assertEquals(base, distance(10f, ".row {margin:0}"), .1f)
         assertEquals(base + 4f, distance(10f, ".row {margin:4px 0}"), .1f)
+    }
+
+    @Test
+    fun 页首负外边距同时上移浮动与普通图且浮动结束后恢复整行居中() {
+        val html = "<div class='side'><div><img src='a.png'/></div></div>" +
+            "<div class='right'><img src='b.png'/></div><h2>标题</h2>"
+        val css = "html,body,div{margin:0;padding:0}.side{float:left;width:50%;margin-bottom:10px}" +
+            ".right{text-align:right;margin:-32px 0 0}h2{margin:-40px 0 0;text-align:center}"
+        withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val root = styleChapter(chapter, CssReaderStyle(fontSize = 20f, paragraphSpacing = 10f), 16f)
+            val page = paginateChapterWithImageMetadata(chapter, root, 364, 713, measurer,
+                checkCancellation = {}, paperBounds = Rect(-10f, -83f, 374f, 770f),
+                imageFor = { ImageBitmap(80, if (it.endsWith("a.png")) 120 else 190) }).single()
+            assertEquals(2, page.images.size)
+            assertTrue(page.hasImageMarginOverflow)
+            for (image in page.images) {
+                assertEquals(-32f, image.contentRect.top, .1f)
+                assertTrue(page.blockImageClips.getValue(image.paintOrder).clipEdges.top)
+            }
+            val title = page.lines.single().rect
+            assertEquals(118f, title.top, .1f)
+            assertEquals(182f, title.center.x, .1f)
+        }
     }
 }

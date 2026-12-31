@@ -414,7 +414,7 @@ private class ChapterFlow(
     private fun planTopMarginCollapse(node: StyledElement, width: Float): Float {
         val consumed = isTopCollapsed(node)
         val own = node.style.margin.top.resolve(width)
-        if (consumed || own < 0f) return if (consumed) 0f else own
+        if (consumed) return 0f
         val chain = mutableListOf<StyledElement>()
         val childMargin = firstInFlowTopMargin(node, width, chain)
         if (childMargin != null) chain.forEach { if (!isTopCollapsed(it)) collapsedTopNodes += it }
@@ -429,7 +429,7 @@ private class ChapterFlow(
         else -> first + second
     }
 
-    /** 沿首个子块链求折叠后的正上外边距；遇到边框、内边距、BFC 或行内内容停止。 */
+    /** 沿首个子块链求折叠后的上外边距；遇到边框、内边距、BFC 或行内内容停止。 */
     private fun firstInFlowTopMargin(node: StyledElement, width: Float, chain: MutableList<StyledElement>): Float? {
         val style = node.style
         if (style.display != CssDisplay.Block && style.display != CssDisplay.ListItem) return null
@@ -454,7 +454,6 @@ private class ChapterFlow(
         if (target.style.clear != CssClear.None) return null
         val childWidth = style.resolveFlowWidth(width)
         val own = target.style.margin.top.resolve(childWidth)
-        if (own < 0f) return null
         val nextChain = mutableListOf<StyledElement>()
         val deeper = firstInFlowTopMargin(target, childWidth, nextChain)
         chain += target
@@ -604,7 +603,8 @@ private class ChapterFlow(
             images.borderImage(style)?.takeIf { visible }, style.opacity, style.clipPath,
             style.filters, style.transforms, style.transformOriginX, style.transformOriginY,
             Rect(activeBox.borderLeft, 0f, activeBox.borderLeft + activeBox.borderWidth, 0f),
-            style.padding, activeBox.margin,
+            // 排版已将折叠距离计入祖先，绘制边界仍需保留本块的负上距。
+            style.padding, if (style.margin.top.value < 0f) activeBox.margin.copy(top = style.margin.top) else activeBox.margin,
             backdropFilters = style.backdropFilters,
             mixBlendMode = style.mixBlendMode,
             backgroundBox = style.readerBackgroundBox(activeBox.containingWidth),

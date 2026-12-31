@@ -288,6 +288,7 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 071 | 浮动首字与连续注音 · [CSS](tools/epub_styles/071-浮动首字与连续注音.css) · [HTML](tools/epub_styles/071-浮动首字与连续注音.html) | 364px 版心、20px 阅读字号下，左浮动首字 56px，行高 50.4px，右距 11.2px。前两行绕排，恢复全宽时拼音避让上一行，正文无截断。保留标题 3em 上距和四句居中诗文。 |
 | 072 | SVG 直引窄版封面 · [CSS](tools/epub_styles/072-SVG直引窄版封面.css) · [HTML](tools/epub_styles/072-SVG直引窄版封面.html) | OPF 声明 005 的 `cover.png`，独立 SVG 直接引用同目录 `cover~slim.png`。1080×1440 视框不压扁窄版，橙色封面铺满整纸，无阅读边距和状态栏。非封面 SVG 的 image 默认等比居中，遵循自身的 `preserveAspectRatio`。 |
 | 073 | 居中短段与带框正文 · [CSS](tools/epub_styles/073-居中短段与带框正文.css) · [HTML](tools/epub_styles/073-居中短段与带框正文.html) | 阅读字号 20px、行高 1.6 时，三行署名均为 16px，行高 20.8px，段距 16px，通用 2em 缩进归零。说明文字为 15px，行高 24px，保留 5px 左边框和 10px 左内边距。头图三边出血并保持比例，标题上距 30px。 |
+| 074 | 浮动避让与居中长段 · [CSS](tools/epub_styles/074-浮动避让与居中长段.css) · [HTML](tools/epub_styles/074-浮动避让与居中长段.html) | 首个普通块的负上距与祖先折叠，左浮动图与右图一起上移，单图 div 不补段距。标题行越过浮动外框底部后按整行居中。阅读字号 20px、行高 1.6 时，两层 0.8em 的长段字号 12.8px、行高 20.48px，短句保留 15.36px 行高。 |
 
 ### 回归与对照采集
 

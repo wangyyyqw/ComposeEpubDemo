@@ -2081,8 +2081,11 @@ internal class PageComposer(
         return contentTop to trim
     }
 
-    private fun flowTop(trimMargin: Boolean): Float =
-        (used + leading + cloneLeading + if (trimMargin) negativeMargin else pendingMargin).coerceAtLeast(0f)
+    private fun flowTop(trimMargin: Boolean): Float {
+        // 首屏允许折叠后的负外边距进入纸面上缘，续页仍从版心开始。
+        val floor = if (pages.isEmpty() && used == 0f) activeBands.lastOrNull()?.band?.paper?.top ?: 0f else 0f
+        return (used + leading + cloneLeading + if (trimMargin) negativeMargin else pendingMargin).coerceAtLeast(floor)
+    }
 
     /** 用同一作者流坐标预测真实末尾和指定高度补白；续框占位不进入该坐标。 */
     private fun tailExtent(extent: Float, endings: List<PreparedBox>): Float {
@@ -2123,7 +2126,7 @@ internal class PageComposer(
             val band = active.band
             val range = draft.bands[band]
             val start = if (active.continued) outerTop else
-                (top - leading - pendingMargin + active.startLeading).coerceAtLeast(minOf(0f, active.box.marginTop))
+                (top - leading - pendingMargin + active.startLeading).coerceAtLeast(minOf(0f, active.box.marginTop, active.startLeading))
             if (range != null) draft.bands[band] = range.copy(bottom = maxOf(range.bottom, bottom))
             else if (bottom > start) draft.bands[band] = BandRange(start, bottom, !active.continued, order = draft.nextOrder())
             if (active.pendingPositioned.isNotEmpty() && band in draft.bands) releasePositioned(active)
@@ -2486,6 +2489,13 @@ internal class PageComposer(
             )
         }
         val images = draft.images.map { image ->
+            // 浮动子页合入后，按最终流坐标同时放开纸面与块图的上沿裁剪。
+            if (image.contentRect.top < 0f) {
+                val clip = draft.blockImageClips[image.paintOrder]
+                if (clip != null && !clip.bleed.top) {
+                    draft.blockImageClips[image.paintOrder] = clip.copy(marginEdges = clip.marginEdges.copy(top = true))
+                }
+            }
             val shift = relative.of(image.paintGroupId)
             if (shift == Offset.Zero) image else image.withGeometry(
                 rect = image.rect.translate(shift), drawRect = image.drawRect?.translate(shift),

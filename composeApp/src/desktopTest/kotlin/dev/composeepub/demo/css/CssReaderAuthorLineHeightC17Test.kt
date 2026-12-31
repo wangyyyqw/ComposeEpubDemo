@@ -205,4 +205,21 @@ class CssReaderAuthorLineHeightC17Test {
             "html,body,p { margin:0; padding:0 } $css")
         withEpubBook(entries) { book -> test(book.loadChapter(0)) }
     }
+
+    @Test
+    fun 居中长段仅覆盖行高并保留嵌套字号与短标题行高() {
+        val text = "文字".repeat(25)
+        val html = "<div><div>短标题</div><div>$text</div><div>$text<br/>署名</div></div>"
+        val css = "div{text-align:center;font-size:.8em;line-height:1.2em}"
+        withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+            val root = styleChapter(book.loadChapter(0), CssReaderStyle(fontSize = 20f), 16f, null)
+            val body = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
+            val box = body.children.filterIsInstance<StyledElement>().single()
+            val (title, prose, list) = box.children.filterIsInstance<StyledElement>().map { it.style }
+            assertEquals(12.8f, prose.fontSize, .01f)
+            assertEquals(20.48f, assertNotNull(prose.lineHeight), .01f)
+            assertEquals(15.36f, assertNotNull(title.lineHeight), .01f)
+            assertEquals(15.36f, assertNotNull(list.lineHeight), .01f)
+        }
+    }
 }

@@ -62,9 +62,16 @@ internal class CssReaderScope(
     // 长段的边框和横向内边距只影响盒模型，应用阅读行高时不改写局部字号。
     private val framedProse = ordinary && !compact && !prose && !shortParagraph && element.tag == "p" &&
         element.isProseBlock(allowFrame = true)
+    // 居中长段只应用阅读行高，保留相对字号链及显式分行的题署。
+    private val centeredProse = ordinary && !compact && css.textAlign == CssTextAlign.Center &&
+        css.whiteSpace == CssWhiteSpace.Normal && (element.tag == "p" || element.tag == "div") &&
+        element.hasInlineTextOnly() && !element.isShortDisplayText() &&
+        element.children.none { it is StyledElement && it.tag == "br" }
+    private val singleImageBox = imageRow && element.tag == "div" &&
+        element.children.count { it is StyledElement && it.style.display != CssDisplay.None } == 1
     private val proseDiv = prose && element.tag == "div"
     private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
-        css.display == CssDisplay.Block && (imageRow || proseDiv || element.tag == "p" && !shortParagraph)
+        css.display == CssDisplay.Block && (imageRow && !singleImageBox || proseDiv || element.tag == "p" && !shortParagraph)
     }
     // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
     private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
@@ -120,7 +127,7 @@ internal class CssReaderScope(
             authoredProseCompact = compact, authoredProseStructured = false)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
-        val height = reader.overrideHeight.takeIf { (prose || framedProse || breakRow) && !keepLineHeight }
+        val height = reader.overrideHeight.takeIf { (prose || framedProse || centeredProse || breakRow) && !keepLineHeight }
         val measure = lineDeclaration?.value as? CssMeasure
         val local = if (component && measure != null && (lineUnit == CssUnit.Percent || lineUnit == CssUnit.Em)) {
             CssLocalLineHeight(CssLineHeight(measure.length(size, 0f).resolve(size), proportional = false))

@@ -1,0 +1,72 @@
+/* 原章使用 p5.jpg 云纹和 zw、llf、kt 字体，样书使用自制云纹和回退字体。 */
+body {
+    padding: 0%;
+    margin-top: 0%;
+    margin-bottom: 0%;
+    margin-left: 1%;
+    margin-right: 1%;
+    line-height: 130%;
+    text-align: justify;
+    font-family: "DK-SONGTI", "st", "宋体", "zw", sans-serif;
+}
+div {
+    margin: 0px;
+    padding: 0px;
+    line-height: 130%;
+    text-align: center;
+    font-family: "zw";
+}
+.neirong {
+    background: #ffffff url(../056/Images/cloud.png) no-repeat center;
+    background-size: 100%;
+    background-position: top center;
+    background-attachment: fixed;
+    background-size: cover;
+    background-repeat:no-repeat
+}
+/* 左浮动占容器宽度的一半 */
+div.duokan-float-left {
+  width: 50%;
+  float: left;
+  margin-left: 0.5em;
+  margin-bottom: 0.5em;
+  margin-top: 0;
+  text-align: center;
+}
+/* 多看 图框 */
+.duokan-image-single {
+	text-align: center;
+}
+div.tupianA {
+    text-align: right;
+    text-indent: 0em;
+    margin: -2em 0em 0em 0em;
+    duokan-text-indent: 0em;
+}
+img.tupianA {
+    width: 25%;
+}
+.zj {
+	margin: 1em 0.5em 0.5em;
+	text-indent: 0em;
+	line-height: 1.2em;
+	font-size: 0.8em;
+	color: #666666;
+}
+h2.neirong {
+    font-family: "llf", "kt", "DK-KAITI", "楷体", sans-serif;
+    text-align: center;
+    font-weight:900;
+    font-size: 1.0em;
+    margin: -2em 0em 1.5em 0em;
+    color: #413245;
+    line-height: 130%;
+}
+h2.neirong b {
+    font-family: "llf", "DK-HEITI", "黑体", sans-serif;
+    font-size: 1.3em;
+    border-radius: 5px;
+    font-weight:900;
+    padding: 5px;
+    color: #cd5b4f;
+}
