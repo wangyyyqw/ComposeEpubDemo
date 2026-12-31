@@ -505,6 +505,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 288 | 釉彩与描金 · [CSS](tools/epub_styles/288-釉彩与描金.css) · [HTML](tools/epub_styles/288-釉彩与描金.html) | 检查 currentColor、圆头描边和镂空边线。 |
 | 289 | 釉彩与倒影 · [CSS](tools/epub_styles/289-釉彩与倒影.css) · [HTML](tools/epub_styles/289-釉彩与倒影.html) | 同一路径分别平移和绕中心旋转。 |
 | 290 | 釉彩与连纹 · [CSS](tools/epub_styles/290-釉彩与连纹.css) · [HTML](tools/epub_styles/290-釉彩与连纹.html) | 八幅路径图跨页，验证图层状态和原文定位。 |
+| 291 | 铸字与字模 · [CSS](tools/epub_styles/291-铸字与字模.css) · [HTML](tools/epub_styles/291-铸字与字模.html) | 同一段文字对照项目字模和普通衬线体。 |
+| 292 | 铸字与复刻 · [CSS](tools/epub_styles/292-铸字与复刻.css) · [HTML](tools/epub_styles/292-铸字与复刻.html) | CSS 引用目录仅大小写不同，比较字形与行宽。 |
+| 293 | 铸字与选字 · [CSS](tools/epub_styles/293-铸字与选字.css) · [HTML](tools/epub_styles/293-铸字与选字.html) | 用 unicode-range 将字母与汉字分配给不同字库。 |
+| 294 | 铸字与双行 · [CSS](tools/epub_styles/294-铸字与双行.css) · [HTML](tools/epub_styles/294-铸字与双行.html) | 以两套同形字模对照字体升降部和自然行高。 |
+| 295 | 铸字与字谱 · [CSS](tools/epub_styles/295-铸字与字谱.css) · [HTML](tools/epub_styles/295-铸字与字谱.html) | 字模与正文跨页，验证本地名未命中时的书内字体回退。 |
 
 ### 回归与对照采集
 

@@ -1,0 +1,8 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { font: 16px/1.6 serif; color: #293e61; }
+h2 { font: bold 21px/36px serif; text-align: center; }
+p { text-align: left; text-indent: 0; }
+.sample { font-size: 26px; line-height: 1.5; margin: 10px auto; padding: 6px 10px; width: 224px; border-left: 4px solid #32686b; background: #eef2e8; font-family: Cast, serif; }
+@font-face { font-family: Cast; src: url("Fonts/probe.ttf"); unicode-range: U+0041; }
+@font-face { font-family: Narrow; src: url("Fonts/probe.ttf"); unicode-range: U+7532; }
+.n2 { font-family: Narrow, serif; }
