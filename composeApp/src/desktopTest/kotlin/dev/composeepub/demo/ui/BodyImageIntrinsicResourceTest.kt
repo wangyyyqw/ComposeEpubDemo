@@ -269,12 +269,30 @@ class BodyImageIntrinsicResourceTest {
     }
 
     @Test
-    fun `固定页显式OPF自动整页及vertical comic不启用正文尺寸`() {
+    fun `普通单图章节按原图尺寸排版并用缩略图绘制`() {
+        bodyFixture(bodyEntries("<img src='picture.png'/>")) { book, resources ->
+            val viewport = IntSize(180, 250)
+            val prepared = prepareBody(book, resources, viewport)
+            assertNull(prepared.fullscreenVariant)
+            val pages = bodyPages(book, prepared, viewport)
+            assertBodyGeometry(originalBodyPages(book, viewport), pages)
+            val image = pages.single().images.single()
+            assertNull(image.fullPagePaint)
+            assertEquals(Size(120f, 80f), image.contentRect.size)
+            assertEquals(IntSize(31, 21), image.bitmap?.let { IntSize(it.width, it.height) })
+            assertBodyCfi(book, pages.single(), image)
+            val pixels = paintBody(pages.single())
+            assertEquals(0xff386641.toInt(), bodyPixel(pixels, image, .25f))
+            assertEquals(0xff7353a5.toInt(), bodyPixel(pixels, image, .75f))
+        }
+    }
+
+    @Test
+    fun `固定页显式OPF及vertical comic不启用正文尺寸`() {
         val singleImage = "<img src='picture.png'/>"
         val fullScreen = "duokan-page-fullscreen"
         val fitWindow = "duokan-page-fitwindow"
         val cases = listOf(
-            FrozenBodyBranch(null, "", singleImage),
             FrozenBodyBranch("fixed-page", "", singleImage),
             FrozenBodyBranch("comics-frame", "", singleImage),
             FrozenBodyBranch("transverse-comic", "", singleImage),

@@ -44,18 +44,22 @@ class FixedRemoteImageFallbackPaginationTest {
     }
 
     @Test
-    fun `reflow显式和自动单图仍可生成整页`() {
+    fun `重排章节显式整页生效而仅文件名为封面的远程图留在普通流`() {
         val explicit = paginate(chapter(properties = "duokan-page-fullscreen")).single().images.single()
-        val automatic = paginate(chapter()).single().images.single()
+        val ordinary = chapter()
+        val image = paginate(ordinary).single().images.single()
 
         assertSame(bitmap, explicit.bitmap)
         assertNotNull(explicit.drawRect)
         assertNotNull(explicit.cfi)
 
-        assertSame(bitmap, automatic.bitmap)
-        assertNull(automatic.drawRect)
-        assertTrue(automatic.rect.top > 50f)
-        assertNotNull(automatic.cfi)
+        assertSame(bitmap, image.bitmap)
+        assertNull(image.drawRect)
+        assertNull(image.fullPagePaint)
+        assertEquals(0f, image.contentRect.top)
+        assertEquals(200f, image.contentRect.width)
+        assertEquals(200f / 3f, image.contentRect.height, 0.01f)
+        assertEquals(DocumentPoint(listOf(0, 0), null), ChapterCfiIndex(ordinary).resolve(assertNotNull(image.cfi)))
     }
 
     private fun paginate(chapter: EpubChapter): List<ReaderPage> = paginateChapter(
