@@ -1,0 +1,12 @@
+html, body, h2, p, figure { margin: 0; padding: 0; }
+body { font: 16px/1.6 serif; color: #204959; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-indent: 0; }
+img { width: 84px; height: 84px; vertical-align: middle; object-fit: cover; border-radius: 50%; }
+
+p { text-align: center; }
+span { display: inline-block; background: #ecdec3; padding: 8px; vertical-align: middle; line-height: 0; }
+.sky { width: 112px; border-radius: 56px 6px; }
+.hill { width: 112px; border-radius: 6px 56px; }
+figure { width: 112px; background: #ecdec3; padding: 8px; margin: 12px auto; }
+figure img { display: block; }

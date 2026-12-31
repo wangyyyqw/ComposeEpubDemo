@@ -1,0 +1,10 @@
+html, body, h2, p, figure { margin: 0; padding: 0; }
+body { font: 16px/1.6 serif; color: #204959; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-indent: 0; }
+img { width: 84px; height: 84px; vertical-align: middle; object-fit: cover; border-radius: 50%; }
+
+p, figure { background: #eddfd5; text-align: center; margin-bottom: 12px; padding: 10px 0; }
+img { width: 126px; height: 86px; border-radius: 48px 14px / 36px 14px; object-position: 70% center; }
+figure img { display: block; margin: 0 auto; }
+p { line-height: 86px; }

@@ -1,0 +1,9 @@
+html, body, h2, p, figure { margin: 0; padding: 0; }
+body { font: 16px/1.6 serif; color: #204959; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-indent: 0; }
+img { width: 84px; height: 84px; vertical-align: middle; object-fit: cover; border-radius: 50%; }
+
+p { min-height: 112px; background: #f8ead5; margin-bottom: 8px; line-height: 155%; }
+.sun { float: left; margin: 0 12px 4px 0; }
+.hill { float: right; margin: 0 0 4px 12px; width: 104px; border-radius: 40px 0; }
