@@ -16,14 +16,15 @@ class CssReaderAuthorLineHeightC17Test {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
-    fun 阅读行距开启时保留作者声明和继承的百分比() {
+    fun 显式换行的正文覆盖通用行高并保留局部百分比() {
         for (css in listOf("p{line-height:130%}", "body{line-height:130%}", ".local{line-height:130%;font-size:1em}")) {
             chapter(css, paragraphClass = "local") { chapter ->
                 val root = styleChapter(chapter, reader(1.6f), 16f, null)
                 val lineHeight = assertNotNull(paragraph(root).style.lineHeight)
-                assertEquals(23.4f, lineHeight, .01f, css)
+                val expected = if (css.startsWith(".local")) 23.4f else 28.8f
+                assertEquals(expected, lineHeight, .01f, css)
                 val lines = paginateChapter(chapter, root, 300, 300, measurer, trimTextEdges = false).single().lines
-                assertEquals(23.4f, lines[1].baseline - lines[0].baseline, .5f, css)
+                assertEquals(expected, lines[1].baseline - lines[0].baseline, .5f, css)
             }
         }
     }
@@ -77,7 +78,7 @@ class CssReaderAuthorLineHeightC17Test {
         for (height in listOf(null, 1.6f)) {
             chapter("p { line-height:1.3 } span { font-size:.9em; line-height:90% }") { chapter ->
                 val paragraph = paragraph(styleChapter(chapter, reader(height), 16f, null))
-                assertEquals(18f * 1.3f, assertNotNull(paragraph.style.lineHeight), .001f)
+                assertEquals(18f * (height ?: 1.3f), assertNotNull(paragraph.style.lineHeight), .001f)
                 val span = paragraph.children.filterIsInstance<StyledElement>().single { it.tag == "span" }
                 assertEquals(16.2f, span.style.fontSize, .001f)
                 assertEquals(14.58f, assertNotNull(span.style.lineHeight), .001f)
@@ -86,15 +87,15 @@ class CssReaderAuthorLineHeightC17Test {
     }
 
     @Test
-    fun `作者容器继承与局部相对段落保持既有缩放边界`() {
+    fun `未设置阅读行高时按最终段落字号换算百分比`() {
         chapter("body { line-height:130% } p { line-height:inherit }") { chapter ->
             val root = styleChapter(chapter, reader(), 16f, null)
             assertEquals(23.4f, assertNotNull(paragraph(root).style.lineHeight), .001f)
         }
         chapter("p { font-size:.9em; line-height:130% }", paragraphClass = "local") { chapter ->
             val paragraph = paragraph(styleChapter(chapter, reader(), 16f, null))
-            assertEquals(16.2f, paragraph.style.fontSize)
-            assertEquals(21.06f, assertNotNull(paragraph.style.lineHeight), .001f)
+            assertEquals(18f, paragraph.style.fontSize)
+            assertEquals(23.4f, assertNotNull(paragraph.style.lineHeight), .001f)
         }
         chapter(".local { font-size:.9em; line-height:130% }", paragraphClass = "local") { chapter ->
             val paragraph = paragraph(styleChapter(chapter, reader(), 16f, null))
@@ -175,7 +176,7 @@ class CssReaderAuthorLineHeightC17Test {
     }
 
     @Test
-    fun 通用段落行高覆盖适用于带框长正文且保留相对字号与局部声明() {
+    fun 带框长段覆盖通用字号和行高且短题保留原比例() {
         val text = "文字".repeat(25)
         val html = "<p>短句</p><p>$text</p><p class='local'>$text</p>"
         val css = "p{line-height:130%;font-size:.75em;padding-left:10px;border-left:5px solid gray}" +
@@ -185,11 +186,11 @@ class CssReaderAuthorLineHeightC17Test {
             val body = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
             val (label, prose, local) = body.children.filterIsInstance<StyledElement>().map { it.style }
             assertEquals(19.5f, assertNotNull(label.lineHeight), .01f)
-            assertEquals(15f, prose.fontSize)
-            assertEquals(24f, assertNotNull(prose.lineHeight), .01f)
+            assertEquals(20f, prose.fontSize)
+            assertEquals(32f, assertNotNull(prose.lineHeight), .01f)
             assertEquals(10f, prose.padding.left.value)
             assertEquals(5f, prose.border.horizontal)
-            assertEquals(21f, assertNotNull(local.lineHeight), .01f)
+            assertEquals(32f, assertNotNull(local.lineHeight), .01f)
         }
     }
 

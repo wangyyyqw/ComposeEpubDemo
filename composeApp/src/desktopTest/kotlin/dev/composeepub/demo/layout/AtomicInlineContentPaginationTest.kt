@@ -677,6 +677,23 @@ class AtomicInlineContentPaginationTest {
     }
 
     @Test
+    fun 纯行内盒与嵌套相对字号分别继承宿主行高和局部行高() {
+        val body = "<p><span class='atom'>甲<br/>乙</span></p>" +
+            "<p style='font-size:.8em;line-height:150%'>前" +
+            "<span class='atom' style='font-size:75%;line-height:140%'>甲<br/>乙</span>后</p>"
+        render(body) { chapter, pages, source, _ ->
+            val page = pages.single()
+            val (standalone, nested) = page.inlineBoxes
+            assertEquals(2 * 28.8f + 10f, standalone.rect.height, .01f)
+            assertEquals(2 * 15.12f + 10f, nested.rect.height, .01f)
+            val host = page.lines.last().textLayout.layoutInput.style
+            assertEquals(14.4f, host.fontSize.value, .01f)
+            assertEquals(21.6f, host.lineHeight.value, .01f)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun `非空盒垂直对齐以实际内部布局高度和宿主行盒放置`() {
         var reference = emptyList<ReaderLine>()
         // 同字体、同内容宽的无原子盒普通段落，独立从公开分页入口测自然行盒；不读受测盒的内部高度。
@@ -688,7 +705,7 @@ class AtomicInlineContentPaginationTest {
             assertEquals(18f, reference.first().textLayout.layoutInput.style.fontSize.value, .01f)
             assertEquals(18f * 1.6f, reference.first().textLayout.layoutInput.style.lineHeight.value, .01f)
         }
-        val inset = 3f * 18f / 16f + 2f // 作者 padding 与 border；冻结 BoxModel.borderBoxHeight 在实测内容高上相加。
+        val inset = 3f + 2f // 墨屿保留固定内边距和边框，只有盒内文字继承阅读字号和行高。
         val contentHeight = reference.last().rect.bottom - reference.first().rect.top
         // 冻结 line_breaker._xHeightFor 未声明 font-size-adjust 时取宿主字号的 0.5 倍，middle 再取一半。
         val halfXHeight = reference.first().textLayout.layoutInput.style.fontSize.value * .5f / 2f

@@ -118,7 +118,8 @@ class CssReaderSizingTraceTest {
         assertEquals(15f, box.style.padding.left.value)
         assertEquals(15f, box.style.margin.top.value)
         assertEquals(3f, box.style.border.left.width)
-        assertEquals(27f, box.child(0).style.fontSize, .001f)
+        // 墨屿先按全局根比例折算阅读基准，再逐级应用局部比例。
+        assertEquals(24f / 1.25f * .75f * 1.2f, box.child(0).style.fontSize, .001f)
     }
 
     @Test

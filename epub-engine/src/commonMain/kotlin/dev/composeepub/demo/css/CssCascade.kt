@@ -674,10 +674,8 @@ internal class CssStyleComputer(
             cascade.winner(MarginLeft, MARGINS.logical[axes.logicalAtPhysical(3)])?.value != CssKeyword.Auto &&
             cascade.hasScopedWinner(Width) && (cascade.winner(Width, InlineSize)?.value as? CssMeasure)?.unit == CssUnit.Em
         ) return false
-        // 仅单侧自动外边距的标题列与标题共用文字基准，居中的普通容器仍按作者尺寸。
-        if (cascade.role == CssBoxRole.HeadingFrame &&
-            (cascade.winner(MarginLeft, MARGINS.logical[axes.logicalAtPhysical(3)])?.value == CssKeyword.Auto) !=
-            (cascade.winner(MarginRight, MARGINS.logical[axes.logicalAtPhysical(1)])?.value == CssKeyword.Auto)) return false
+        // 自定字号的标题外框按书内字号换算留白，标题文字独立应用阅读比例。
+        if (cascade.role == CssBoxRole.HeadingFrame && cascade.winner(FontSize) != null) return true
         return BOX_DIMENSIONS.any {
             when ((cascade.winner(it)?.value as? CssMeasure)?.unit) {
                 CssUnit.Em, CssUnit.Rem, CssUnit.Ex, CssUnit.Calc -> true

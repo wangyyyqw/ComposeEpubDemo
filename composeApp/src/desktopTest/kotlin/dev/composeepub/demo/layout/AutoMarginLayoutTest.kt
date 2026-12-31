@@ -282,12 +282,13 @@ class AutoMarginLayoutTest {
             "p{width:1em;font-size:1.5em;margin:-1em 1.5em .5em auto;line-height:100%;text-align:right}"
         val page = layout("<div><h1>第一卷</h1><p>正文</p></div>", css).first
         val frame = page.borders.single().rect
-        assertEquals(79.6f, frame.width, .01f)
-        assertEquals(340.6f, frame.right, .01f)
+        val authorSize = 18f * .97f
+        assertEquals(4 * authorSize + 2f, frame.width, .01f)
+        assertEquals(360f - authorSize, frame.right, .01f)
         assertEquals(5, page.lines.size)
         for (line in page.lines.takeLast(2)) {
-            assertEquals(frame.left + 6f, line.rect.left, 1f)
-            assertEquals(29.1f, line.rect.width, 1f)
+            assertEquals(frame.left + 1f, line.rect.left, .01f)
+            assertEquals(30f, line.rect.width, .01f)
         }
     }
 

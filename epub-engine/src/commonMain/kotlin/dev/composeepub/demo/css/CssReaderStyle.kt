@@ -93,14 +93,25 @@ internal class CssReaderScope(
     }
     // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
     private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
-    private val scopedSize: Boolean = parent?.scopedSize == true || css.hasExplicitFontSize &&
-        (element.tag !in PROSE_BASES || cascade.hasScopedWinner(CssProperty.FontSize))
-    // 文档基准被固定字号截断时，沿相对字号链恢复阅读比例。局部固定字号和 rem 不再叠乘。
+    private val globalSize = element.tag in PROSE_BASES && !cascade.hasScopedWinner(CssProperty.FontSize)
+    private val relativeChain: Boolean = parent?.relativeChain == true ||
+        element.tag != "html" && css.hasExplicitFontSize && fontMeasure != null && fontMeasure.unit != CssUnit.Px
+
+    // 全局 body 只提供书内基准，局部相对声明逐级相乘。根相对字号还参与墨屿的文档基准折算。
+    private val bodySize: Float? = when {
+        !textFlow || reader.fontSize == null -> null
+        fontMeasure?.unit == CssUnit.Px || globalSize && fontMeasure?.unit == CssUnit.Number -> reader.fontSize
+        element.tag == "html" -> rootBasis(reader.fontSize)
+        element.tag == "body" && globalSize && fontMeasure != null ->
+            if (fontMeasure.unit == CssUnit.Rem) reader.fontSize else parent?.bodySize
+        fontMeasure?.unit == CssUnit.Rem -> fontMeasure.length(0f, reader.fontSize).value
+        fontMeasure?.unit == CssUnit.Calc -> scaledCalculation(reader.fontSize)
+        else -> sizeDeclaration.inlineSize(parent?.bodySize)
+    }
+    // 标题和浮图沿用正文比例，固定字号的组件保留原值。
     private val scale: Float = when {
         authored.inTable || reader.fontSize == null || css.fontSize <= 0f -> 1f
-        centeredLabel && fontMeasure?.unit == CssUnit.Px -> 1f
-        element.tag in PROSE_BASES && fontMeasure?.unit == CssUnit.Px && !cascade.hasScopedWinner(CssProperty.FontSize) ->
-            reader.fontSize / css.fontSize
+        element.tag == "html" || element.tag == "body" -> (bodySize ?: css.fontSize) / css.fontSize
         fontMeasure != null && fontMeasure.unit != CssUnit.Em && fontMeasure.unit != CssUnit.Percent -> 1f
         else -> parent?.scale ?: 1f
     }
@@ -109,22 +120,13 @@ internal class CssReaderScope(
             (element.tag in HEADING_TAGS || element.tag == "p" && css.textAlign == CssTextAlign.Center &&
                 fontMeasure?.unit != CssUnit.Px) &&
             !element.isEmptyTextBlock() && !imageRow)
-    // 遇到固定字号才重建正文比例。纯相对字号链沿用级联结果，容器盒模型仍按作者字号计算。
-    private val bodySize: Float? = when {
-        !textFlow || reader.fontSize == null -> null
-        fontMeasure?.unit == CssUnit.Px -> reader.fontSize
-        fontMeasure?.unit == CssUnit.Calc -> scaledCalculation(reader.fontSize)
-        parent?.bodySize == null -> null
-        fontMeasure?.unit == CssUnit.Rem -> fontMeasure.length(0f, reader.fontSize).value
-        element.tag in PROSE_BASES && fontMeasure != null && !scopedSize -> reader.fontSize
-        else -> sizeDeclaration.inlineSize(parent.bodySize)
-    }
     private val readingSize: Float? = when {
-        prose && !scopedSize -> reader.fontSize
         bodySize != null && !compact && element.tag !in HEADING_TAGS &&
-            (!shortLabel || genericPaddedProse(element)) && element.hasInlineTextOnly() -> bodySize
+            (!shortLabel || genericPaddedProse(element)) && (flowingText || element.hasInlineTextOnly()) ->
+            if (globalSize && parent?.relativeChain != true) reader.fontSize else bodySize
         component -> css.fontSize * scale
-        css.display == CssDisplay.Inline -> sizeDeclaration.inlineSize(parent?.readingSize)
+        css.display == CssDisplay.Inline || css.display == CssDisplay.InlineBlock ->
+            sizeDeclaration.inlineSize(parent?.readingSize)
         else -> null
     }
 
@@ -132,6 +134,13 @@ internal class CssReaderScope(
     private fun genericPaddedProse(element: StyledElement): Boolean =
         element.tag == "p" && !centeredLabel && css.hasExplicitFontSize && !cascade.hasScopedWinner(CssProperty.FontSize) &&
             css.border.horizontal + css.border.vertical == 0f && css.height == null && css.maxHeight == null
+
+    private fun rootBasis(size: Float): Float {
+        if (!globalSize || fontMeasure == null || fontMeasure.unit == CssUnit.Rem) return size
+        val font = authored.authorFont
+        val root = font?.root ?: css.fontSize
+        return if (root > 0f) size * (font?.base ?: size) / root else size
+    }
 
     private fun scaledCalculation(size: Float): Float {
         val font = authored.authorFont
@@ -145,7 +154,8 @@ internal class CssReaderScope(
         if (base == null) return null
         if (inherits(CssProperty.FontSize)) return base
         val measure = this?.value as? CssMeasure ?: return null
-        if (measure.unit != CssUnit.Em && measure.unit != CssUnit.Percent) return null
+        if (measure.unit == CssUnit.Rem) return reader.fontSize?.let { measure.length(0f, it).value }
+        if (measure.unit != CssUnit.Em && measure.unit != CssUnit.Percent && measure.unit != CssUnit.Ex) return null
         return measure.length(base, 0f).resolve(base)
     }
 
@@ -158,6 +168,10 @@ internal class CssReaderScope(
         sizeDeclaration.inherits(CssProperty.FontSize) -> parent?.relativeSizePx?.takeIf { it.toFloat() == css.fontSize }
         else -> null
     }
+
+    // 嵌套的相对字号同时决定文字栏的 em 边距，固定字号段的书内段距不变。
+    private val relativeColumn = parent?.relativeChain == true && readingSize != null &&
+        element.tag == "p" && (fontMeasure?.unit == CssUnit.Em || fontMeasure?.unit == CssUnit.Percent)
 
     fun textStyle(): CssReaderTextStyle {
         val margin = readerMargins()
@@ -181,13 +195,15 @@ internal class CssReaderScope(
         val height = reader.overrideHeight?.let { override ->
             when {
                 // 局部百分比按最终字号计算，行内后代继承确定的长度。
-                flowingText && localPercent != null -> CssLineHeight(localPercent.length(size, 0f).resolve(size), false)
+                (flowingText || framedProse) && localPercent != null -> CssLineHeight(localPercent.length(size, 0f).resolve(size), false)
                 heading || flowingText -> override
-                (framedProse || centeredProse || breakRow) && !keepLineHeight -> override
+                framedProse && lineUnit != CssUnit.Px -> override
+                (centeredProse || breakRow) && !keepLineHeight -> override
                 else -> null
             }
         }
-        val local = if (component && measure != null && (lineUnit == CssUnit.Percent || lineUnit == CssUnit.Em)) {
+        val local = if ((component || size != css.fontSize) && measure != null &&
+            (lineUnit == CssUnit.Percent || lineUnit == CssUnit.Em)) {
             CssLocalLineHeight(CssLineHeight(measure.length(size, 0f).resolve(size), proportional = false))
         } else localLineHeight
         return CssReaderTextStyle(resolved, local, natural, height)
@@ -218,7 +234,7 @@ internal class CssReaderScope(
         val margin = css.margin
         // 纯图行的顶部 em 来自作者字号，阅读段距仍只补未指定的间距。
         val imageFont = authored.authorFont?.takeIf { imageRow }
-        if (!component && spacing == null && marginFont == null && imageFont == null && paragraphFont == null) return margin
+        if (!component && !relativeColumn && spacing == null && marginFont == null && imageFont == null && paragraphFont == null) return margin
         val axes = CssAxes(css.direction, css.writingMode)
         fun side(index: Int, current: CssLength): CssLength {
             val physical = READER_PHYSICAL_MARGINS[index]
@@ -233,9 +249,9 @@ internal class CssReaderScope(
                 if (!cascade.hasAuthorWinner(physical, logical) ||
                     reset && cascade.unscaledWinner(physical, logical)?.important != true) return CssLength(spacing)
             }
-            if (component) {
+            if (component || relativeColumn) {
                 val value = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure
-                if (value?.unit == CssUnit.Em) return value.length(css.fontSize * scale, 0f)
+                if (value?.unit == CssUnit.Em) return value.length(readingSize ?: css.fontSize, 0f)
             }
             // 正文的书内段距按作者字号换算，横排的左右缩进仍跟随阅读字号。
             val font = marginFont ?: imageFont?.takeIf { index == 0 }
@@ -386,7 +402,13 @@ internal fun StyledElement.isProseBlock(allowFrame: Boolean = false, readingFlow
             is StyledText -> if (child.text.isNotBlank()) text = true
             is StyledElement -> {
                 if (child.style.display == CssDisplay.None) continue
-                if (child.tag == "br" || child.style.display != CssDisplay.Inline) return false
+                // 换行不截断正文判断，行内盒中的文字也需要继承宿主阅读行高。
+                if (child.tag == "br") {
+                    if (!readingFlow) return false
+                    continue
+                }
+                if (child.style.display != CssDisplay.Inline &&
+                    !(readingFlow && child.style.display == CssDisplay.InlineBlock)) return false
                 // 行内浮动文字不占正文流，仍须有实际正文才覆盖阅读行高。
                 if (child.style.float != CssFloat.None) {
                     if (!(readingFlow && child.tag == "img") && !child.hasInlineTextOnly()) return false

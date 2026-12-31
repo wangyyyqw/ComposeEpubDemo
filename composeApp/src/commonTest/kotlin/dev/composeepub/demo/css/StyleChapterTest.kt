@@ -795,8 +795,8 @@ class StyleChapterTest {
         assertEquals(200, first.style.fontWeight)
         assertEquals(20f, first.element(1).style.fontSize)
         assertEquals(32f, first.element(1).style.lineHeight)
-        assertEquals(15.52f, panel.element(1).style.fontSize, .01f)
-        assertEquals(19.4f, assertNotNull(panel.element(1).style.lineHeight), .01f)
+        assertEquals(16f, panel.element(1).style.fontSize, .01f)
+        assertEquals(20f, assertNotNull(panel.element(1).style.lineHeight), .01f)
         val raw = styleChapter(source, baseFontSize = 20f).element(0).element(0).element(0)
         assertEquals(25.22f, assertNotNull(raw.style.lineHeight), .01f)
     }
