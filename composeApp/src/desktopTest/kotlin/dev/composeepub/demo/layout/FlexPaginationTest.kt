@@ -226,6 +226,39 @@ class FlexPaginationTest {
     }
 
     @Test
+    fun 纵向换列以各列最宽项定位且两个方向独立反转() {
+        val css = ".row{display:flex;height:110px;gap:10px;align-items:center;align-content:space-between}" +
+            ".item{width:80px;height:40px;flex:none;background:red}.item:nth-child(2){width:60px}" +
+            ".item:nth-child(3){width:100px}"
+        for (main in listOf("column", "column-reverse")) for (wrap in listOf("wrap", "wrap-reverse")) {
+            val chapter = chapter(css + ".row{flex-flow:$main $wrap}", "甲", "乙", "丙", "丁")
+            val page = pages(chapter).single()
+            assertEquals("甲乙丙丁", page.sourceText)
+            val rects = page.backgrounds.map { it.rect }
+            val x = if (wrap == "wrap") listOf(0f, 10f, 220f, 230f) else listOf(240f, 250f, 0f, 10f)
+            val y = if (main == "column") listOf(0f, 50f, 0f, 50f) else listOf(70f, 20f, 70f, 20f)
+            assertEquals(x, rects.map { it.left })
+            assertEquals(y, rects.map { it.top })
+            val index = ChapterCfiIndex(chapter)
+            for (line in page.tableLines) {
+                val hit = assertNotNull(page.hitTest(line.rect.center, index))
+                assertEquals(line.sourceRuns.first().domPath, hit.point.sourcePath)
+            }
+        }
+    }
+
+    @Test
+    fun 纵向换列按列独立分配高度和拉伸宽度() {
+        val css = ".row{display:flex;flex-flow:column wrap;height:110px;gap:10px 8px;direction:rtl}" +
+            ".item{height:40px;flex:1 0 auto;background:red}.item:first-child{flex-grow:3}"
+        val page = pages(chapter(css, "甲", "乙", "丙", "丁")).single()
+        val rects = page.backgrounds.map { it.rect }
+        assertEquals(listOf(164f, 164f, 0f, 0f), rects.map { it.left })
+        assertEquals(List(4) { 156f }, rects.map { it.width })
+        assertEquals(listOf(55f, 45f, 50f, 50f), rects.map { it.height })
+    }
+
+    @Test
     fun 纵向主轴的自动边距在伸缩之后均分余高并优先于对齐() {
         val base = ".row{display:flex;flex-direction:column;height:130px;row-gap:5px;justify-content:center}" +
             ".item{height:20px;flex:none;background:red}"

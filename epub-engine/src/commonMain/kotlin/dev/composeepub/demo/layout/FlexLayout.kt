@@ -319,7 +319,7 @@ internal class FlexLayout(
         if (items.isEmpty()) return null
         val gap = style.columnGap.coerceAtLeast(0f)
         val rowGap = style.rowGap.coerceAtLeast(0f)
-        val rows = flexRows(items.map { FlexSize(it, vertical = false) }, style, box.width, gap)
+        val rows = flexLines(items.map { FlexSize(it, vertical = false) }, style, box.width, gap)
         val painted = element.forFlexCells()
         val bands = rows.map { row ->
             distribute(row, box.width - gap * (row.size - 1))
@@ -347,6 +347,7 @@ internal class FlexLayout(
         return MeasuredTable(
             painted, box.width, height, listOf(0f), listOf(0f) + groups.drop(1).map { it.top } + end,
             groups.map { it.height }, groups, cells, null, 0, 0f, cells.first().startOffset, cells.last().endOffset,
+            keepRows = reverse,
         )
     }
 
@@ -443,13 +444,18 @@ internal class FlexLayout(
         val style = element.style
         if (items.isEmpty()) return null
         val gap = style.rowGap.coerceAtLeast(0f)
-        val widths = items.map { item -> columnItemWidth(item, style, box.width) }
+        val wrap = !style.isInlineFlex && style.flexWrap != CssFlexWrap.NoWrap && style.height != null
+        val widths = items.map { item -> columnItemWidth(item, style, box.width, stretch = !wrap) }
         val sizes = items.mapIndexed { index, item ->
             prepare(item, widths[index])
             measureItem(item, widths[index])
             FlexSize(item, vertical = true)
         }
         if (items.any { it.nestedUnsupported }) return null
+        if (wrap) {
+            val columns = flexLines(sizes, style, box.height, gap)
+            return wrappedColumns(element, box, columns, prepare)
+        }
         val gaps = gap * (items.size - 1)
         val naturalHeight = sizes.sumOf { it.outer.toDouble() }.toFloat() + gaps
         val target = element.columnHeight(box, containingWidth, naturalHeight)
@@ -458,6 +464,64 @@ internal class FlexLayout(
         if (items.any { it.nestedUnsupported }) return null
         if (items.any { it.page != null } && sizes.any { it.outer > box.height + .01f }) return null
         return columnTable(element, box, sizes, widths, target)
+    }
+
+    /** 定高纵列按自然宽度分配横向空间，各列独立伸缩。容不下一页时交回普通流分页。 */
+    private inline fun wrappedColumns(
+        element: StyledElement, box: FlowBox, columns: List<List<FlexSize>>, prepare: (FlexItem, Float) -> Unit,
+    ): MeasuredTable? {
+        if (box.height > viewportHeight - box.pageInsets + .01f) return null
+        val painted = element.forFlexCells()
+        val style = painted.style
+        val gap = style.columnGap.coerceAtLeast(0f)
+        val spans = columns.map { column ->
+            column.maxOf { columnItemWidth(it.item, style, box.width, stretch = false) + it.item.horizontalExtras }
+        }
+        val free = box.width - spans.sum() - gap * (columns.size - 1)
+        if (free < -.01f) return null
+        val (start, spacing, stretch) = crossDistribution(style.alignContent, free.coerceAtLeast(0f), columns.size)
+        val reverse = (style.direction == CssDirection.Rtl) != (style.flexWrap == CssFlexWrap.WrapReverse)
+        val cells = mutableListOf<MeasuredTableCell>()
+        var cursor = start
+        for ((index, column) in columns.withIndex()) {
+            val width = spans[index] + stretch
+            val left = if (reverse) box.width - cursor - width else cursor
+            val area = Rect(left, 0f, left + width, box.height)
+            cells += wrappedColumnCells(column, style, area, prepare) ?: return null
+            cursor += width + spacing + gap
+        }
+        val row = MeasuredTableRow(style, 0f, box.height)
+        return MeasuredTable(painted, box.width, box.height, listOf(0f), listOf(0f, box.height),
+            listOf(box.height), listOf(row), cells, null, 0, 0f, cells.first().startOffset, cells.last().endOffset,
+            keepRows = true)
+    }
+
+    private inline fun wrappedColumnCells(
+        column: List<FlexSize>, style: CssStyle, area: Rect, prepare: (FlexItem, Float) -> Unit,
+    ): List<MeasuredTableCell>? {
+        val gap = style.rowGap.coerceAtLeast(0f)
+        val widths = column.map { columnItemWidth(it.item, style, area.width) }
+        val sizes = column.mapIndexed { i, size ->
+            val item = size.item
+            if (widths[i] == columnItemWidth(item, style, item.containerWidth, stretch = false)) return@mapIndexed size
+            item.measured = null
+            prepare(item, widths[i])
+            measureItem(item, widths[i])
+            FlexSize(item, vertical = true)
+        }
+        val room = area.height - gap * (sizes.size - 1)
+        distribute(sizes, room)
+        refitColumnHeights(sizes, widths, prepare)
+        if (sizes.any { it.item.nestedUnsupported || it.item.pages.size > 1 }) return null
+        val free = room - sizes.sumOf { it.outer.toDouble() }.toFloat()
+        if (free < -.01f) return null
+        val bands = positionColumn(style, sizes, free.coerceAtLeast(0f), gap)
+        return sizes.mapIndexed { i, size ->
+            checkCancellation()
+            val band = if (style.flexDirection == CssFlexDirection.ColumnReverse) bands[i].mirrored(area.height) else bands[i]
+            val rect = columnRect(size.item, widths[i], band, area.width).translate(area.left, 0f)
+            measuredCell(size.item, rect, 0, i, widths[i])
+        }
     }
 
     private fun columnTable(
@@ -482,6 +546,7 @@ internal class FlexLayout(
         return MeasuredTable(
             painted, box.width, height, listOf(0f), listOf(0f) + rows.drop(1).map { it.top } + height,
             rows.map { it.height }, rows, cells, null, 0, 0f, cells.first().startOffset, cells.last().endOffset,
+            keepRows = reverse,
         )
     }
 
@@ -577,15 +642,15 @@ internal class FlexLayout(
         return positions
     }
 
-    private fun columnItemWidth(item: FlexItem, style: CssStyle, container: Float): Float {
+    private fun columnItemWidth(item: FlexItem, style: CssStyle, container: Float, stretch: Boolean = true): Float {
         val css = item.element.style
         val available = (container - item.horizontalExtras).coerceAtLeast(0f)
-        val auto = if (item.alignment(style) == CssAlignItems.Stretch && item.autoSides == 0) available
+        val auto = if (stretch && item.alignment(style) == CssAlignItems.Stretch && item.autoSides == 0) available
             else minOf(item.maxWidth, available)
-        return css.resolveContentWidth(container, item.inset.left + item.inset.right, auto)
+        return css.resolveContentWidth(item.containerWidth, item.inset.left + item.inset.right, auto)
     }
 
-    private fun flexRows(
+    private fun flexLines(
         items: List<FlexSize>,
         style: CssStyle,
         container: Float,

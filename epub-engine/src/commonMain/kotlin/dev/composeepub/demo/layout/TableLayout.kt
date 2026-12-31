@@ -66,6 +66,8 @@ internal data class MeasuredTable(
     val startOffset: Int,
     val endOffset: Int,
     val flexBackdrop: CssStyle? = null,
+    // 格位的视觉次序与原文不一致时，分页器只能在完整行组之间切分。
+    val keepRows: Boolean = element.style.display == CssDisplay.Grid,
 ) {
     // 网格的 row 已经合并跨行和逆序项目。分页点只能放在完整行组之间，不能把同一行拆开。
     val gridBreaks: Set<Int> = if (element.style.display != CssDisplay.Grid) emptySet() else buildSet {
