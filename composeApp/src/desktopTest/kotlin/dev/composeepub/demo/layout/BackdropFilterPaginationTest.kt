@@ -100,7 +100,7 @@ class BackdropFilterPaginationTest {
             element("div", "box"),
         ).single()
         val group = assertNotNull(page.paintGroups.singleOrNull())
-        assertNotNull(assertNotNull(group.backdropBox).radius)
+        assertNotNull(assertNotNull(group.roundedBox).radius)
         val image = paint(page)
         assertNear(image, 1, 1, Color.Red, 2)
         assertNear(image, 40, 20, Color(54, 54, 54), 2)

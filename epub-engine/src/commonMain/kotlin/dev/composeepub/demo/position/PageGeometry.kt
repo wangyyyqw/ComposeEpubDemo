@@ -22,6 +22,7 @@ internal fun ReaderPage.localPoint(position: Offset, groupId: Int?): Offset {
     if (!parent.isSpecified) return parent
     val local = step.matrix?.unmap(parent) ?: parent
     if (!local.isSpecified || group.descendantClip?.contains(local) == false) return Offset.Unspecified
+    if (step.overflowCorners?.contains(local) == false) return Offset.Unspecified
     if (group.clipPath != null && !step.includes(local, group.clipPath)) return Offset.Unspecified
     return local
 }
@@ -60,7 +61,9 @@ internal fun ReaderPage.visualBounds(bounds: Rect, groupId: Int?): Rect {
     while (true) {
         val step = paintPlan.group(id) ?: return rect
         val matrix = step.matrix
-        if (step.group.clipPath != null || matrix != null && (matrix.values[1] != 0f || matrix.values[4] != 0f)) {
+        if (step.group.clipPath != null || step.overflowPath != null ||
+            matrix != null && (matrix.values[1] != 0f || matrix.values[4] != 0f)
+        ) {
             return transformedBounds(rect, step)
         }
         step.group.descendantClip?.let { rect = rect.intersect(it) }
@@ -77,6 +80,7 @@ private fun ReaderPage.transformedBounds(rect: Rect, first: ReaderPaintStep.Grou
     while (true) {
         val group = step.group
         group.descendantClip?.let { path = path.intersectRect(it) }
+        step.overflowPath?.let { path = Path.combine(PathOperation.Intersect, path, it) }
         if (group.clipPath != null) {
             val clip = step.shape ?: return Rect.Zero
             path = Path.combine(PathOperation.Intersect, path, clip)

@@ -1560,7 +1560,7 @@ internal class PageComposer(
                 band.filters, band.transforms, band.transformOriginX, band.transformOriginY,
                 band.borderBox.copy(top = rect.top, bottom = rect.bottom), band.border, band.padding, band.margin,
                 band.backdropFilters, zIndex = band.zIndex, overflow = band.overflow,
-                backdropBox = band.backgroundBox?.takeIf { band.backdropFilters.isNotEmpty() && it.radius != null },
+                roundedBox = band.backgroundBox?.takeIf { it.radius != null },
             )
         }
         return atomicGroup(style, rect, currentPaintGroupId())
@@ -1572,7 +1572,7 @@ internal class PageComposer(
             style.filters, style.transforms, style.transformOriginX, style.transformOriginY, rect,
             style.border, style.padding, style.margin, style.backdropFilters,
             zIndex = style.zIndex, overflow = style.overflow,
-            backdropBox = style.takeIf { it.backdropFilters.isNotEmpty() && it.hasBorderRadius }?.readerBackgroundBox(),
+            roundedBox = style.takeIf { it.hasBorderRadius }?.readerBackgroundBox(),
         ).also { draft.floatPaintGroups += it }
 
     private fun addGroupDecoration(
@@ -2529,7 +2529,7 @@ internal class PageComposer(
                 scrollRect = scrollRects[band]?.let { band.borderBox.copy(top = it.top, bottom = it.bottom).translate(shift) },
                 zIndex = band.zIndex, overflow = band.overflow,
                 stickyTop = band.stickyTop.takeIf { range.starts && range.ends && band.container?.clone != true },
-                backdropBox = band.backgroundBox?.takeIf { band.backdropFilters.isNotEmpty() && it.radius != null }
+                roundedBox = band.backgroundBox?.takeIf { it.radius != null }
                     ?.let { box ->
                         val clone = band.container?.clone == true
                         box.slice(range.starts || clone, range.ends || clone)

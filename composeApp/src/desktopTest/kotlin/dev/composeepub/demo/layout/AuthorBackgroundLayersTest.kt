@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.prepareChapterStyles
 import dev.composeepub.demo.epub.withEpubBook
 import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.composeepub.demo.position.boundsForRange
 import dev.composeepub.demo.position.hitTest
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.ui.ReaderImageResources
@@ -381,6 +382,48 @@ class AuthorBackgroundLayersTest {
                 assertEquals(image.domPath, hit.point.sourcePath, body)
                 assertEquals(image.cfi, hit.cfi, body)
                 assertTrue(page.hitTest(corner, index)?.point?.sourcePath != image.domPath, body)
+            }
+        }
+    }
+
+    @Test
+    fun 外框内圆角同时裁剪后代图片与原文命中() {
+        val body = "<div><img src='red.png'/></div>"
+        val css = "div{width:72px;overflow:hidden;border:4px solid blue;border-radius:50%}" +
+            "img{display:block;width:72px;height:72px}"
+        val page = page(css, body)
+        pixels(page) { color ->
+            assertEquals(Color.White, color(29, 29))
+            assertEquals(Color.Blue, color(33, 33))
+            assertEquals(Color.Red, color(36, 36))
+        }
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val index = ChapterCfiIndex(book.loadChapter(0))
+            val image = page.images.single()
+            assertEquals(image.cfi, assertNotNull(page.hitTest(Offset(16f, 16f), index)).cfi)
+            assertTrue(page.hitTest(Offset(13f, 13f), index)?.point?.sourcePath != image.domPath)
+        }
+    }
+
+    @Test
+    fun 圆角外不可见的字形不产生选区且不移动原文偏移() {
+        val css = "div{width:80px;height:80px;border-radius:50%;overflow:hidden;transform:translateX(5px)}" +
+            "p{font-size:8px;line-height:8px}"
+        val body = "<div><p>春江水暖花开</p></div>"
+        val page = page(css, body)
+        assertTrue(page.boundsForRange(0, 1).isEmpty())
+        assertEquals(page(css.replace("hidden", "visible"), body).boundsForRange(4, 5), page.boundsForRange(4, 5))
+        assertTrue(page.boundsForRange(4, 5).isNotEmpty())
+    }
+
+    @Test
+    fun 单轴裁剪和可见溢出保留子块直角() {
+        for (mode in listOf("clip visible", "visible clip", "visible", "clip", "hidden")) {
+            val css = "div{width:80px;overflow:$mode;border-radius:40px}p{height:80px;background:red}"
+            pixels(page(css, "<div><p/></div>")) { color ->
+                val rounded = mode == "clip" || mode == "hidden"
+                assertEquals(if (rounded) Color.White else Color.Red, color(24, 24), mode)
+                assertEquals(Color.Red, color(60, 60), mode)
             }
         }
     }
