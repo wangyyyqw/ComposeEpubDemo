@@ -39,7 +39,8 @@ class ComplexContainerPaintTest {
                     val pages = paginateChapterWithImageMetadata(chapter, styled, 1000, 90, measurer,
                         trimTextEdges = false, checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication,
                         imageFor = { null })
-                    val expected = if (align == "left") listOf(39, 40, 41) else listOf(79, 41)
+                    // 居中、带框或带横向内距的短题保留 20px 行高，超过四十字再回到 48px。
+                    val expected = if (align == "left" && decoration.isEmpty()) listOf(39, 40, 41) else listOf(79, 41)
                     assertEquals(expected, pages.map { page -> page.sourceText.count { it == '文' } }, rules)
                 }
             }
@@ -76,7 +77,7 @@ class ComplexContainerPaintTest {
             assertEquals(ChapterTextCoordinates(chapter, styled).text, pages.joinToString("") { it.sourceText }, context)
             assertTrue(pages.size > 1 && pages.zipWithNext().all { (a, b) -> a.endOffset == b.firstOffset }, context)
             assertEquals(body.split(picture).size - 1, pages.sumOf { it.images.size }, context)
-            checkGeometry(pages, body, width, size)
+            checkGeometry(pages, body, width)
             val index = ChapterPageIndex(chapter, pages)
             for ((i, page) in pages.withIndex()) {
                 assertTrue((page.lines + page.tableLines).all { it.rect.bottom <= 160.01f }, context)
@@ -95,7 +96,7 @@ class ComplexContainerPaintTest {
         }
     }
 
-    private fun checkGeometry(pages: List<ReaderPage>, body: String, width: Int, size: Float) {
+    private fun checkGeometry(pages: List<ReaderPage>, body: String, width: Int) {
         val images = pages.flatMap { it.images }
         if ("class='left'" in body) {
             assertEquals(width * .4f, images.single().rect.right, .1f)
@@ -103,7 +104,7 @@ class ComplexContainerPaintTest {
         }
         val short = pages.flatMap { it.tableLines }.single { it.textLayout.layoutInput.text.text == "短" }
         val distance = when {
-            "class='cols'" in body -> (width - 20f * size / 16f) / 8f
+            "class='cols'" in body -> (width - 20f) / 8f
             "<table>" in body -> width / 4f
             else -> width / 2f
         }

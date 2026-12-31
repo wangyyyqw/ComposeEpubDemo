@@ -73,7 +73,7 @@ internal class CssReaderScope(
     private val centeredHeading = ordinary && element.tag in HEADING_TAGS && css.textAlign == CssTextAlign.Center
     private val centeredLabel = ordinary && shortParagraph && css.textAlign == CssTextAlign.Center
     // 带框长段与居中长段的行高独立于字号覆盖判断。
-    private val framedProse = ordinary && !compact && !prose && !shortParagraph && element.tag == "p" &&
+    private val framedProse = ordinary && !compact && !prose && !shortLabel &&
         element.isProseBlock(allowFrame = true)
     // 显式分行的题署保留作者行高。
     private val centeredProse = ordinary && !compact && css.textAlign == CssTextAlign.Center &&
@@ -222,17 +222,19 @@ internal class CssReaderScope(
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
         val measure = lineDeclaration?.value as? CssMeasure
+        val body = !shortLabel && (flowingText || framedProse || centeredProse)
         val height = reader.overrideHeight?.let { override ->
             when {
                 // 局部百分比按最终字号计算，行内后代继承确定的长度。
-                (flowingText || framedProse) && localPercent != null -> CssLineHeight(localPercent.length(size, 0f).resolve(size), false)
-                heading || flowingText -> override
-                framedProse && lineUnit != CssUnit.Px -> override
-                (centeredProse || breakRow) && !keepLineHeight -> override
+                body && localPercent != null -> CssLineHeight(localPercent.length(size, 0f).resolve(size), false)
+                heading || body -> override
+                breakRow && !keepLineHeight -> override
                 else -> null
             }
         }
-        val local = if ((component || size != css.fontSize) && measure != null &&
+        // 仅有内距的短题可使用阅读字号，但通用的百分比行高仍是书内计算值。
+        val preservePercent = shortLabel && lineUnit == CssUnit.Percent && !component && localPercent == null
+        val local = if (!preservePercent && (component || size != css.fontSize) && measure != null &&
             (lineUnit == CssUnit.Percent || lineUnit == CssUnit.Em)) {
             CssLocalLineHeight(CssLineHeight(measure.length(size, 0f).resolve(size), proportional = false))
         } else localLineHeight

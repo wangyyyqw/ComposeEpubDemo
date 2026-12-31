@@ -194,6 +194,37 @@ class CssReaderAuthorLineHeightC17Test {
         }
     }
 
+    @Test
+    fun 居中与带框长段覆盖固定行高而短题和局部百分比保持原意() {
+        for ((tag, decoration) in listOf("p" to "text-align:center", "div" to "padding-left:4px",
+            "p" to "border-top:2px solid", "p" to "border-left:2px solid")) {
+            val text = "文".repeat(40)
+            val html = "<$tag>$text</$tag><$tag>${text}字</$tag><$tag class='local'>${text}字</$tag>"
+            val css = "$tag{font-size:14px;line-height:20px!important;$decoration}.local{line-height:130%!important}"
+            withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+                val root = styleChapter(book.loadChapter(0), CssReaderStyle(fontSize = 20f), 16f, null)
+                val body = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
+                val (short, long, local) = body.children.filterIsInstance<StyledElement>().map { it.style }
+                assertEquals(20f, short.lineHeight, decoration)
+                assertEquals(32f, long.lineHeight, decoration)
+                assertEquals(if (tag == "p") 26f else 32f, assertNotNull(local.lineHeight), .01f, decoration)
+            }
+        }
+    }
+
+    @Test
+    fun 有内距的短题采用通用固定字号时保留书内百分比行高() {
+        val css = "p{padding-left:2px;font-size:14px;line-height:130%}"
+        withEpubBook(progressBookEntries(listOf("<p>夜航</p>"), css)) { book ->
+            for (size in listOf(16f, 24f)) {
+                val root = styleChapter(book.loadChapter(0), CssReaderStyle(fontSize = size), 16f, null)
+                val label = paragraph(root).style
+                assertEquals(size, label.fontSize)
+                assertEquals(18.2f, assertNotNull(label.lineHeight), .01f)
+            }
+        }
+    }
+
     private fun reader(lineHeight: Float? = null) = CssReaderStyle(
         fontSize = 18f, lineHeightMultiplier = lineHeight, justifyUnspecifiedProse = false,
     )
