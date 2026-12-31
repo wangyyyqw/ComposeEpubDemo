@@ -66,7 +66,10 @@ class EpubMeasuredContentSessionTest {
     @Test
     fun `同有效正文不再准备或重排且图片目标使用同一宽高`() {
         val targets = CopyOnWriteArrayList<Int>()
-        withMeasuredSession(sample = { bytes, width -> targets += width; sampleDisplayBoxBitmap(bytes, width) }) { book, reader, measurer ->
+        withMeasuredSession(
+            bodyStyle = "height:100vh",
+            sample = { bytes, width -> targets += width; sampleDisplayBoxBitmap(bytes, width) },
+        ) { book, reader, measurer ->
             reader.setEpubContentSize(IntSize(60, 100), measurer, devicePixelRatio = 2f)
             val pages = awaitDisplayBoxChapter(reader)
             val first = assertNotNull(reader.currentPage)
@@ -93,6 +96,16 @@ class EpubMeasuredContentSessionTest {
             assertEquals(200f, largeImage.contentRect.width)
             assertEquals(125f, largeImage.contentRect.height)
             assertEquals(400, assertNotNull(largeImage.bitmap).width)
+        }
+    }
+
+    @Test
+    fun `自动高度正文中的百分比图高随原图比例重排`() = withMeasuredSession { _, reader, measurer ->
+        for (size in listOf(IntSize(60, 100), IntSize(200, 250))) {
+            reader.setEpubContentSize(size, measurer, devicePixelRatio = 2f)
+            val rect = displayBoxImages(awaitDisplayBoxChapter(reader)).single().contentRect
+            assertEquals(size.width.coerceAtLeast(80).toFloat(), rect.width)
+            assertEquals(rect.width * 2f / 3f, rect.height, 0.001f)
         }
     }
 
@@ -176,10 +189,11 @@ class EpubMeasuredContentSessionTest {
 
 private fun withMeasuredSession(
     body: String = "<p>前文</p><img src='picture.png' style='display:block;width:100%;height:50%'/><p>后文</p>",
+    bodyStyle: String = "",
     sample: (ByteArray, Int) -> ImageBitmap? = ::sampleDisplayBoxBitmap,
     onPositionChanged: (String) -> Unit = {},
     test: suspend (EpubBook, ReaderSession, TextMeasurer) -> Unit,
-) = withDisplayBoxBook(DisplayBoxBookSpec(body, picture = displayBoxPng(600, 400))) { book ->
+) = withDisplayBoxBook(DisplayBoxBookSpec(body, picture = displayBoxPng(600, 400), bodyStyle = bodyStyle)) { book ->
     val directory = displayBoxCacheDirectory()
     val resources = ReaderImageResources(directory, ::decodeDisplayBoxOriginal, sampleImage = sample)
     try { withDisplayBoxSession(book, resources, onPositionChanged) { reader, measurer -> test(book, reader, measurer) } }
