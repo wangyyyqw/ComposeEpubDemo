@@ -1,0 +1,9 @@
+* { margin: 0; padding: 0; }
+body { color: #21455a; font-family: serif; }
+h2 { font: bold 20px/42px serif; text-align: center; }
+.band { margin: 12px auto; width: 124px; padding: 6px 8px; background: #eef1e5; border-left: 2px solid #226653; }
+.code { font: 20px/32px serif; }
+b { color: #9c452d; }
+a { color: #226653; text-decoration: underline; }
+.locked { white-space: nowrap; overflow: hidden; }
+#end { text-align: center; }

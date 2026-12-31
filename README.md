@@ -520,6 +520,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 303 | 朱校与改字 · [CSS](tools/epub_styles/303-朱校与改字.css) · [HTML](tools/epub_styles/303-朱校与改字.html) | 上划线、删除线与百分比线宽 |
 | 304 | 朱校与旁点 · [CSS](tools/epub_styles/304-朱校与旁点.css) · [HTML](tools/epub_styles/304-朱校与旁点.html) | 着重号形状、标点与上下位置 |
 | 305 | 朱校与校样 · [CSS](tools/epub_styles/305-朱校与校样.css) · [HTML](tools/epub_styles/305-朱校与校样.html) | 跨页长校样的混合字级与波浪线 |
+| 306 | 断简与书号 · [CSS](tools/epub_styles/306-断简与书号.css) · [HTML](tools/epub_styles/306-断简与书号.html) | 可选断点与窄宽书号对照 |
+| 307 | 断简与对照 · [CSS](tools/epub_styles/307-断简与对照.css) · [HTML](tools/epub_styles/307-断简与对照.html) | 可选断点、软连字符、零宽空格和强制换行 |
+| 308 | 断简与索引 · [CSS](tools/epub_styles/308-断简与索引.css) · [HTML](tools/epub_styles/308-断简与索引.html) | 跨标签断点、链接与禁止换行 |
+| 309 | 断简与分栏 · [CSS](tools/epub_styles/309-断简与分栏.css) · [HTML](tools/epub_styles/309-断简与分栏.html) | 表格及行内盒的书号断点和命中 |
+| 310 | 断简与续页 · [CSS](tools/epub_styles/310-断简与续页.css) · [HTML](tools/epub_styles/310-断简与续页.html) | 多段书号跨页时的原文与位置 |
 
 ### 回归与对照采集
 

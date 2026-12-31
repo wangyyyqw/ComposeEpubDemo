@@ -1,0 +1,10 @@
+* { margin: 0; padding: 0; }
+body { color: #21455a; font-family: serif; }
+h2 { font: bold 20px/42px serif; text-align: center; }
+.band { margin: 12px auto; width: 124px; padding: 6px 8px; background: #eef1e5; border-left: 2px solid #226653; }
+.code { font: 20px/32px serif; }
+b { color: #9c452d; }
+table { table-layout: fixed; width: 276px; margin: 18px auto; border-spacing: 4px; }
+td { width: 124px; padding: 4px; background: #eef1e5; vertical-align: top; }
+.pair { text-align: center; }
+.card { display: inline-block; width: 124px; padding: 6px; border: 1px solid #226653; text-align: left; }
