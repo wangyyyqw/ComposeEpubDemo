@@ -41,17 +41,17 @@ internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: B
     return clipPathFor(adjusted, rect, starts, ends) ?: Path()
 }
 
-/** 实线边框和内阴影共用边框内沿，百分比半径先按原边框盒解算，再扣除对应边宽。 */
-internal fun ReaderBackgroundBox.paddingShape(bounds: Rect): ReaderBackgroundBox {
+/** 百分比圆角按外框解算，再扣除每个角到实际绘制区的水平及竖直距离。 */
+internal fun ReaderBackgroundBox.innerShape(bounds: Rect, area: Rect): ReaderBackgroundBox {
     val rounded = radius ?: return this
     fun inner(length: CssLength, extent: Float, width: Float) =
         CssLength((length.resolve(extent) - width).coerceAtLeast(0f))
     return copy(radius = rounded.copy(
         insetRadiiX = rounded.insetRadiiX.mapIndexed { i, length ->
-            inner(length, bounds.width, if (i == 0 || i == 3) border.left.effectiveWidth else border.right.effectiveWidth)
+            inner(length, bounds.width, if (i == 0 || i == 3) area.left - bounds.left else bounds.right - area.right)
         },
         insetRadiiY = rounded.insetRadiiY.mapIndexed { i, length ->
-            inner(length, bounds.height, if (i < 2) border.top.effectiveWidth else border.bottom.effectiveWidth)
+            inner(length, bounds.height, if (i < 2) area.top - bounds.top else bounds.bottom - area.bottom)
         },
     ))
 }
@@ -64,7 +64,7 @@ internal fun DrawScope.drawBoxShadows(box: ReaderBackgroundBox, bounds: Rect, in
     if (last < 0) return
     val rect = if (inset) box.paddingBox(bounds) else bounds
     if (rect.isEmpty) return
-    val shape = if (inset && rect != bounds) box.paddingShape(bounds) else box
+    val shape = if (inset && rect != bounds) box.innerShape(bounds, rect) else box
     val draw: DrawScope.() -> Unit = {
         drawShadowLayer(shape, shadows[last], rect)
         for (i in last - 1 downTo 0) {

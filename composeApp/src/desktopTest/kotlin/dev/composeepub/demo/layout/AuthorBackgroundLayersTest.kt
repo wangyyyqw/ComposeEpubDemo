@@ -333,6 +333,47 @@ class AuthorBackgroundLayersTest {
     }
 
     @Test
+    fun 内容盒背景按原圆角扣除边框和内边距() {
+        val css = "div{width:70px;height:50px;border:5px dashed blue;padding:10px;border-radius:40px;"
+        for (layer in listOf("red", "url(red.png)", "linear-gradient(red,red)")) {
+            val page = page(css + "background:$layer;background-clip:content-box}", "<div/>")
+            pixels(page) { color ->
+                assertEquals(Color.White, color(38, 38), layer)
+                assertEquals(Color.Red, color(70, 38), layer)
+                assertEquals(Color.White, color(101, 81), layer)
+                assertEquals(Color.Red, color(70, 81), layer)
+            }
+        }
+    }
+
+    @Test
+    fun 多层背景在各自圆角区域内绘制且不移动定位原点() {
+        val css = "div{width:70px;height:50px;border:5px solid black;padding:10px;border-radius:50%;" +
+            "background:linear-gradient(red 50%, transparent 50%) content-box,blue padding-box}"
+        pixels(page(css, "<div/>")) { color ->
+            assertEquals(Color.Blue, color(40, 40))
+            assertEquals(Color.Red, color(70, 40))
+            assertEquals(Color.Blue, color(70, 61))
+            assertEquals(Color.Blue, color(70, 32))
+        }
+    }
+
+    @Test
+    fun 图片内容圆角扣除所在盒的左右内距和边框() {
+        val css = "img{display:block;width:68px;height:48px;object-fit:cover;" +
+            "background:blue;border:4px solid black;padding:8px 16px 8px 8px;border-radius:36px}"
+        val page = page(css, "<img src='red.png'/>")
+        val image = page.images.single().contentRect
+        assertEquals(Rect(12f, 12f, 80f, 60f), image)
+        pixels(page) { color ->
+            assertEquals(Color.Blue, color(35, 35))
+            assertEquals(Color.Red, color(40, 40))
+            assertEquals(Color.Red, color(92, 38))
+            assertEquals(Color.Blue, color(99, 33))
+        }
+    }
+
+    @Test
     fun `圆角裁剪块背景图片并仅在内容盒涂底色`() {
         val page = page("div{height:80px;width:80px;background:url(red.png);border-radius:20px}", "<div/>")
         pixels(page) { color ->

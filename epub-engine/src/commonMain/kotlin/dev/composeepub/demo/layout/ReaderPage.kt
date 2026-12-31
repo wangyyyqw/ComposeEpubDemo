@@ -722,10 +722,15 @@ private fun DrawScope.drawBackgroundFill(background: ReaderBackground, rect: Rec
                 blendMode = blend
             })
         } else {
-            val area = background.backgroundBox?.clip(rect) ?: rect
-            if (!area.isEmpty) clipRect(area.left, area.top, area.right, area.bottom) {
+            val box = background.backgroundBox
+            val area = box?.clip(rect) ?: rect
+            if (area.isEmpty) return
+            val clip = box?.innerClip(rect, area)
+            val draw: DrawScope.() -> Unit = {
                 if (!drawReaderSolidRect(area, fill, blend)) drawRect(fill, area.topLeft, area.size, blendMode = blend)
             }
+            if (clip == null) clipRect(area.left, area.top, area.right, area.bottom, block = draw)
+            else clipPath(clip, block = draw)
         }
     }
 }
@@ -1379,10 +1384,8 @@ private fun DrawScope.drawReaderImage(image: ReaderImage, paint: ReaderPagePaint
     val rect = image.contentRect
     val box = clip?.roundedBox
     if (box != null) {
-        val border = box.border
-        val outer = Rect(rect.left - border.left.effectiveWidth, rect.top - border.top.effectiveWidth,
-            rect.right + border.right.effectiveWidth, rect.bottom + border.bottom.effectiveWidth)
-        clipPath(box.paddingShape(outer).shape(rect)) { drawImageContent(image, paint, clip) }
+        val contentBox = box.innerShape(box.outerForImage(rect), rect)
+        clipPath(contentBox.shape(rect)) { drawImageContent(image, paint, clip) }
     } else drawImageContent(image, paint, clip)
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -122,6 +123,16 @@ internal data class ReaderBackgroundBox(
         )
     }
 
+    fun outerForImage(content: Rect): Rect {
+        val width = containingWidth ?: content.width
+        return Rect(
+            content.left - border.left.effectiveWidth - padding.left.resolve(width),
+            content.top - border.top.effectiveWidth - padding.top.resolve(width),
+            content.right + border.right.effectiveWidth + padding.right.resolve(width),
+            content.bottom + border.bottom.effectiveWidth + padding.bottom.resolve(width),
+        )
+    }
+
     fun clip(rect: Rect, mode: CssBackgroundClip = colorClip): Rect = when (mode) {
         CssBackgroundClip.BorderBox -> rect
         CssBackgroundClip.ContentBox -> contentBox(rect)
@@ -195,7 +206,13 @@ internal class BackgroundArea(
 
     fun clip(spec: CssBackgroundLayer?): Rect =
         painting ?: if (box != null && spec != null) box.clip(rect, spec.clip) else rect
+
+    fun innerClip(area: Rect) = box?.innerClip(rect, area)
 }
+
+// 外缘已由背景整体裁剪。只为指定了更小绘制区域的层追加内缘，定位和瓦片相位不变。
+internal fun ReaderBackgroundBox.innerClip(bounds: Rect, area: Rect) =
+    if (radius == null || bounds == area) null else innerShape(bounds, area).shape(area)
 
 /** 首项在最上层。图片全部缺失时仍可绘制独立的渐变层。 */
 internal fun DrawScope.drawBackgroundLayers(
@@ -215,10 +232,14 @@ private fun DrawScope.drawBackgroundLayer(layer: ReaderBackgroundLayer, area: Ba
     val painting = area.clip(layer.spec)
     // 即使内容盒高度为零，图片仍可从该位置延伸到内边距盒。
     if (painting.isEmpty) return
-    when (layer) {
-        is ReaderBackgroundImage -> drawReaderBackgroundImage(layer, origin, painting)
-        is ReaderBackgroundGradient -> drawReaderBackgroundGradient(layer, origin, painting)
+    val clip = area.innerClip(painting)
+    val draw: DrawScope.() -> Unit = {
+        when (layer) {
+            is ReaderBackgroundImage -> drawReaderBackgroundImage(layer, origin, painting)
+            is ReaderBackgroundGradient -> drawReaderBackgroundGradient(layer, origin, painting)
+        }
     }
+    if (clip == null) draw() else clipPath(clip, block = draw)
 }
 
 /** 绘制 CSS 背景图：按 size 计算瓦片尺寸，repeat 横向／纵向平铺，position 为剩余空间偏移。 */

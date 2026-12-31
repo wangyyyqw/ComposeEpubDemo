@@ -160,7 +160,7 @@ private fun DrawScope.drawRoundedSides(box: ReaderBackgroundBox, rect: Rect, ble
     val path = if (dashed) Path().apply { addPath(contour) } else contour
     path.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
     val inner = box.paddingBox(outer)
-    if (!inner.isEmpty) path.addPath(box.paddingShape(outer).shape(inner))
+    if (!inner.isEmpty) path.addPath(box.innerShape(outer, inner).shape(inner))
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {
         if (dashed) {
             // 沿外轮廓连续排布虚线，仅保留落在边框环内的半幅描边。
