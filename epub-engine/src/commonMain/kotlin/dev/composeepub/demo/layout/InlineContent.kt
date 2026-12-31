@@ -1,6 +1,8 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -106,18 +108,29 @@ internal data class InlineImage(
     val outerHeight: Float get() = (image.size.height + margins.top + margins.bottom).coerceAtLeast(0f)
 }
 
-/** 作者图片的已解算外边距；占位计入边距，内容绘制框仍保持原尺寸。 */
+internal class InlineImageFrame(val style: CssStyle, val box: ReaderBackgroundBox)
+
+/** 从图片内容框到占位外沿的距离。只有作者图框参与装饰，注号留白仍只参与排版。 */
 internal data class InlineImageMargins(
     val top: Float = 0f,
     val right: Float = 0f,
     val bottom: Float = 0f,
     val left: Float = 0f,
+    val frame: InlineImageFrame? = null,
 )
 
-internal fun CssStyle.inlineImageMargins(width: Float): InlineImageMargins =
-    if (writingMode == CssWritingMode.HorizontalTb) InlineImageMargins(
-        margin.top.resolve(width), margin.right.resolve(width), margin.bottom.resolve(width), margin.left.resolve(width),
-    ) else InlineImageMargins()
+internal fun CssStyle.inlineImageMargins(width: Float): InlineImageMargins {
+    if (writingMode != CssWritingMode.HorizontalTb) return InlineImageMargins()
+    val background = readerBackgroundBox(width)
+    val box = background ?: ReaderBackgroundBox(border, padding, backgroundClip, null, containingWidth = width)
+    val edge = box.outerForImage(Rect.Zero)
+    val decorated = edge != Rect.Zero || backgroundColor != null || background != null || borderImage != null
+    return InlineImageMargins(
+        margin.top.resolve(width) - edge.top, margin.right.resolve(width) + edge.right,
+        margin.bottom.resolve(width) + edge.bottom, margin.left.resolve(width) - edge.left,
+        if (decorated) InlineImageFrame(this, box) else null,
+    )
+}
 
 internal data class InlineImageAlignment(
     val align: CssVerticalAlign = CssVerticalAlign.Baseline,
@@ -450,7 +463,12 @@ internal class InlineContent @JvmOverloads constructor(private val firstOffset: 
         emitSpace()
         images += InlineImage(text.length, sourceOffset, path, image, alignment, margins)
         // 图片是替换内容，链接的文字装饰不能穿过占位符和图片外边距。
-        val span = if (style.span.textDecoration == null) style.span else style.span.copy(textDecoration = TextDecoration.None)
+        val span = when {
+            // 图框已单独上色，原生占位符的底色会横穿边框。
+            margins.frame != null -> style.span.copy(background = Color.Unspecified, textDecoration = TextDecoration.None)
+            style.span.textDecoration != null -> style.span.copy(textDecoration = TextDecoration.None)
+            else -> style.span
+        }
         marker('\uFFFC', style.copy(span = span, isImage = true), path)
     }
 

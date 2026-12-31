@@ -462,13 +462,14 @@ internal data class ReaderImageFit(
     val intrinsicSize: Size?,
     val icon: SvgPathIcon?,
     val roundedBox: ReaderBackgroundBox?,
+    val frame: InlineImageFrame? = null,
 )
 
-internal fun ResolvedImage.readerImageFit(): ReaderImageFit? {
+internal fun ResolvedImage.readerImageFit(frame: InlineImageFrame? = null): ReaderImageFit? {
     // 拉伸后两轴的剩余空间均为零，纯百分比定位仍可沿用直接绘制。
-    if (icon == null && roundedBox == null && objectFit == CssObjectFit.Fill &&
+    if (frame == null && icon == null && roundedBox == null && objectFit == CssObjectFit.Fill &&
         objectPosition.x.resolve(0f) == 0f && objectPosition.y.resolve(0f) == 0f) return null
-    return ReaderImageFit(objectFit, objectPosition, intrinsicSize, icon, roundedBox)
+    return ReaderImageFit(objectFit, objectPosition, intrinsicSize, icon, roundedBox, frame)
 }
 
 /** 负外边距只影响绘制和命中边界，不参与多看出血判定。 */

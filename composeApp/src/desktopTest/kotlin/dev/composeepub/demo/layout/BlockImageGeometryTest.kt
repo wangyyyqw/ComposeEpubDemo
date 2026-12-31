@@ -59,6 +59,45 @@ class BlockImageGeometryTest {
     }
 
     @Test
+    fun 行内图片的边框和内距参与换行与底色但不放大画心() {
+        val css = "width:80px;aspect-ratio:2;box-sizing:border-box;padding:4px;border:2px solid red;background:blue"
+        val image = "<img src='known.png' style='$css'/>"
+        render("<figure>$image$image$image</figure>") { chapter, pages, source ->
+            val page = pages.single()
+            val frames = page.borders.map { it.rect }
+            assertEquals(source, page.sourceText)
+            assertEquals(3, frames.size)
+            assertEquals(listOf(30f, 110f, 70f), frames.map { it.left })
+            assertTrue(frames[2].top >= frames[0].bottom)
+            assertEquals(frames, page.backgrounds.filter { it.color == Color.Blue }.map { it.rect })
+            val index = ChapterCfiIndex(chapter)
+            for ((imageBox, frame) in page.images.zip(frames)) {
+                assertEquals(Size(80f, 40f), frame.size)
+                assertEquals(frame.deflate(6f), imageBox.contentRect)
+                assertEquals(assertNotNull(imageBox.cfi), page.hitTest(imageBox.contentRect.center, index)?.cfi)
+            }
+        }
+    }
+
+    @Test
+    fun 表格和行内盒里的图框只给画心加一次非对称内距() {
+        val image = "<img src='known.png' style='width:30px;height:24px;padding:1px 3px 5px 7px;border:2px solid red'/>"
+        for (body in listOf("<table><tr><td>前${image}后</td></tr></table>",
+            "<p>前<span style='display:inline-block'>${image}</span>后</p>")) {
+            render(body) { chapter, pages, _ ->
+                val page = pages.single()
+                val frame = page.borders.single().rect
+                val item = page.images.single()
+                assertEquals(Size(44f, 34f), frame.size)
+                assertEquals(Size(30f, 24f), item.contentRect.size)
+                assertEquals(9f, item.contentRect.left - frame.left, .01f)
+                assertEquals(3f, item.contentRect.top - frame.top, .01f)
+                assertEquals(item.cfi, page.hitTest(item.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+            }
+        }
+    }
+
+    @Test
     fun 两组百分比行内图片分别居中且保留边距与独立命中() {
         val image = "<img src='known.png' style='width:20%;margin:3px'/>"
         val row = "<div style='text-align:center'>" + List(4) { image }.joinToString(" ") + "</div>"
@@ -159,9 +198,9 @@ class BlockImageGeometryTest {
             "width:80px;aspect-ratio:auto 2" to Size(80f, 80f),
             "width:80px;aspect-ratio:2 auto" to Size(80f, 80f),
             "width:80px;aspect-ratio:2;aspect-ratio:auto" to Size(80f, 80f),
-            "width:80px;aspect-ratio:2;$border" to Size(67f, 27f),
-            "height:36px;aspect-ratio:2;$border" to Size(59f, 23f),
-            "width:80px;$border" to Size(67f, 67f),
+            "width:80px;aspect-ratio:2;$border" to Size(68f, 28f),
+            "height:36px;aspect-ratio:2;$border" to Size(60f, 24f),
+            "width:80px;$border" to Size(68f, 68f),
             "aspect-ratio:2;max-height:30px" to Size(60f, 30f),
         )
         for ((css, expected) in cases) {
@@ -243,7 +282,7 @@ class BlockImageGeometryTest {
 
     @Test
     fun `小数段距内的块图按分片与背景层合成上下边缘`() {
-        render("<figure style='margin-top:${6.25f * 16f / 18f}px'><img width='64' height='64' src='known.png'/></figure>") { _, pages, _ ->
+        render("<figure style='margin-top:6.25px'><img width='64' height='64' src='known.png'/></figure>") { _, pages, _ ->
             val page = pages.single().withImages(pages.single().images)
             assertEquals(Rect(78f, 6.25f, 142f, 70.25f), page.images.single().contentRect)
             val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))

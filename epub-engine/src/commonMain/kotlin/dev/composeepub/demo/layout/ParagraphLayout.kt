@@ -728,7 +728,9 @@ internal class ParagraphLayout(
             checkCancellation()
             if (right && index != 0) return@mapIndexed measured
             val line = measured.line
-            val rect = line.textLayout.lineRect(
+            // 纯图行已按占位框实际下沿分行。原生行首可能全部为零，重查会把图片分给末行。
+            val imagesOnly = measured.images.isNotEmpty() && measured.boxes.isEmpty() && measured.sourceText.isEmpty()
+            val rect = if (imagesOnly) line.rect else line.textLayout.lineRect(
                 if (line.textLayout.lineCount == 1) 0 else index, line.layoutOrigin.x, checkCancellation,
                 trimWhitespace = css.whiteSpace == CssWhiteSpace.Normal, usePlaceholders = true,
             ).let { it.copy(right = it.right + (line.hyphenTail?.advance ?: 0f)) }
@@ -1703,7 +1705,7 @@ internal data class MeasuredInlineImage(val item: InlineImage, val left: Float, 
             item.anchorOffset, item.domPath, item.domPath?.let { cfi.pointAt(it) },
             item.image.path, Rect(Offset(left + item.margins.left, top + item.margins.top), item.image.size), item.image.bitmap,
             isInline = true,
-        ).also { it.imageFit = item.image.readerImageFit() }
+        ).also { it.imageFit = item.image.readerImageFit(item.margins.frame) }
     }
 }
 

@@ -802,9 +802,7 @@ internal class PageComposer(
             )
         }
         val imageDelta = Offset(origin.x, delta.y)
-        for (image in measured.images) draft.images += image.withGeometry(
-            rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
-        )
+        for (image in measured.images) placeInlineImage(image, imageDelta, groupId)
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
         val margins = if (rect.left < 0f || rect.right > width)
             activeBands.lastOrNull()?.band?.margin?.marginEdges(rect, width)?.copy(top = false) ?: noBleed
@@ -865,10 +863,7 @@ internal class PageComposer(
                 addInlineBackgrounds(line, Offset(line.layoutOrigin.x, line.baseline), part.inlineBackgrounds)
                 addTableSlice(line, line.rect, hasInlineDecoration = part.inlineBackgrounds.isNotEmpty())
                 placeInlineBoxes(part.boxes, origin, owner.id)
-                for (image in part.images) draft.images += image.withGeometry(
-                    rect = image.rect.translate(origin), drawRect = image.drawRect?.translate(origin),
-                    paintGroupId = owner.id, paintOrder = draft.nextOrder(),
-                )
+                for (image in part.images) placeInlineImage(image, origin, owner.id)
             }
         }
     }
@@ -891,9 +886,7 @@ internal class PageComposer(
                 groupId, draft.nextOrder())
         }
         val imageDelta = Offset(origin.x, delta.y)
-        for (image in measured.images) draft.images += image.withGeometry(
-            rect = image.rect.translate(imageDelta), paintGroupId = groupId, paintOrder = draft.nextOrder(),
-        )
+        for (image in measured.images) placeInlineImage(image, imageDelta, groupId)
         placeInlineBoxes(measured.boxes, imageDelta, groupId)
     }
 
@@ -2018,8 +2011,25 @@ internal class PageComposer(
         }
     }
 
+    private fun placeInlineImage(image: ReaderImage, origin: Offset, group: Int?) {
+        val rect = image.rect.translate(origin)
+        image.imageFit?.frame?.let { placeImageFrame(it, rect, group) }
+        draft.images += image.withGeometry(rect = rect, drawRect = image.drawRect?.translate(origin),
+            paintGroupId = group, paintOrder = draft.nextOrder())
+    }
+
+    private fun placeImageFrame(frame: InlineImageFrame, content: Rect, group: Int?, clip: Rect? = null) {
+        val rect = frame.box.outerForImage(content)
+        if (clip != null && !rect.overlaps(clip)) return
+        addBackground(frame.style.readerBackground(rect)?.copy(
+            paintGroupId = group, backgroundBox = frame.box, decorationClip = clip,
+        ))
+        addBorder(frame.style.readerBorder(rect)?.copy(paintGroupId = group, decorationClip = clip))
+    }
+
     private fun addTableImage(image: ReaderImage, origin: Offset, clip: Rect) {
         val rect = image.rect.translate(origin)
+        image.imageFit?.frame?.let { placeImageFrame(it, rect, currentPaintGroupId(), clip) }
         val visible = rect.intersect(clip)
         if (visible.isEmpty) return
         val owned = ownedImage(image.withGeometry(rect = visible, drawRect = image.drawRect?.translate(origin)))
