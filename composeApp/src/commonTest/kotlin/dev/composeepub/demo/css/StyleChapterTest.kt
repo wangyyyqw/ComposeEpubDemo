@@ -600,8 +600,9 @@ class StyleChapterTest {
             assertEquals(StyledElementSource.After, generated.source)
             assertNull(generated.sourcePath)
             assertEquals(proseSize, panel.style.fontSize, 0.001f)
-            assertEquals(proseSize * 2f, panel.style.padding.top.value, 0.001f)
-            assertEquals(proseSize * 1.3f, panel.style.padding.left.value, 0.001f)
+            val boxSize = 16f * .75f * .9f
+            assertEquals(boxSize * 2f, panel.style.padding.top.value, 0.001f)
+            assertEquals(boxSize * 1.3f, panel.style.padding.left.value, 0.001f)
             assertEquals(CssLength(70f, CssLengthUnit.Percent), panel.style.width)
         }
     }
@@ -631,8 +632,8 @@ class StyleChapterTest {
             val panel = body.element(2)
             val base = 14f
             val root = 20f
-            assertEquals(base * 1.4f, heading.fontSize, 0.001f)
-            assertEquals(base * 1.4f * 1.6f, assertNotNull(heading.lineHeight), 0.001f)
+            assertEquals(target * 1.4f, heading.fontSize, 0.001f)
+            assertEquals(target * 1.4f * 1.6f, assertNotNull(heading.lineHeight), 0.001f)
             assertEquals(target, prose.fontSize)
             assertEquals(target * 1.6f, assertNotNull(prose.lineHeight), 0.001f)
             assertEquals(target * 2f, prose.textIndent, 0.001f)
@@ -640,12 +641,28 @@ class StyleChapterTest {
             assertEquals(root * .5f, panel.style.padding.top.value, 0.001f)
             assertEquals(base * .75f, panel.style.padding.left.value, 0.001f)
             assertEquals(CssLength(126f), panel.style.width)
-            assertEquals(base * .75f, panel.element(0).style.fontSize, 0.001f)
-            assertEquals(root * .8f, panel.element(1).style.fontSize, 0.001f)
-            assertEquals(root * .8f * .5f, panel.element(1).element(1).style.fontSize, 0.001f)
-            assertEquals(root * .8f, panel.element(2).element(0).style.fontSize, 0.001f)
-            assertEquals(root * .8f * .5f, panel.element(2).element(1).style.fontSize, 0.001f)
+            assertEquals(target * .75f, panel.element(0).style.fontSize, 0.001f)
+            assertEquals(target * .8f, panel.element(1).style.fontSize, 0.001f)
+            assertEquals(target * .8f * .5f, panel.element(1).element(1).style.fontSize, 0.001f)
+            assertEquals(target * .8f, panel.element(2).element(0).style.fontSize, 0.001f)
+            assertEquals(target * .8f * .5f, panel.element(2).element(1).style.fontSize, 0.001f)
         }
+    }
+
+    @Test
+    fun 普通文本块覆盖通用比例且保留局部比例与固定标题() {
+        val chapter = chapter(
+            "div, pre, blockquote { font-size:.75em } .small { font-size:.75em } " +
+                "section { font-size:14px } h1 { font-size:1.25em } h2 { font-size:17px; margin-left:1rem }",
+            node("div", EpubText("正文")), node("pre", EpubText("对照")), node("blockquote", EpubText("引句")),
+            node("pre", EpubText("小字"), attributes = mapOf("class" to "small")),
+            node("section", node("h1", EpubText("相对标题")), node("h2", EpubText("固定标题"))),
+        )
+        val body = styleChapter(chapter, CssReaderStyle(fontSize = 20f), baseFontSize = 16f).element(0)
+        assertEquals(listOf(20f, 20f, 20f, 15f), (0..3).map { body.element(it).style.fontSize })
+        assertEquals(25f, body.element(4).element(0).style.fontSize)
+        assertEquals(17f, body.element(4).element(1).style.fontSize)
+        assertEquals(16f, body.element(4).element(1).style.margin.left.value)
     }
 
     @Test
@@ -703,15 +720,34 @@ class StyleChapterTest {
         assertEquals(15f, panel.element(0).style.margin.top.value)
         assertEquals(10f, panel.element(1).style.fontSize)
         assertEquals(20f, panel.element(1).style.margin.top.value)
-        assertEquals(15f, panel.style.margin.top.value)
-        assertEquals(15f, panel.style.padding.left.value)
-        assertEquals(1.5f, panel.style.border.left.width, 0.001f)
-        assertEquals(CssLength(120f), panel.style.width)
+        assertEquals(12f, panel.style.margin.top.value)
+        assertEquals(12f, panel.style.padding.left.value)
+        assertEquals(1.2f, panel.style.border.left.width, 0.001f)
+        assertEquals(CssLength(96f), panel.style.width)
         assertEquals(15f, body.element(1).style.margin.top.value)
         assertEquals(20f, body.element(2).style.margin.top.value)
-        assertEquals(15f, body.element(3).style.margin.top.value)
+        assertEquals(20f, body.element(3).style.fontSize)
+        assertEquals(12f, body.element(3).style.margin.top.value)
         assertEquals(14f, body.element(4).element(0).style.margin.top.value, 0.001f)
         assertEquals(12f, body.element(5).style.margin.top.value)
+    }
+
+    @Test
+    fun 局部文字的根相对外边距按字号变化的比例换算() {
+        val chapter = chapter(
+            "body { font-size:14px } p { margin:.5em 0 0 1rem } .small { font-size:.75em }",
+            node("p", EpubText("局部字号"), attributes = mapOf("class" to "small")),
+            node("p", EpubText("固定字号"), attributes = mapOf("style" to "font-size:14px")),
+        )
+        val body = styleChapter(chapter, CssReaderStyle(fontSize = 18f), baseFontSize = 16f).element(0)
+        val small = body.element(0).style
+        assertEquals(13.5f, small.fontSize)
+        assertEquals(6.75f, small.margin.top.value)
+        assertEquals(16f * 18f / 14f, small.margin.left.value, .001f)
+        val fixed = body.element(1).style
+        assertEquals(18f, fixed.fontSize)
+        assertEquals(7f, fixed.margin.top.value)
+        assertEquals(16f, fixed.margin.left.value)
     }
 
     @Test
