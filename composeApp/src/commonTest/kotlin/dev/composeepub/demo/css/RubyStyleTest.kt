@@ -45,6 +45,22 @@ class RubyStyleTest {
         assertNull(styled.style.lineHeight)
     }
 
+    @Test
+    fun 带注短题按折叠后的正文判断四十字边界() {
+        val css = "p { text-align:center; font-size:22px; line-height:normal }"
+        val reading = CssReaderStyle(fontSize = 16f)
+        for ((count, size) in listOf(38 to 22f, 39 to 16f)) {
+            val ruby = EpubElement("ruby", emptyMap(), listOf(EpubText("山"),
+                EpubElement("rp", emptyMap(), listOf(EpubText("（"))),
+                EpubElement("rt", emptyMap(), listOf(EpubText("shān"))),
+                EpubElement("rp", emptyMap(), listOf(EpubText("）")))))
+            val p = EpubElement("p", emptyMap(), listOf(EpubText("云".repeat(count) + "  "),
+                EpubElement("span", emptyMap(), listOf(EpubText("  "), ruby)), EpubText("  ")))
+            val styled = styleChapter(chapter(css, p), readerStyle = reading).child().child()
+            assertEquals(size, styled.style.fontSize)
+        }
+    }
+
     private fun chapter(css: String, content: EpubElement = EpubElement("ruby", emptyMap(), listOf(
         EpubText("山"), EpubElement("rt", emptyMap(), listOf(EpubText("shan"))),
     ))): EpubChapter = EpubChapter(0, "OPS/ruby.xhtml", EpubElement("html", emptyMap(), listOf(

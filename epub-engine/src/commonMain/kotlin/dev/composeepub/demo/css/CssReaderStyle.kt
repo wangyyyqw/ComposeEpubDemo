@@ -391,14 +391,31 @@ private fun StyledElement.isShortDisplayText(): Boolean {
     if (style.textAlign != CssTextAlign.Center && style.border.horizontal + style.border.vertical == 0f &&
         style.padding.left.value + style.padding.right.value <= 0f) return false
     var length = 0
+    var pending = 0
+    var collapsed = false
+    fun append(text: String, mode: CssWhiteSpace): Boolean {
+        val collapse = mode == CssWhiteSpace.Normal || mode == CssWhiteSpace.NoWrap
+        for (char in text) {
+            val space = collapse && char in CSS_SPACE
+            if (space && collapsed) continue
+            collapsed = space
+            if (char.isWhitespace() || char == '\u0085' || char == '\ufeff') {
+                if (length > 0) pending++
+            } else {
+                length += pending + 1
+                if (length > 40) return false
+                pending = 0
+            }
+        }
+        return true
+    }
     fun collect(node: StyledElement): Boolean {
         for (child in node.children) when (child) {
-            is StyledText -> {
-                length += child.text.trim().length
-                if (length > 40) return false
-            }
+            is StyledText -> if (!append(child.text, node.style.whiteSpace)) return false
             is StyledElement -> {
-                if (child.source != StyledElementSource.Document || child.style.display == CssDisplay.None) continue
+                // 只统计基字，夹注和回退括号不占用标题的正文长度。
+                if (child.isRubyAnnotation || child.source != StyledElementSource.Document ||
+                    child.style.display == CssDisplay.None) continue
                 if (child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None ||
                     child.tag in INLINE_MEDIA || !collect(child)) return false
             }
