@@ -20,6 +20,19 @@ class GridChromeTest {
     private val image = ImageBitmap(64, 32)
 
     @Test
+    fun 自动宽的网格项先按内容收紧再分配左右自动外距() {
+        val page = render("<section><div>甲</div><div>乙</div></section>",
+            "grid-template-columns:100px 100px;grid-template-rows:40px;gap:10px",
+            extra = "div:first-child{margin:auto}div:last-child{margin-left:auto;margin-right:6px}").single()
+        val (center, end) = page.backgrounds.map { it.rect }
+        assertEquals(10f, center.width, .02f)
+        assertEquals(50f, center.center.x, .02f)
+        assertEquals(20f, center.center.y, .02f)
+        assertEquals(10f, end.width, .02f)
+        assertEquals(204f, end.right, .02f)
+    }
+
+    @Test
     fun 固定宽与比例列按跨度计入列距() {
         checkGrid("grid-template-columns:60px 1fr 2fr;gap:8px 6px",
             listOf("", "", "", "", "grid-column:span 2"),

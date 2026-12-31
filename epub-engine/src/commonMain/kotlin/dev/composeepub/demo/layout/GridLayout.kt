@@ -41,8 +41,8 @@ internal class GridLayout(private val style: CssStyle, private val box: FlowBox)
 
     fun width(item: FlexItem): Float {
         val available = item.containerWidth - item.horizontalExtras
-        val auto = if (item.justify() == CssAlignItems.Stretch && !item.element.isImage()) available
-            else minOf(available, item.maxWidth)
+        val stretch = item.justify() == CssAlignItems.Stretch && item.autoSides == 0 && !item.element.isImage()
+        val auto = if (stretch) available else minOf(available, item.maxWidth)
         return item.element.style.resolveContentWidth(item.containerWidth, item.inset.left + item.inset.right, auto)
     }
 
