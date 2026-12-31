@@ -256,8 +256,12 @@ class AutoMarginLayoutTest {
         assertEquals(180f, lines[1].rect.center.x, .51f)
         assertEquals(40f, lines[2].rect.left, .51f)
         val explicit = layout(body, css + "h2{text-indent:12px}").first.lines
-        assertEquals(187.5f, explicit[0].rect.center.x, .51f)
+        assertEquals(186f, explicit[0].rect.center.x, .51f)
         assertEquals(180f, explicit[1].rect.center.x, .51f)
+        val inherited = layout(body, css + "h2{text-indent:inherit}").first.lines
+        assertEquals(200f, inherited[0].rect.center.x, .51f)
+        val left = layout(body, css + "h2{text-align:left}").first.lines
+        assertEquals(40f, left[0].rect.left, .51f)
     }
 
     @Test

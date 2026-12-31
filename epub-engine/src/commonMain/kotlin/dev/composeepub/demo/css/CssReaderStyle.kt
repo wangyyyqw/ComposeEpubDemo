@@ -70,6 +70,7 @@ internal class CssReaderScope(
     private val prose = ordinary && !compact && element.isProseBlock()
     private val shortLabel = (element.tag == "p" || textFlow) && element.isShortDisplayText()
     private val shortParagraph = element.tag == "p" && shortLabel
+    private val centeredHeading = ordinary && element.tag in HEADING_TAGS && css.textAlign == CssTextAlign.Center
     private val centeredLabel = ordinary && shortParagraph && css.textAlign == CssTextAlign.Center
     // 带框长段与居中长段的行高独立于字号覆盖判断。
     private val framedProse = ordinary && !compact && !prose && !shortParagraph && element.tag == "p" &&
@@ -198,6 +199,8 @@ internal class CssReaderScope(
     fun textStyle(): CssReaderTextStyle {
         val size = readingSize ?: css.fontSize
         val indent = when {
+            // 居中标题不沿用正文首行缩进，标题自身声明的缩进（含 inherit）仍生效。
+            centeredHeading && !cascade.hasAuthorWinner(CssProperty.TextIndent, CssProperty.TextIndent) -> CssLength(0f)
             centeredLabel && !cascade.hasScopedWinner(CssProperty.TextIndent) -> CssLength(0f)
             size == css.fontSize -> css.textIndentLength
             else -> readerIndent(size)
