@@ -330,6 +330,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 113 | 汀兰与小窗并列 · [CSS](tools/epub_styles/113-汀兰与小窗并列.css) · [HTML](tools/epub_styles/113-汀兰与小窗并列.html) | 一对行内盒放置反向圆角图片，再与块级图片对照米色底和图像边缘。 |
 | 114 | 汀兰与云图索引 · [CSS](tools/epub_styles/114-汀兰与云图索引.css) · [HTML](tools/epub_styles/114-汀兰与云图索引.html) | 在定宽表格的两行分别放入圆角图和圆形图，检查单元格底色及图片锚点。 |
 | 115 | 汀兰与山形切片 · [CSS](tools/epub_styles/115-汀兰与山形切片.css) · [HTML](tools/epub_styles/115-汀兰与山形切片.html) | 段内和块级图使用相同的不对称半径与水平焦点，检查缩放及内容裁剪。 |
+| 116 | 书笺与年签靠右 · [CSS](tools/epub_styles/116-书笺与年签靠右.css) · [HTML](tools/epub_styles/116-书笺与年签靠右.html) | 对比混合块中的靠右年签，检查固定内距与相对内距。 |
+| 117 | 书笺与书名盖印 · [CSS](tools/epub_styles/117-书笺与书名盖印.css) · [HTML](tools/epub_styles/117-书笺与书名盖印.html) | 在换行后对齐上下细线和下方圆角落款，核查固定留白与外框。 |
+| 118 | 书笺与夹注留白 · [CSS](tools/epub_styles/118-书笺与夹注留白.css) · [HTML](tools/epub_styles/118-书笺与夹注留白.html) | 用三种单位设置夹注内外距，比较同一段文字在不同字号下的行宽。 |
+| 119 | 书笺与四字藏印 · [CSS](tools/epub_styles/119-书笺与四字藏印.css) · [HTML](tools/epub_styles/119-书笺与四字藏印.html) | 区分段落固定字号、印章固定字号和局部百分比字号，核查印章间距。 |
+| 120 | 书笺与窄行折签 · [CSS](tools/epub_styles/120-书笺与窄行折签.css) · [HTML](tools/epub_styles/120-书笺与窄行折签.html) | 用 65px 和 55px 窄栏检验印章换行和后续短题位置。 |
 
 ### 回归与对照采集
 

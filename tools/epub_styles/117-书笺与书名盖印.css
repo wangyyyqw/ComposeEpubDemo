@@ -1,0 +1,9 @@
+html, body, h2, div, p { margin: 0; padding: 0; }
+body { color: #43324c; font: 16px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 24px; }
+p, div { text-indent: 0; line-height: 200%; }
+
+p { padding: 16px; margin-bottom: 24px; }
+.title { text-align: right; background: #334765; color: white; }
+.title b { padding: 15px; border-top: 1px solid white; border-bottom: 1px solid white; }
+.name b { padding: 5px 18px; border: 1.4px solid #d4b483; border-radius: 7px; color: white; background: #24585d; }

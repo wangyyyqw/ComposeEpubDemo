@@ -1,0 +1,9 @@
+html, body, h2, div, p { margin: 0; padding: 0; }
+body { color: #43324c; font: 16px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 24px; }
+p, div { text-indent: 0; line-height: 200%; }
+
+body { padding: 0 24px; }
+div { text-align: right; margin-bottom: 18px; }
+span { background: #8e3b46; padding: 4px 6px 2px; color: white; }
+.em { padding: .25em .375em .125em; background: #315b61; }

@@ -1,0 +1,10 @@
+html, body, h2, div, p { margin: 0; padding: 0; }
+body { color: #43324c; font: 16px/1.6 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 24px; }
+p, div { text-indent: 0; line-height: 200%; }
+
+p { font-size: 20px; width: 65px; margin: 0 auto 12px; line-height: 145%; background: #f0e6d2; }
+span { background: #8e3b46; padding: 0 4px; margin-left: 2px; color: white; }
+.short { width: 55px; }
+.short span { background: #24585d; }
+div { text-align: center; }
