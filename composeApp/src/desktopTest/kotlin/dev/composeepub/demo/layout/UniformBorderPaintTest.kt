@@ -164,6 +164,46 @@ class UniformBorderPaintTest {
     }
 
     @Test
+    fun 闭合圆角从左上切点起笔并均分虚线和圆点的间隔() {
+        val radius = CssClipPath(CssClipPathKind.Inset, insetRadiiX = List(4) { CssLength(38f) })
+        for (style in listOf(CssBorderStyle.Dashed, CssBorderStyle.Dotted)) {
+            val side = CssBorderSide(6f, style, 0xFF000000u)
+            val sides = CssBorders(side, side, side, side)
+            val box = ReaderBackgroundBox(sides, CssInsets(), CssBackgroundClip.BorderBox, radius)
+            val border = ReaderBorder(sides, Rect(0f, 0f, 272f, 76f), true, true, roundedBox = box)
+            val pixels = raster(816, 228) { drawReaderBorder(border, BlendMode.SrcOver) }
+            fun ink(x: Int) = channel(pixels, x * 3, 9, 816)
+            // Chrome 三倍纸面，直段从 38px 开始。检查首尾两个周期，防止余量堆在接缝处。
+            if (style == CssBorderStyle.Dashed) {
+                for (x in listOf(38, 218)) {
+                    assertEquals(0, ink(x + 2))
+                    assertEquals(255, ink(x + 14))
+                }
+            } else {
+                for (x in listOf(38, 218)) {
+                    assertEquals(0, ink(x))
+                    assertEquals(255, ink(x + 6))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun 细虚线按绘制密度选择长短周期() {
+        val side = CssBorderSide(2f, CssBorderStyle.Dashed, 0xFF000000u)
+        val sides = CssBorders(side, side, side, side)
+        val radius = CssClipPath(CssClipPathKind.Inset, insetRadiiX = List(4) { CssLength(38f) })
+        val rounded = ReaderBackgroundBox(sides, CssInsets(), CssBackgroundClip.BorderBox, radius)
+        val border = ReaderBorder(sides, Rect(0f, 0f, 272f, 76f), true, true, roundedBox = rounded)
+        fun ink(density: Float): Int {
+            val pixels = raster(816, 228, density) { drawReaderBorder(border, BlendMode.SrcOver) }
+            return channel(pixels, 43 * 3, 3, 816)
+        }
+        assertEquals(0, ink(1f))
+        assertEquals(255, ink(3f))
+    }
+
+    @Test
     fun 缺边虚线沿底部圆角绘制且不补画顶边() {
         val side = CssBorderSide(2f, CssBorderStyle.Dashed, 0xFF000000u)
         val sides = CssBorders(left = side, right = side, bottom = side)
@@ -213,9 +253,9 @@ class UniformBorderPaintTest {
     private fun channel(pixels: ByteArray, x: Int, y: Int, width: Int = 192): Int =
         pixels[(y * width + x) * 4].toInt() and 255
 
-    private fun raster(width: Int = 192, height: Int = 150, draw: DrawScope.() -> Unit): ByteArray =
+    private fun raster(width: Int = 192, height: Int = 150, density: Float = 1f, draw: DrawScope.() -> Unit): ByteArray =
         Surface.makeRasterN32Premul(width, height).use { surface ->
-            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
+            CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(),
                 Size(width.toFloat(), height.toFloat())) {
                 drawRect(Color.White)
                 scale(3f, pivot = Offset.Zero, block = draw)

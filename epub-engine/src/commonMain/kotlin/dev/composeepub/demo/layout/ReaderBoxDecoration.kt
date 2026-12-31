@@ -20,6 +20,7 @@ import dev.composeepub.demo.css.CssBorders
 import dev.composeepub.demo.css.CssBoxShadow
 import dev.composeepub.demo.css.CssLength
 import kotlin.math.floor
+import kotlin.math.round
 
 /** 圆角取自原边框盒，轮廓扩张时直角仍保持直角。 */
 internal fun ReaderBackgroundBox.shape(rect: Rect, delta: Float = 0f, outline: Boolean = false): Path {
@@ -135,20 +136,22 @@ internal fun DrawScope.drawBoxOutline(background: ReaderBackground, prepared: Bo
     else clipRect(clip.left, clip.top, clip.right, clip.bottom) { drawOutlineStroke(background, prepared) }
 }
 
-internal fun CssBorderSide.dashIntervals(): FloatArray {
+internal fun CssBorderSide.dashIntervals(density: Float = 1f): FloatArray {
     val width = effectiveWidth
-    return if (width < 3f) floatArrayOf(width * 3f, width * 2f) else floatArrayOf(width * 2f, width)
+    return if (width * density < 3f) floatArrayOf(width * 3f, width * 2f) else floatArrayOf(width * 2f, width)
 }
 
-internal fun DrawScope.drawRoundDots(path: Path, width: Float, color: Color, blend: BlendMode, closed: Boolean = false) {
-    val period = width * 2f
-    if (period <= 0f || !period.isFinite()) return
-    // 闭合轮廓均匀分配余量，避免最后一个点在接缝处与首点重叠。
-    val advance = if (closed) {
-        val length = PathMeasure().apply { setPath(path, false) }.length
-        if (length <= 0f || !length.isFinite()) return
-        (length / floor(length.toDouble() / period).coerceAtLeast(1.0)).toFloat()
-    } else period
+/** 闭合边框均分最接近的整周期，轮廓与跨页片段保留原有整周期数。 */
+internal fun Path.closedPeriod(period: Float, nearest: Boolean = true): Float {
+    val length = PathMeasure().apply { setPath(this@closedPeriod, false) }.length
+    if (length <= 0f || !length.isFinite()) return period
+    val count = length.toDouble() / period
+    val cycles = if (nearest) round(count) else floor(count)
+    return (length / cycles.coerceAtLeast(1.0)).toFloat()
+}
+
+internal fun DrawScope.drawRoundDots(path: Path, width: Float, color: Color, blend: BlendMode, advance: Float = width * 2f) {
+    if (advance <= 0f || !advance.isFinite()) return
     val radius = width / 2f
     val dot = Path().apply { addOval(Rect(-radius, -radius, radius, radius)) }
     val effect = PathEffect.stampedPathEffect(dot, advance, 0f, StampedPathEffectStyle.Translate)
@@ -165,7 +168,8 @@ private fun DrawScope.drawOutlineStroke(background: ReaderBackground, prepared: 
     if (width <= 0f || rect.isEmpty) return
     if (line.style == CssBorderStyle.Dotted) {
         val color = Color(checkNotNull(line.color).toInt())
-        return drawRoundDots(box.shape(rect, delta, outline = true), width, color, BlendMode.SrcOver, closed = true)
+        val path = box.shape(rect, delta, outline = true)
+        return drawRoundDots(path, width, color, BlendMode.SrcOver, path.closedPeriod(width * 2f, nearest = false))
     }
     val dash = when (line.style) {
         CssBorderStyle.Solid -> null

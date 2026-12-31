@@ -1,5 +1,6 @@
 package dev.composeepub.demo.layout
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
@@ -119,11 +120,9 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
     if (side.style == CssBorderStyle.Dashed || side.style == CssBorderStyle.Dotted) {
         val center = outer.deflate(width / 2f)
         if (center.isEmpty) return false
-        val path = shape.shape(center, -width / 2f)
+        val inset = shape.innerShape(outer, center)
         clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-            if (side.style == CssBorderStyle.Dotted) drawRoundDots(path, width, color, blend, closed = true)
-            else drawPath(path, color, style = Stroke(width, pathEffect = PathEffect.dashPathEffect(side.dashIntervals())),
-                blendMode = blend)
+            drawPatternBorder(inset, center, side, blend)
         }
         return true
     }
@@ -144,6 +143,43 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
         } else ring(0f, width)
     }
     return true
+}
+
+/** 闭合框从左上圆角的上切点顺时针起笔，续页沿用裁掉横边的原轮廓。 */
+private fun ReaderBackgroundBox.patternPath(center: Rect): Path {
+    val clip = radius?.takeIf { it.insetRadiiX.isNotEmpty() }
+    if (!starts || !ends || clip == null) return shape(center)
+    val rect = clip.insetRoundRect(center, center)
+    val path = Path()
+    fun turn(corner: Offset, r: CornerRadius, angle: Float) {
+        if (r.x <= 0f || r.y <= 0f) return path.lineTo(corner.x, corner.y)
+        val x = if (corner.x == center.left) center.left else center.right - r.x * 2f
+        val y = if (corner.y == center.top) center.top else center.bottom - r.y * 2f
+        path.arcTo(Rect(x, y, x + r.x * 2f, y + r.y * 2f), angle, 90f, false)
+    }
+    path.moveTo(center.left + rect.topLeftCornerRadius.x, center.top)
+    turn(center.topRight, rect.topRightCornerRadius, -90f)
+    turn(center.bottomRight, rect.bottomRightCornerRadius, 0f)
+    turn(center.bottomLeft, rect.bottomLeftCornerRadius, 90f)
+    turn(center.topLeft, rect.topLeftCornerRadius, 180f)
+    path.close()
+    return path
+}
+
+private fun DrawScope.drawPatternBorder(box: ReaderBackgroundBox, center: Rect, side: CssBorderSide, blend: BlendMode) {
+    val path = box.patternPath(center)
+    val width = side.effectiveWidth
+    val color = Color((side.color ?: 0xFF000000u).toInt())
+    val closed = box.starts && box.ends
+    if (side.style == CssBorderStyle.Dotted) {
+        return drawRoundDots(path, width, color, blend, path.closedPeriod(width * 2f, nearest = closed))
+    }
+    val intervals = side.dashIntervals(if (closed) density else 1f)
+    if (closed) {
+        val period = path.closedPeriod(intervals[0] + intervals[1])
+        if (period > intervals[0]) intervals[1] = period - intervals[0]
+    }
+    drawPath(path, color, style = Stroke(width, pathEffect = PathEffect.dashPathEffect(intervals)), blendMode = blend)
 }
 
 /** 按每条边的实际宽度扣除内圈，缺边处内外轮廓重合，不补画接缝。 */
