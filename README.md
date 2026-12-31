@@ -410,6 +410,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 193 | 石阶与双语 · [CSS](tools/epub_styles/193-石阶与双语.css) · [HTML](tools/epub_styles/193-石阶与双语.html) | 对照中西文合字、局部字距、数字和阿拉伯文的断行。 |
 | 194 | 石阶与留白 · [CSS](tools/epub_styles/194-石阶与留白.css) · [HTML](tools/epub_styles/194-石阶与留白.html) | 在保留空格的段落核查手动换行与居中。 |
 | 195 | 石阶与回声 · [CSS](tools/epub_styles/195-石阶与回声.css) · [HTML](tools/epub_styles/195-石阶与回声.html) | 在多段带链接的记录间检查续行、页首和末尾题记。 |
+| 196 | 译笺与移印 · [CSS](tools/epub_styles/196-译笺与移印.css) · [HTML](tools/epub_styles/196-译笺与移印.html) | 把水平平移和等值左外距并列，检查数字续行的绘制次数。 |
+| 197 | 译笺与刻度 · [CSS](tools/epub_styles/197-译笺与刻度.css) · [HTML](tools/epub_styles/197-译笺与刻度.html) | 对比半像素位移和混合字号的行首。 |
+| 198 | 译笺与字心 · [CSS](tools/epub_styles/198-译笺与字心.css) · [HTML](tools/epub_styles/198-译笺与字心.html) | 检查相邻整数宽度下多行等宽文字的中心。 |
+| 199 | 译笺与留隙 · [CSS](tools/epub_styles/199-译笺与留隙.css) · [HTML](tools/epub_styles/199-译笺与留隙.html) | 对照普通空格和不换行空格的居中占宽。 |
+| 200 | 译笺与折页 · [CSS](tools/epub_styles/200-译笺与折页.css) · [HTML](tools/epub_styles/200-译笺与折页.html) | 用平移的长框追踪页首页尾数字是否重印。 |
 
 ### 回归与对照采集
 

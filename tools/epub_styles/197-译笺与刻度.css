@@ -1,0 +1,9 @@
+html, body, h2, div, p { margin: 0; padding: 0; }
+body { color: #183e4a; font: 17px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 12px; }
+div { width: 240px; margin: 0 0 12px 20px; padding: 6px; background: #f0e9d7; }
+p { width: 264px; margin: 0 auto; }
+b { color: #ad4c2c; }
+.a { transform: translate(8.5px, 0); }
+.b { margin-left: 28.5px; }
+b { font-size: 1.3em; line-height: 1; }
