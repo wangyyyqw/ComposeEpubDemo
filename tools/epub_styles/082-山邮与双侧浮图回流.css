@@ -1,0 +1,9 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { font-size: 16px; color: #233f36; }
+h2 { line-height: 32px; font-size: 22px; margin-bottom: 8px; }
+.route { padding: 10px; border: 2px solid #557669; background: #faf7ec; }
+p { margin-bottom: 8px; text-indent: 0; line-height: 1.5; }
+.sun { float: right; width: 25%; max-width: 88px; height: auto; margin: 0 0 6px 10px; }
+.hill { float: left; clear: both; width: 35%; max-width: 136px; height: auto; background: #cde2db; margin: 0 10px 6px 0; }
+.mark { width: 1em; height: 1em; vertical-align: middle; }
+.end { clear: both; border-top: 1px solid #a8bbb0; padding-top: 8px; margin-bottom: 0; }

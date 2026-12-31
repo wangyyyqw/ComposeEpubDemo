@@ -295,6 +295,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 078 | 潮汐手记与观测网格 · [CSS](tools/epub_styles/078-潮汐手记与观测网格.css) · [HTML](tools/epub_styles/078-潮汐手记与观测网格.html) | 在 @supports 中嵌套媒体查询。版心小于 480px 时每行两站，达到 480px 时每行三站，首尾两条深色横幅各占整行。 |
 | 079 | 潮汐手记与潮位表 · [CSS](tools/epub_styles/079-潮汐手记与潮位表.css) · [HTML](tools/epub_styles/079-潮汐手记与潮位表.html) | 日期和水位列按视口宽度计算并限制上下界。检查跨行日期、末列余宽及通栏尾注。 |
 | 080 | 潮汐手记与跨页旁注 · [CSS](tools/epub_styles/080-潮汐手记与跨页旁注.css) · [HTML](tools/epub_styles/080-潮汐手记与跨页旁注.html) | 在媒体查询中检测浮动和 clamp()。正文沿右侧旁注绕排，越过旁注后恢复整行。放大阅读字号跨页检查四段编号和引语。 |
+| 081 | 山邮与双向竖排题签 · [CSS](tools/epub_styles/081-山邮与双向竖排题签.css) · [HTML](tools/epub_styles/081-山邮与双向竖排题签.html) | 两枚竖排题签分别向左、向右换列。核对起止圆角、行内星标和两位数字合排。 |
+| 082 | 山邮与双侧浮图回流 · [CSS](tools/epub_styles/082-山邮与双侧浮图回流.css) · [HTML](tools/epub_styles/082-山邮与双侧浮图回流.html) | 右侧日出图和左侧山脊图按容器宽度缩放。查看文字绕排、段内星标随字号缩放及末段恢复整行。 |
+| 083 | 山邮与嵌套图文卡 · [CSS](tools/epub_styles/083-山邮与嵌套图文卡.css) · [HTML](tools/epub_styles/083-山邮与嵌套图文卡.html) | 双列网格内嵌弹性标题、等宽山脊图和图注。核对图标是否完整、图文间距和底部班次表的对齐。 |
+| 084 | 山邮与网格内强制换页 · [CSS](tools/epub_styles/084-山邮与网格内强制换页.css) · [HTML](tools/epub_styles/084-山邮与网格内强制换页.html) | 秋信前强制分页。检查春夏、秋冬各占一行，通栏寄语跟随对应行，续页顶部没有多余行距。 |
+| 085 | 山邮与长卷竖排续页 · [CSS](tools/epub_styles/085-山邮与长卷竖排续页.css) · [HTML](tools/epub_styles/085-山邮与长卷竖排续页.html) | 二十列竖排长卷按框内净宽分页。查看续页边框和首列位置，卷尾收印恢复横排。 |
 
 ### 回归与对照采集
 

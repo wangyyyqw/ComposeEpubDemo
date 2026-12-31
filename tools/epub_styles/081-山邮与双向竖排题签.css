@@ -1,0 +1,14 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #273e38; font: 16px/24px serif; }
+h2 { font-size: 22px; line-height: 32px; margin-bottom: 8px; }
+.seal {
+  width: 114px; height: 108px; padding: 12px; margin-bottom: 10px;
+  font-size: 16px; line-height: 32px; text-orientation: upright;
+  color: white; border-radius: 0;
+  border-start-start-radius: 28px 22px; border-end-end-radius: 14px;
+}
+.east { margin-left: auto; background: #20594e; writing-mode: vertical-rl; }
+.west { background: #99452c; writing-mode: vertical-lr; }
+.seal span { text-combine-upright: all; }
+.seal img { width: 16px; height: 16px; }
+p { text-indent: 0; font-size: 14px; line-height: 22px; text-align: center; }
