@@ -1,0 +1,10 @@
+html, body, h2, div { margin: 0; padding: 0; }
+body { color: #244849; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 18px; }
+.frame { width: 240px; margin: 0 auto 18px; overflow: hidden; border-radius: 36px; }
+img { display: block; width: 100%; height: 100px; object-fit: cover; }
+
+.upper { overflow: clip visible; }
+.lower { overflow: clip; }
+.sky { height: 68px; background: #9bb6ad; }
+.wall { height: 32px; background: #835846; }

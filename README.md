@@ -335,6 +335,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 118 | 书笺与夹注留白 · [CSS](tools/epub_styles/118-书笺与夹注留白.css) · [HTML](tools/epub_styles/118-书笺与夹注留白.html) | 用三种单位设置夹注内外距，比较同一段文字在不同字号下的行宽。 |
 | 119 | 书笺与四字藏印 · [CSS](tools/epub_styles/119-书笺与四字藏印.css) · [HTML](tools/epub_styles/119-书笺与四字藏印.html) | 区分段落固定字号、印章固定字号和局部百分比字号，核查印章间距。 |
 | 120 | 书笺与窄行折签 · [CSS](tools/epub_styles/120-书笺与窄行折签.css) · [HTML](tools/epub_styles/120-书笺与窄行折签.html) | 用 65px 和 55px 窄栏检验印章换行和后续短题位置。 |
+| 121 | 院落与月洞门 · [CSS](tools/epub_styles/121-院落与月洞门.css) · [HTML](tools/epub_styles/121-院落与月洞门.html) | 用纯色子块拼接胶囊窗和椭圆窗，核查隐藏溢出后的内圆角。 |
+| 122 | 院落与双色窗沿 · [CSS](tools/epub_styles/122-院落与双色窗沿.css) · [HTML](tools/epub_styles/122-院落与双色窗沿.html) | 比较不等厚边框和椭圆角的内沿，检查后代背景是否盖住窗框。 |
+| 123 | 院落与漏窗叠景 · [CSS](tools/epub_styles/123-院落与漏窗叠景.css) · [HTML](tools/epub_styles/123-院落与漏窗叠景.html) | 组合两层圆角和多边形裁剪，检查渐变、边框和斜边。 |
+| 124 | 院落与借景入画 · [CSS](tools/epub_styles/124-院落与借景入画.css) · [HTML](tools/epub_styles/124-院落与借景入画.html) | 给普通图片的父块添加圆角边框，检查图片与窗沿的交界。 |
+| 125 | 院落与横窗透光 · [CSS](tools/epub_styles/125-院落与横窗透光.css) · [HTML](tools/epub_styles/125-院落与横窗透光.html) | 对比单轴 clip 与双轴 clip，检验子块在开放轴上的直角。 |
 
 ### 回归与对照采集
 

@@ -1,0 +1,11 @@
+html, body, h2, div { margin: 0; padding: 0; }
+body { color: #244849; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 18px; }
+.frame { width: 240px; margin: 0 auto 18px; overflow: hidden; border-radius: 36px; }
+img { display: block; width: 100%; height: 100px; object-fit: cover; }
+
+.frame { border: 8px solid #284b51; }
+.upper { border-width: 4px 14px 10px 6px; border-radius: 48px 12px; }
+.lower { border-radius: 54px / 30px; }
+.sky { height: 46px; background: #efd599; }
+.wall { height: 54px; background: #b66042; }

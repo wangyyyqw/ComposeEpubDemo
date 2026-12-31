@@ -1,0 +1,11 @@
+html, body, h2, div { margin: 0; padding: 0; }
+body { color: #244849; font: 16px/1.5 serif; }
+h2 { font: bold 22px/32px serif; margin-bottom: 18px; }
+.frame { width: 240px; margin: 0 auto 18px; overflow: hidden; border-radius: 36px; }
+img { display: block; width: 100%; height: 100px; object-fit: cover; }
+
+.frame { background: #325862; border: 4px solid #325862; }
+.pane { border-radius: 0 42px; overflow: hidden; }
+.light { background: linear-gradient(#84b1ae, #efd793); height: 98px; }
+.upper { border-radius: 42px 0; }
+.lower { border-radius: 48px; clip-path: polygon(0 0, 100% 0, 84% 100%, 0 100%); }
