@@ -45,11 +45,12 @@ class VerticalColumnFlowTest {
                 checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication, imageFor = { null })
             assertEquals(listOf("甲。\n乙\n丙\n丁\n", "戊己"), pages.map { it.sourceText })
             assertEquals(ChapterTextCoordinates(chapter, root).text, pages.joinToString("") { it.sourceText })
-            assertEquals(listOf(129f, 82f, 47f, 12f), pages.first().lines.map { it.rect.left })
-            assertEquals(listOf(117f, 70f), pages.last().lines.map { it.rect.left })
+            // 正文用阅读行高 32px，块级译文仍按局部组件的 35px 续栏。
+            assertEquals(listOf(132f, 85f, 50f, 15f), pages.first().lines.map { it.rect.left })
+            assertEquals(listOf(117f, 73f), pages.last().lines.map { it.rect.left })
             assertEquals(listOf(0f, 20f, 20f, 20f), pages.first().lines.map { it.rect.top })
             assertEquals("vert", pages.first().lines.first().verticalGlyphs.last().layout.layoutInput.style.fontFeatureSettings)
-            val expected = listOf(Rect(0f, 8f, 129f, 232f), Rect(105f, 8f, 164f, 232f))
+            val expected = listOf(Rect(3f, 8f, 132f, 232f), Rect(105f, 8f, 164f, 232f))
             for ((index, page) in pages.withIndex()) {
                 val background = page.backgrounds.single()
                 assertEquals(0x1FDBAFAFu, background.color?.toArgb()?.toUInt())
@@ -58,6 +59,27 @@ class VerticalColumnFlowTest {
                 val line = page.lines.first { it.rect.top == 20f }
                 val hit = page.hitTest(line.verticalGlyphs.first().rect.center, ChapterCfiIndex(chapter))
                 assertEquals(line.firstOffset, hit?.offset)
+            }
+        }
+    }
+
+    @Test
+    fun 整章竖排按阅读行高续栏并保留书内段距和首列缩进() {
+        val body = "<h1>题</h1><p>甲</p><p><ruby>山<rt>音</rt></ruby>${"川".repeat(41)}距。</p>"
+        val css = "html,body{writing-mode:vertical-rl;text-orientation:upright;line-height:1.9;margin:1em 1.5em}" +
+            "h1{font-size:1.5em;margin:0 0 1em 0}p{margin:0 .6em;text-indent:2em}rt{font-size:.55em}"
+        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter, baseFontSize = 16f, baseLineHeight = null,
+                readerStyle = CssReaderStyle(fontSize = 18f, lineHeightMultiplier = 1.6f))
+            val page = paginateChapterWithImageMetadata(chapter, styled, 358, 812, measurer,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication, imageFor = { null }).single()
+            assertEquals(listOf(1, 2, 44, 46), page.lines.map { it.endOffset })
+            assertEquals(1, page.lines[2].verticalRubies.size)
+            val left = listOf(290.8f, 204.4f, 108.4f, 79.6f)
+            page.lines.forEachIndexed { index, line ->
+                assertEquals(left[index], line.rect.left, .01f)
+                assertEquals(if (index == 0) 43.2f else 28.8f, line.rect.width, .01f)
             }
         }
     }

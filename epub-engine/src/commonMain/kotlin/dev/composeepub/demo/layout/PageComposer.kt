@@ -1013,9 +1013,8 @@ internal class PageComposer(
         leading = 0f
         clearMargin()
         val top = activeBands.sumOf { (it.box.marginTop + it.box.insetTop).toDouble() }.toFloat()
-        val owner = activeBands.last().band
-        val inset = owner.width - box.width + owner.margin.left.resolve(width.toFloat()) +
-            owner.margin.right.resolve(width.toFloat())
+        // 每个竖排段落都占用完整横向内缩，包含从文档根继承下来的左右留白。
+        val inset = width - box.width
         var start = 0
         while (start < columns.size) {
             checkCancellation()

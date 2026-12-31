@@ -978,7 +978,15 @@ internal class ParagraphLayout(
             val prepared = paragraph.mappedDisplay(display, plan.map)
             val content = if (runFonts == null && subsets == null) prepared else prepared.copy(text = projectedText(prepared.text, css, prepared.styles))
             val column = box.copy(width = height, trimTextEdges = false)
-            val lines = measuredLines(paragraph, css, column, plan = plan).first
+            val measured = measuredLines(paragraph, css, column, plan = plan).first
+            // 原生单行测量可能忽略首行缩进。仅整章竖排恰好溢出时按首列净长重排，避免扣两次缩进。
+            val single = measured.singleOrNull()
+            val lines = if (pageColumnLength != null && single != null && single.indent > 0f &&
+                single.line.rect.width + single.indent > height + .01f
+            ) {
+                val plain = css.copy(textIndent = 0f, textIndentLength = dev.composeepub.demo.css.CssLength(0f))
+                measuredLines(paragraph, plain, column.copy(width = (height - single.indent).coerceAtLeast(1f)), plan = plan).first
+            } else measured
             if (css.ellipsis && css.overflow.clipsY && lines.size == 1 && '\n' !in paragraph.text.text &&
                 vertical.apply(content, css, lines).single().line.rect.height > height
             ) {

@@ -50,9 +50,12 @@ internal class CssReaderScope(
     private val hasLineHeight: Boolean = parent?.hasLineHeight == true || localLineHeight != null
     private val sizeDeclaration = cascade.unscaledWinner(CssProperty.FontSize)
     private val fontMeasure = sizeDeclaration?.value as? CssMeasure
+    // 仅整章从右向左续栏的正文使用阅读行高，不改横排章节中的局部竖排名签。
+    private val verticalBody: Boolean = css.writingMode == CssWritingMode.VerticalRl &&
+        (element.tag == "html" || element.tag == "body" || parent?.verticalBody == true)
     private val ordinary: Boolean = parent?.ordinary != false && css.display == CssDisplay.Block &&
         css.position != CssPosition.Absolute && css.position != CssPosition.Fixed && css.float == CssFloat.None &&
-        css.writingMode == CssWritingMode.HorizontalTb && css.columnWidth == null && (css.columnCount ?: 1) == 1 &&
+        (css.writingMode == CssWritingMode.HorizontalTb || verticalBody) && css.columnWidth == null && (css.columnCount ?: 1) == 1 &&
         element.tag !in NON_PROSE_CONTAINERS
     // 普通标题不继承文档的正文行高，保留标题和局部容器显式指定的行高。
     private val sectionHeight: Boolean = parent?.sectionHeight == true ||
@@ -80,8 +83,10 @@ internal class CssReaderScope(
     private val paragraphFont = authored.authorFont?.takeIf {
         flowingText && element.tag != "div" || element.tag == "figure" && css.display == CssDisplay.Block
     }
+    // 整章竖排按列推进，上下边距控制列的起止位置。
     private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
-        css.display == CssDisplay.Block && (imageRow && !singleImageBox || flowingText || element.tag == "p" && !shortParagraph)
+        !verticalBody && css.display == CssDisplay.Block &&
+            (imageRow && !singleImageBox || flowingText || element.tag == "p" && !shortParagraph)
     }
     // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
     private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
@@ -197,9 +202,9 @@ internal class CssReaderScope(
                 val value = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure
                 if (value?.unit == CssUnit.Em) return value.length(css.fontSize * scale, 0f)
             }
-            // 正文的书内段距先按作者字号换算，再覆盖阅读字号，横向缩进仍跟随正文。
+            // 正文的书内段距按作者字号换算，横排的左右缩进仍跟随阅读字号。
             val font = marginFont ?: imageFont?.takeIf { index == 0 }
-                ?: paragraphFont?.takeIf { index == 0 || index == 2 }
+                ?: paragraphFont?.takeIf { verticalBody || index == 0 || index == 2 }
                 ?: return current
             val measure = cascade.unscaledWinner(physical, logical)?.value as? CssMeasure ?: return current
             if (imageFont != null && marginFont == null && measure.unit != CssUnit.Em) return current

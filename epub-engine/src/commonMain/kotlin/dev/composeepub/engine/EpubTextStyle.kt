@@ -3,7 +3,7 @@ package dev.composeepub.engine
 import dev.composeepub.demo.css.DEFAULT_LINE_HEIGHT
 
 /**
- * 阅读字号和段距以 CSS 像素计。横排文档边距和表格沿用书内字号基准，普通正文使用阅读字号。
+ * 阅读字号和段距以 CSS 像素计。文档边距和表格沿用书内字号基准，普通正文使用阅读字号。
  * 正文行高倍率和段距为空时沿用书内声明，未声明行高时按字体度量。
  */
 class EpubTextStyle(
