@@ -1,0 +1,15 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #192e4c; font-size: 16px; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-align: center; font-size: 14px; line-height: 22px; text-indent: 0; }
+
+.sky { height: 76px; margin: 0 5% 10px; background-color: #102442; }
+.clear {
+  background-image: linear-gradient(90deg, #ffbd42, transparent);
+}
+.amber {
+  background-image: linear-gradient(90deg, #ffbd42, rgba(255,189,66,0));
+}
+.twilight {
+  background-image: linear-gradient(to right, rgba(72,134,255,.18), #ffbd42 72%, rgba(255,66,97,.4));
+}

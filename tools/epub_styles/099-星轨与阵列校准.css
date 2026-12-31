@@ -1,0 +1,15 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #192e4c; font-size: 16px; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-align: center; font-size: 14px; line-height: 22px; text-indent: 0; }
+
+.sky { height: 76px; margin: 0 5% 10px; background-color: #102442; }
+.round {
+  background: radial-gradient(circle closest-side, #ffcf71 48%, #246888 49% 90%, transparent 91%) 0 50% / 54px 48px round no-repeat #102442;
+}
+.space {
+  background: radial-gradient(circle closest-side, #98dad9 48%, #246888 49% 90%, transparent 91%) center / 54px 48px space no-repeat #102442;
+}
+.field {
+  background: radial-gradient(ellipse closest-side, #ffcf71 calc(30% - 1px), #246888 calc(30% - 1px) 48%, transparent 48%) 0 0 / 43px 28px round #102442;
+}

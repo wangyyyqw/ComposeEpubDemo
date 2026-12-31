@@ -1,0 +1,17 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #192e4c; font-size: 16px; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-align: center; font-size: 14px; line-height: 22px; text-indent: 0; }
+
+.sky { height: 76px; margin: 0 5% 10px; background-color: #102442; }
+.orbit {
+  background-image: radial-gradient(ellipse closest-corner at 22% 60%, #ffcf71 0 18%, #346285 18% 96%, #89d4d5 96% 100%, #102442 100%);
+}
+.pair {
+  background-image:
+    radial-gradient(circle 28px at right 52px bottom 32px, #ffea9f 0 18%, transparent 90%),
+    radial-gradient(ellipse 35% 60% at 32% 46%, #a7e5fa, transparent calc(100% - 10px));
+}
+.pulse {
+  background-image: repeating-radial-gradient(ellipse 42px 27px at 32% 50%, #102442 -6px 8px, #85dada 8px 10px, #102442 10px 15px);
+}

@@ -310,6 +310,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 093 | 光谱与折光渐变 · [CSS](tools/epub_styles/093-光谱与折光渐变.css) · [HTML](tools/epub_styles/093-光谱与折光渐变.html) | 对比朝角点的双色渐变、四片重复渐变和固定角度。切换横屏检查各条交界线的方向。 |
 | 094 | 光谱与叠印花纹 · [CSS](tools/epub_styles/094-光谱与叠印花纹.css) · [HTML](tools/epub_styles/094-光谱与叠印花纹.html) | 条纹和底色使用不同的定位与裁剪区域。检查百分比圆角、条纹起点和空隙中的底色。 |
 | 095 | 光谱与跨页样片 · [CSS](tools/epub_styles/095-光谱与跨页样片.css) · [HTML](tools/epub_styles/095-光谱与跨页样片.html) | 没有子块的正文显式声明逐页复制装饰。检查圆角框、内边距、浅色内容区和十八个连续编号。 |
+| 096 | 星轨与暮光叠色 · [CSS](tools/epub_styles/096-星轨与暮光叠色.css) · [HTML](tools/epub_styles/096-星轨与暮光叠色.html) | 对照透明黑与透明金的渐隐效果。检查深色底上的半透明色标和不透明度过渡。 |
+| 097 | 星轨与双星光环 · [CSS](tools/epub_styles/097-星轨与双星光环.css) · [HTML](tools/epub_styles/097-星轨与双星光环.html) | 组合最近角椭圆、两层星光和负色标重复光环。左星半径按百分比减固定长度。 |
+| 098 | 星轨与旋转星盘 · [CSS](tools/epub_styles/098-星轨与旋转星盘.css) · [HTML](tools/epub_styles/098-星轨与旋转星盘.html) | 偏转起点后用百分比除法指定扇区。检查重复扇区穿过零度的接缝和透明拖尾。 |
+| 099 | 星轨与阵列校准 · [CSS](tools/epub_styles/099-星轨与阵列校准.css) · [HTML](tools/epub_styles/099-星轨与阵列校准.html) | 对照背景取整、留空和双向平铺。每枚光点的色标按单个瓦片的渐变半径计算。 |
+| 100 | 星轨与晨雾光带 · [CSS](tools/epub_styles/100-星轨与晨雾光带.css) · [HTML](tools/epub_styles/100-星轨与晨雾光带.html) | 比较限宽的中间色位置与线性光混色。斜纹从相对位置开始，重复周期保持固定。 |
 
 ### 回归与对照采集
 

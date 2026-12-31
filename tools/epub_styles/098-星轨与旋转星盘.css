@@ -1,0 +1,15 @@
+html, body, h2, p { margin: 0; padding: 0; }
+body { color: #192e4c; font-size: 16px; }
+h2 { font: bold 22px/32px serif; margin-bottom: 8px; }
+p { text-align: center; font-size: 14px; line-height: 22px; text-indent: 0; }
+
+.sky { height: 76px; margin: 0 5% 10px; background-color: #102442; }
+.dial {
+  background-image: conic-gradient(from .125turn at 35% 55%, #ffcf71 0 calc(100% / 4), #21617f calc(100% / 4) 52%, #102442 52% 80%, #9ce3e0 80%);
+}
+.rays {
+  background-image: repeating-conic-gradient(from -15deg at 50% 70%, #102442 -5deg 17deg, #91cbcf 17deg 25deg);
+}
+.comet {
+  background-image: conic-gradient(from 70deg at 60% 50%, #f99872 0 10deg, transparent 110deg, transparent 280deg, #f99872 360deg);
+}
