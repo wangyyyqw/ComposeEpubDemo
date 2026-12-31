@@ -31,6 +31,22 @@ class RubyBlockBoundaryTest {
         "rt,rtc {font-size:10px} .before {color:#00bb55} .after {color:#ff0000}"
 
     @Test
+    fun 左浮动首字绕排结束后首行注音仍避让上一行() {
+        val body = "<p>甲乙丙丁<br/>戊己庚辛<br/>壬癸<ruby>子<rt>zǐ</rt></ruby>丑</p>"
+        val style = "p{line-height:24px}p:first-letter{float:left;font-size:40px;line-height:1}"
+        fixture(body, extraCss = style) { _, pages, _ ->
+            val page = pages.single()
+            assertEquals(listOf("子"), bases(pages))
+            val index = page.rubies.single().lineIndex
+            val previous = page.lines[index - 1]
+            val current = page.lines[index]
+            assertTrue(previous.rect.left > 0f)
+            assertEquals(0f, current.rect.left, .01f)
+            assertTrue(current.rect.height > previous.rect.height)
+        }
+    }
+
+    @Test
     fun `块级rb前后注音独立组装且基文原文来源不丢失`() {
         fixture(boundaryBody()) { chapter, pages, coordinates ->
             assertEquals("ABBCCDDE", pages.joinToString("") { it.sourceText })

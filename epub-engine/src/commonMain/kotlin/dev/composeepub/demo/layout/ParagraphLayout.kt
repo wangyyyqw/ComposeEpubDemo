@@ -765,10 +765,12 @@ internal class ParagraphLayout(
      */
     fun measureWithDropCap(input: InlineParagraph, css: CssStyle, box: FlowBox,
         firstLetterStyle: CssStyle? = null): DropCapLayout? {
-        val lines = css.initialLetterLines ?: return null
+        val lines = css.initialLetterLines
+        val floating = firstLetterStyle?.takeIf { lines == null && it.float == CssFloat.Left }
         if (input.bidiRuns.isNotEmpty()) return null
         val paragraph = measurementText(input, css)
-        if (lines <= 0 || css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
+        if (floating == null && (lines == null || lines <= 0)) return null
+        if (css.writingMode != CssWritingMode.HorizontalTb || paragraph.text.isEmpty()) return null
         val boundaries = justifyGraphemeBoundaries(paragraph.text.text, checkCancellation)
         val firstRange = boundaries.zipWithNext().firstOrNull { (start, end) ->
             paragraph.text.text.substring(start, end).any { !it.isWhitespace() }
@@ -793,14 +795,16 @@ internal class ParagraphLayout(
         val body = paragraph.slice(capEnd, paragraph.text.length)
         if (body.text.isEmpty()) return null
 
-        val baseLines = measuredLines(body, css, box).first
-        if (baseLines.isEmpty()) return null
-        val firstLineHeight = baseLines.first().box.height.coerceAtLeast(1f)
-        val capHeight = firstLineHeight * lines
+        val capHeight = if (floating != null) {
+            floating.lineHeight ?: usedFontSize(floating)
+        } else {
+            val first = measuredLines(body, css, box).first.firstOrNull() ?: return null
+            first.box.height.coerceAtLeast(1f) * checkNotNull(lines)
+        }
         val computedSize = letterCss.fontSize
         val usedSize = usedFontSize(letterCss)
         // 只有首字伪元素的显式字号替代默认缩放；默认比例保留 font-size-adjust 的实际/计算字号比例。
-        val capFontSize = if (firstLetterStyle?.hasExplicitFontSize == true) usedSize
+        val capFontSize = if (floating != null || firstLetterStyle?.hasExplicitFontSize == true) usedSize
             else capHeight * .85f * (if (computedSize > 0f) usedSize / computedSize else 1f)
         val capBuilder = AnnotatedString.Builder(capText)
         capBuilder.addStyle(style.span.copy(fontSize = capFontSize.sp, baselineShift = null), 0, capText.length)
@@ -817,10 +821,17 @@ internal class ParagraphLayout(
         ) }
         checkCancellation()
         val capWidth = capLayout.size.width.toFloat().coerceAtLeast(1f)
-        val gap = css.fontSize * 0.25f
+        val gap = floating?.margin?.right?.resolve(box.width) ?: (css.fontSize * 0.25f)
+        if (floating != null && (capHeight <= 0f || capWidth + gap >= box.width)) return null
         val reducedWidth = (box.width - capWidth - gap).coerceAtLeast(1f)
         val narrow = measureParagraph(body, css, box.copy(width = reducedWidth), null)
-        val firstLines = if (narrow.size <= lines) narrow else narrow.take(lines)
+        // 浮动只收窄与首字相交的行，注音增高的行也按实际行盒累计。
+        var occupied = 0f
+        val firstLines = if (lines != null) narrow.take(lines) else narrow.takeWhile {
+            val overlaps = occupied < capHeight
+            occupied += it.box.height
+            overlaps
+        }
         val prefixEnd = firstLines.lastOrNull()?.flowEnd ?: 0
         val prefixDisplayEnd = body.layoutMap?.displayAt(prefixEnd) ?: prefixEnd
         val rest = if (prefixDisplayEnd < body.text.length) {
@@ -833,7 +844,13 @@ internal class ParagraphLayout(
             emptyList()
         }
         val shifted = firstLines.map { it.shiftX(capWidth + gap) }
-        val vertical = (capHeight - capLayout.size.height).coerceAtLeast(0f) / 2f
+        // 全宽续排的第一行仍与绕排末行相邻，不能丢失行间注音避让。
+        val next = rest.firstOrNull()
+        val continuation = if (next != null && next.rubies.isNotEmpty() && shifted.isNotEmpty()) {
+            listOf(next.copy(box = next.clearPreviousLine(shifted.last()))) + rest.drop(1)
+        } else rest
+        val leading = capHeight - capLayout.size.height
+        val vertical = (if (floating == null) leading.coerceAtLeast(0f) else leading) / 2f
         val capBaseline = vertical + capLayout.getLineBaseline(0)
         val capRect = Rect(0f, 0f, capWidth, capHeight)
         val firstRun = capRuns.first()
@@ -859,8 +876,10 @@ internal class ParagraphLayout(
             (firstRun.firstOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
             (lastRun.endOffset - paragraph.firstOffset).coerceIn(0, paragraph.sourceText.length),
         )
-        val capMeasured = MeasuredLine(capLine, emptyList(), capSource, LineBox(capBaseline, capHeight))
-        return DropCapLayout(capMeasured, shifted, rest, capWidth, gap)
+        val capBox = LineBox(capBaseline, capHeight, contentAscent = capLayout.firstBaseline,
+            contentDescent = capLayout.size.height - capLayout.firstBaseline, mixedMetrics = floating != null)
+        val capMeasured = MeasuredLine(capLine, emptyList(), capSource, capBox)
+        return DropCapLayout(capMeasured, shifted, continuation, capWidth, gap)
     }
 
     /** 表格列宽第一遍测量：自然宽与不拆西文词的最小内容宽。 */

@@ -26,6 +26,21 @@ class FirstLetterPublicationTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
 
     @Test
+    fun 左浮动首字按行高和右外边距绕排且后续恢复全宽() {
+        val text = "首" + "甲乙丙丁戊己庚辛壬癸".repeat(8)
+        val css = "p:first-letter{float:left;font-size:40px;line-height:.9;margin-right:.2em;color:red}"
+        val pages = paginate(chapter(text, css), 180, 140)
+        assertEquals(text, pages.joinToString("") { it.sourceText })
+        val lines = pages.first().lines
+        val cap = lines.first()
+        assertEquals("首", cap.textLayout.layoutInput.text.text)
+        assertEquals(36f, cap.rect.height, .01f)
+        for (line in lines.slice(1..2)) assertEquals(cap.rect.right + 8f, line.rect.left, .01f)
+        assertEquals(0f, lines[3].rect.left, .01f)
+        assertTrue(pages.all { it.firstCfi != null && it.endCfi != null })
+    }
+
+    @Test
     fun `首字作者颜色字号行高进入首行run且原文不变`() {
         val text = "首字样式应附着原文首字符并继续排版。"
         val page = paginate(chapter(text, "p::first-letter{color:#ff0000;font-size:32px;line-height:40px}"), 320, 240).single()

@@ -1039,7 +1039,8 @@ private class ChapterFlow(
                     return
                 }
                 val capStyle = inlineCap
-                if (applyInitialLetter && (block.style.initialLetterLines != null || capStyle != null)) {
+                if (applyInitialLetter && (block.style.initialLetterLines != null || capStyle != null ||
+                        block.firstLetterStyle?.float == CssFloat.Left)) {
                     val paragraphStyle = if (capStyle == null) block.style else block.style.copy(initialLetterLines = capStyle.initialLetterLines)
                     val dropCap = paragraphs.measureWithDropCap(paragraph, paragraphStyle, box, block.firstLetterStyle ?: capStyle)
                     if (dropCap != null) {

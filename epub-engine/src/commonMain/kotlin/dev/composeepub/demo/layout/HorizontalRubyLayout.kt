@@ -51,21 +51,9 @@ internal class HorizontalRubyLayout(
                     hostMeasured.paragraphStart, hostMeasured.paragraphEnd, measuredMap) }
             if (rubies.isEmpty()) return@mapIndexed measured
             val previous = final.getOrNull(index - 1)
-            val box = if (previous == null) measured.box else measured.clearPreviousLine(previous, rubies)
-            measured.copy(rubies = rubies, box = box)
+            val annotated = measured.copy(rubies = rubies)
+            if (previous == null) annotated else annotated.copy(box = annotated.clearPreviousLine(previous))
         }
-    }
-
-    /** 同一行只补足最高注音缺少的空间，基文和注音一起下移，不改变后续行的间距。 */
-    private fun MeasuredLine.clearPreviousLine(previous: MeasuredLine, notes: List<MeasuredRuby>): LineBox {
-        val bounds = previous.line.rect
-        val top = notes.asSequence().filter {
-            it.top < line.baseline && it.origin.x < bounds.right && it.origin.x + it.layout.multiParagraph.width > bounds.left
-        }.minOfOrNull { it.top } ?: return box
-        val previousBottom = previous.box.ascent + previous.box.contentDescent - previous.box.height
-        val extra = previousBottom - (box.ascent + top - line.baseline)
-        if (extra <= 0f) return box
-        return box.copy(ascent = box.ascent + extra, height = box.height + extra)
     }
 
     private fun place(ruby: InlineRuby, paragraph: InlineParagraph, host: ReaderLine, final: ReaderLine,
@@ -125,4 +113,16 @@ private fun TextLayoutResult.rangeHorizontalBounds(start: Int, end: Int, checkCa
         right = maxOf(right, bounds.right)
     }
     return if (left.isFinite()) left to right else null
+}
+
+/** 同一行只补足最高注音缺少的空间，基文和注音一起下移，不改变后续行的间距。 */
+internal fun MeasuredLine.clearPreviousLine(previous: MeasuredLine): LineBox {
+    val bounds = previous.line.rect
+    val top = rubies.asSequence().filter {
+        it.top < line.baseline && it.origin.x < bounds.right && it.origin.x + it.layout.multiParagraph.width > bounds.left
+    }.minOfOrNull { it.top } ?: return box
+    val previousBottom = previous.box.ascent + previous.box.contentDescent - previous.box.height
+    val extra = previousBottom - (box.ascent + top - line.baseline)
+    if (extra <= 0f) return box
+    return box.copy(ascent = box.ascent + extra, height = box.height + extra)
 }

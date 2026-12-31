@@ -1,0 +1,72 @@
+/* 原章通过 @import "fonts.css" 加载四款内嵌字体。样书保留原字体栈，使用可用字体回退。 */
+h2 {
+  font-size: 1em;
+  line-height: 1.4;
+  text-align: center;
+  margin: 3em 0 1.5em 0;
+}
+
+/* 章号样式 */
+h2 .number {
+  font-family: "东篱山舟梁同书正楷（繁体）", "STSong", "SimSun", serif;
+  font-weight: normal;
+  font-size: 0.7em;
+  color: #868f96;
+  margin-bottom: 0.4em;
+  letter-spacing: 0.3em;
+}
+
+/* 章名样式 */
+h2 .title {
+  font-family: "东篱山舟梁同书正楷（繁体）", "STSong", "SimSun", serif;
+  font-weight: bold;
+  font-size: 1.2em;
+  color: #596164;
+}
+
+.no-indent {
+  text-indent: 0;
+  font-family: "三极花朝体-粗", "STSong", "SimSun", serif;
+
+}
+
+p {
+  text-indent: 2em;
+  font-family: "思源宋体", "STSong", "SimSun", serif;
+  text-align: justify; /* 两端对齐 */
+}
+
+/* 外层 div 可选样式（例如整体边距、背景等） */
+.poem-wrapper {
+  max-width: 800px;        /* 限制最大宽度，避免过宽贴边 */
+  margin: 1em auto;        /* 整体居中 */
+  padding: 0.2em 1.8em;    /* 左右加大内边距，彻底解决贴边 */
+  border-radius: 8px;
+}
+
+/* 针对每个诗句段落 */
+.verse {
+  font-size: 0.9em;
+  text-align: center;      /* 居中对齐 */
+  font-family: "字酷堂清楷体", "KaiTi", "宋体", serif;
+  color: #2c3e4f;
+  line-height: 1;
+  text-indent: 0;
+}
+
+      .poem-intro {
+    text-indent: 0;
+    margin: 0;
+    text-align: justify;
+    line-height: 1.6;
+  }
+  /* 仅针对该类名的首字 */
+  .poem-intro:first-letter {
+    font-family: "字酷堂清楷体", "KaiTi", "宋体", serif;
+    font-size: 2.8em;
+    font-weight: bold;
+    float: left;
+    margin-right: 0.2em;
+    line-height: 0.9;
+    color: #c0392b;
+  }
