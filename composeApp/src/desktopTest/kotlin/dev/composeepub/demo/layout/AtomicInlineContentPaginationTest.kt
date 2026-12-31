@@ -40,6 +40,20 @@ import javax.imageio.ImageIO
 
 class AtomicInlineContentPaginationTest {
     @Test
+    fun 带同级块的年签按继承的阅读字号排版且固定内距不变() {
+        val html = "<div style='text-align:right'><span style='background:brown;padding:0 6px'>年</span><div>归档</div></div>"
+        render(html) { chapter, pages, source, _ ->
+            val page = pages.single()
+            val glyph = page.boundsForRange(0, 1).single()
+            val box = page.backgrounds.single().rect
+            assertEquals(18f, glyph.width, .01f)
+            assertEquals(6f, box.right - glyph.right, .01f)
+            assertEquals(30f, box.width, .01f)
+            assertLeafHits(chapter, pages, source)
+        }
+    }
+
+    @Test
     fun 右对齐底色标签在同级块前保留两侧内边距() {
         val label = "<span style='padding:4px 6px 2px;background:brown;color:white'>1904年</span>"
         render("<div style='text-align:right'>$label<div>诞生</div></div>") { chapter, pages, source, _ ->

@@ -137,10 +137,20 @@ internal class CssReaderScope(
             (!shortLabel || genericPaddedProse(element)) && (flowingText || element.hasInlineTextOnly()) ->
             if (globalSize && parent?.relativeChain != true) reader.fontSize else bodySize
         component -> css.fontSize * scale
+        css.display == CssDisplay.Inline && flexRootSize == null && element.tag !in INLINE_MEDIA ->
+            sizeDeclaration.inlineSize(parent?.inlineBase)
         flexRootSize != null || css.display == CssDisplay.Inline || css.display == CssDisplay.InlineBlock ->
             sizeDeclaration.inlineSize(parent?.readingSize)
         else -> null
     }
+
+    // 混合块中的行内标签也能继承正文基准，局部字号和标题仍以自身为准。
+    private val inlineBase: Float? = readingSize ?: bodySize?.takeIf {
+        ordinary && !compact && fontMeasure == null && element.tag !in HEADING_TAGS
+    }
+    private val inlineLabel = css.display == CssDisplay.Inline && flexRootSize == null && readingSize != null &&
+        readingSize != css.fontSize && !authored.inTable && css.writingMode == CssWritingMode.HorizontalTb &&
+        element.tag !in INLINE_MEDIA
 
     // 只有横向内边距且字号来自通用规则的短段，仍按普通正文替换字号。
     private fun genericPaddedProse(element: StyledElement): Boolean =
@@ -192,9 +202,9 @@ internal class CssReaderScope(
             size == css.fontSize -> css.textIndentLength
             else -> readerIndent(size)
         }
-        val root = boxRootSize(css)
+        val root = boxRootSize(css) ?: bookRootSize.takeIf { inlineLabel }
         val basis = when {
-            root != null -> cascade.inlineBoxStyle(css, size, root, reader.fontSize)
+            root != null -> cascade.inlineBoxStyle(css, size, root, reader.fontSize, inlineLabel)
             component || inlineImage && size != css.fontSize -> componentBox(size)
             else -> css
         }
@@ -311,7 +321,9 @@ private fun ComputedCss.localReaderLineHeight(declaration: CssDeclaration?): Css
 
 private val CssStyle.isOrdinaryInlineBlock get() = display == CssDisplay.InlineBlock && !isInlineFlex
 
-private fun CssReaderWinners.inlineBoxStyle(style: CssStyle, size: Float, root: Float, readerRoot: Float?): CssStyle {
+private fun CssReaderWinners.inlineBoxStyle(
+    style: CssStyle, size: Float, root: Float, readerRoot: Float?, inlineLabel: Boolean = false,
+): CssStyle {
     // 标签自身字号为 rem 时，墨屿先按书内字号解算盒子，再随文字调整直接声明的 em、rem 外边距。
     val font = unscaledWinner(CssProperty.FontSize)?.value as? CssMeasure
     val rooted = style.isOrdinaryInlineBlock && font?.unit == CssUnit.Rem
@@ -335,9 +347,12 @@ private fun CssReaderWinners.inlineBoxStyle(style: CssStyle, size: Float, root: 
         }
         return CssInsets(side(0, original.top), side(1, original.right), side(2, original.bottom), side(3, original.left))
     }
+    val padding = insets(PADDINGS, style.padding)
+    val margin = insets(MARGINS, style.margin)
+    val border = if (inlineLabel || style.isOrdinaryInlineBlock) inlineBorders(style.border, axes, boxSize, root) else style.border
+    if (inlineLabel) return style.copy(border = border, padding = padding, margin = margin)
     return style.copy(
-        border = if (style.isOrdinaryInlineBlock) inlineBorders(style.border, axes, boxSize, root) else style.border,
-        padding = insets(PADDINGS, style.padding), margin = insets(MARGINS, style.margin),
+        border = border, padding = padding, margin = margin,
         width = length(CssProperty.Width, CssProperty.InlineSize) ?: style.width,
         height = length(CssProperty.Height, CssProperty.BlockSize) ?: style.height,
         minWidth = length(CssProperty.MinWidth, CssProperty.MinInlineSize) ?: style.minWidth,
@@ -365,6 +380,7 @@ internal val CssStyle.hasTightLineHeight: Boolean get() = lineHeight?.let { it <
 internal fun CssStyle.isSmallRelativeTo(parent: CssStyle): Boolean = fontSize < parent.fontSize * .9f
 
 private val PROSE_BASES = setOf("html", "body", "p")
+private val INLINE_MEDIA = setOf("img", "image", "svg", "object")
 private val NON_PROSE_CONTAINERS = setOf("pre", "code", "nav", "figure", "figcaption", "header", "footer", "aside")
 
 /** 居中或带框的短段保留原有段距，默认的 1em 也按该段字号参与相邻外边距折叠。 */
@@ -381,7 +397,7 @@ private fun StyledElement.isShortDisplayText(): Boolean {
             is StyledElement -> {
                 if (child.source != StyledElementSource.Document || child.style.display == CssDisplay.None) continue
                 if (child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None ||
-                    child.tag in setOf("img", "image", "svg", "object") || !collect(child)) return false
+                    child.tag in INLINE_MEDIA || !collect(child)) return false
             }
         }
         return true

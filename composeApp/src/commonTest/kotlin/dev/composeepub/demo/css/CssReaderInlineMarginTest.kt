@@ -50,6 +50,19 @@ class CssReaderInlineMarginTest {
     }
 
     @Test
+    fun 普通行内标签按最终字号重算相对内距边框和外距() {
+        val style = "body{font-size:16px}.box{padding:.25em calc(.125em + 2px);border:.125em solid;margin:0 .1875em}"
+        for ((parent, size) in listOf("" to 22f, "font-size:125%" to 27.5f, "font-size:20px" to 20f)) {
+            val element = box(chapter(style, parent), 22f)
+            assertEquals(size, element.style.fontSize)
+            assertMargins(element, 0f, .1875f * size, 0f, .1875f * size)
+            assertEquals(.25f * size, element.style.padding.top.value)
+            assertEquals(.125f * size + 2f, element.style.padding.right.resolve(300f))
+            assertEquals(.125f * size, element.style.border.left.effectiveWidth)
+        }
+    }
+
+    @Test
     fun `margin简写物理逻辑重要性和RTL使用当前侧的有效声明`() {
         val cases = listOf(
             "margin:.25em -.5em 3px 10%" to listOf(4.5f, -9f, 3f, 35.8f),
