@@ -1,0 +1,7 @@
+html, body, h1, h2, p, div, table, td { margin: 0; padding: 0; }
+body { color: #193f44; font: 16px/1.5 serif; }
+table { margin: 0 auto; border: 1px solid #8c4b33; border-collapse: collapse; }
+td { line-height: 20px; }
+h2 { font: bold 20px/32px serif; text-align: center; }
+p { text-align: center; text-indent: 0; line-height: 140%; }
+.em, .nbsp, .normal, .wide { background: #f1d2a0; }

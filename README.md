@@ -355,6 +355,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 138 | 方寸与画中有画 · [CSS](tools/epub_styles/138-方寸与画中有画.css) · [HTML](tools/epub_styles/138-方寸与画中有画.html) | 在定宽边框内部组合相对标题和居中图片，核查 calc 采用的父内容宽度。 |
 | 139 | 方寸与节号成印 · [CSS](tools/epub_styles/139-方寸与节号成印.css) · [HTML](tools/epub_styles/139-方寸与节号成印.html) | 分别用内容宽、最大内容宽和最小宽度限制单字节号，检查两边的固定留白。 |
 | 140 | 方寸与双格书箱 · [CSS](tools/epub_styles/140-方寸与双格书箱.css) · [HTML](tools/epub_styles/140-方寸与双格书箱.html) | 固定宽度的表格和弹性框上下对照，检查内外距是否只计入一次。 |
+| 141 | 卷首与纸上余白 · [CSS](tools/epub_styles/141-卷首与纸上余白.css) · [HTML](tools/epub_styles/141-卷首与纸上余白.html) | 观察扉页开头的排版空格、带三次换行的空表格和竖向署名。 |
+| 142 | 卷首与居中分题 · [CSS](tools/epub_styles/142-卷首与居中分题.css) · [HTML](tools/epub_styles/142-卷首与居中分题.html) | 对比分行标题继承的正文缩进和自身的固定缩进，核对首行中心位置。 |
+| 143 | 卷首与半行落款 · [CSS](tools/epub_styles/143-卷首与半行落款.css) · [HTML](tools/epub_styles/143-卷首与半行落款.html) | 分别使用四种空格检查占位段的行高、底色与后续落款。 |
+| 144 | 卷首与双格校记 · [CSS](tools/epub_styles/144-卷首与双格校记.css) · [HTML](tools/epub_styles/144-卷首与双格校记.html) | 对比 content-box 和 border-box 的百分比面板，检查边缘和表格净宽。 |
+| 145 | 卷首与一纸书目 · [CSS](tools/epub_styles/145-卷首与一纸书目.css) · [HTML](tools/epub_styles/145-卷首与一纸书目.html) | 在窄屏书目表中组合相对字号、单元格最小宽度和多行说明。 |
 
 ### 回归与对照采集
 

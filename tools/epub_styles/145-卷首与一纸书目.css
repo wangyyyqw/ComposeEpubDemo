@@ -1,0 +1,9 @@
+html, body, h1, h2, p, div, table, td { margin: 0; padding: 0; }
+body { color: #193f44; font: 16px/1.5 serif; }
+table { margin: 0 auto; border: 1px solid #8c4b33; border-collapse: collapse; }
+td { line-height: 20px; }
+div { width: 95%; max-width: 450px; margin: 0 auto; padding: 20px; border: 1px solid; font-size: .9em; line-height: 1.8; background: #faf0db; }
+table { width: 100%; border: none; }
+td { padding: 10px 15px; font-size: .95em; word-break: break-all; line-height: 1.6; }
+.label { min-width: 120px; white-space: nowrap; background: #b4d1c7; }
+span { display: block; font-size: .8em; }

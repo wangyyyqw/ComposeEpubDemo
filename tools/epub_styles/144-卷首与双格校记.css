@@ -1,0 +1,8 @@
+html, body, h1, h2, p, div, table, td { margin: 0; padding: 0; }
+body { color: #193f44; font: 16px/1.5 serif; }
+table { margin: 0 auto; border: 1px solid #8c4b33; border-collapse: collapse; }
+td { line-height: 20px; }
+div { width: 95%; max-width: 450px; margin: 12px auto; padding: 20px; border: 1px solid #b56c39; border-radius: 19px; background: #faf0db; }
+table { width: 100%; }
+td { border: 1px solid #8c4b33; padding: 4px; text-align: center; }
+.border { box-sizing: border-box; }
