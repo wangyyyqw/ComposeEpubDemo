@@ -40,7 +40,9 @@ def git(checkout, *args):
 
 
 def export_engine(checkout, commit, scratch):
-    archive = git(checkout, "archive", commit, f"{CORE}/lib", f"{CORE}/pubspec.yaml", "test_fonts")
+    # 新版墨屿将夜间着色器列入资源清单，旧基线中没有该目录。
+    shaders = git(checkout, "ls-tree", "-d", "--name-only", commit, f"{CORE}/shaders").decode().splitlines()
+    archive = git(checkout, "archive", commit, f"{CORE}/lib", f"{CORE}/pubspec.yaml", *shaders, "test_fonts")
     subprocess.run(["tar", "-xf", "-", "-C", scratch], input=archive, check=True)
     core = scratch / CORE
     (core / "test").mkdir()
