@@ -109,7 +109,7 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
     val shape = box.slice(start, end)
     val rect = border.rect
     if (side != sides.right || side != sides.top || side != sides.bottom) {
-        return drawRoundedSolidSides(shape, rect, blend)
+        return drawRoundedSides(shape, rect, blend)
     }
     if (width <= 0f) return false
     val outer = rect.copy(top = if (start) rect.top else rect.top - width, bottom = if (end) rect.bottom else rect.bottom + width)
@@ -144,22 +144,29 @@ private fun DrawScope.drawRoundedBorder(border: ReaderBorder, box: ReaderBackgro
     return true
 }
 
-/** 同色实线按每条边的实际宽度扣除内圈，缺边处内外轮廓重合，不补画接缝。 */
-private fun DrawScope.drawRoundedSolidSides(box: ReaderBackgroundBox, rect: Rect, blend: BlendMode): Boolean {
+/** 按每条边的实际宽度扣除内圈，缺边处内外轮廓重合，不补画接缝。 */
+private fun DrawScope.drawRoundedSides(box: ReaderBackgroundBox, rect: Rect, blend: BlendMode): Boolean {
     val sides = box.border
     val visible = listOf(sides.top, sides.right, sides.bottom, sides.left).filter { it.effectiveWidth > 0f }
-    val ink = visible.firstOrNull()?.color ?: return false
-    if (visible.any { it.style != CssBorderStyle.Solid || it.color != ink }) return false
+    val first = visible.firstOrNull() ?: return false
+    val ink = first.color ?: return false
+    val dashed = first.style == CssBorderStyle.Dashed && visible.all { it == first }
+    if (!dashed && visible.any { it.style != CssBorderStyle.Solid || it.color != ink }) return false
     val outer = rect.copy(
         top = if (box.starts) rect.top else rect.top - sides.top.effectiveWidth,
         bottom = if (box.ends) rect.bottom else rect.bottom + sides.bottom.effectiveWidth,
     )
-    val path = box.shape(outer)
+    val contour = box.shape(outer)
+    val path = if (dashed) Path().apply { addPath(contour) } else contour
     path.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
     val inner = box.paddingBox(outer)
     if (!inner.isEmpty) path.addPath(box.paddingShape(outer).shape(inner))
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-        drawPath(path, Color(ink.toInt()), blendMode = blend)
+        if (dashed) {
+            // 沿外轮廓连续排布虚线，仅保留落在边框环内的半幅描边。
+            val stroke = Stroke(2f * first.effectiveWidth, pathEffect = PathEffect.dashPathEffect(first.dashIntervals()))
+            clipPath(path) { drawPath(contour, Color(ink.toInt()), style = stroke, blendMode = blend) }
+        } else drawPath(path, Color(ink.toInt()), blendMode = blend)
     }
     return true
 }

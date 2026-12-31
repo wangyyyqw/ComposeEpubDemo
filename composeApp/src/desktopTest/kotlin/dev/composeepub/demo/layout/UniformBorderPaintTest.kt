@@ -120,6 +120,27 @@ class UniformBorderPaintTest {
     }
 
     @Test
+    fun 缺边虚线沿底部圆角绘制且不补画顶边() {
+        val side = CssBorderSide(2f, CssBorderStyle.Dashed, 0xFF000000u)
+        val sides = CssBorders(left = side, right = side, bottom = side)
+        val radii = listOf(0f, 0f, 15f, 15f).map { CssLength(it) }
+        val radius = CssClipPath(CssClipPathKind.Inset, insetRadiiX = radii, insetRadiiY = radii)
+        val box = ReaderBackgroundBox(sides, CssInsets(), CssBackgroundClip.BorderBox, radius)
+        val border = ReaderBorder(sides, Rect(4f, 5f, 60f, 45f), true, true, roundedBox = box)
+        val pixels = raster { drawReaderBorder(border, BlendMode.SrcOver) }
+        assertTrue((21..170).all { channel(pixels, it, 17) == 255 })
+        for (x in listOf(14, 176)) {
+            assertTrue((22..83).any { channel(pixels, x, it) == 0 })
+            assertTrue((119..134).all { channel(pixels, x, it) == 255 })
+        }
+        for (xs in listOf(19..45, 147..172)) {
+            assertTrue(xs.any { x -> (103..126).any { y -> channel(pixels, x, y) < 80 } })
+        }
+        val bottom = (60..130).map { channel(pixels, it, 132) }
+        assertTrue(0 in bottom && 255 in bottom)
+    }
+
+    @Test
     fun `圆角点线在分页续片只绘制有效侧边`() {
         val side = CssBorderSide(4f, CssBorderStyle.Dotted, 0xFF000000u)
         val sides = CssBorders(side, side, side, side)

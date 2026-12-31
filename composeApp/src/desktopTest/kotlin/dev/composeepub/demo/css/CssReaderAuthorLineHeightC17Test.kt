@@ -136,6 +136,25 @@ class CssReaderAuthorLineHeightC17Test {
         }
     }
 
+    @Test
+    fun 居中短段保留默认字号外边距并与下一段折叠() {
+        val html = "<p class='source'><b>来源</b></p><p class='last'>说明</p><p>${"文".repeat(41)}</p>"
+        val css = "p{text-align:center;line-height:1.6}.source{font-size:14px}.last{font-size:11px;margin-bottom:5px}"
+        withEpubBook(progressBookEntries(listOf(html), css)) { book ->
+            val chapter = book.loadChapter(0)
+            val reader = CssReaderStyle(fontSize = 20f, paragraphSpacing = 10f)
+            val root = styleChapter(chapter, reader, 16f, null)
+            val body = root.children.filterIsInstance<StyledElement>().single { it.tag == "body" }
+            val (first, last, long) = body.children.filterIsInstance<StyledElement>()
+            assertEquals(14f, first.style.margin.bottom.value)
+            assertEquals(11f, last.style.margin.top.value)
+            assertEquals(5f, last.style.margin.bottom.value)
+            assertEquals(10f, long.style.margin.top.value)
+            val lines = paginateChapter(chapter, root, 320, 400, measurer, trimTextEdges = false).single().lines
+            assertEquals(14f, lines[1].rect.top - lines[0].rect.bottom, .01f)
+        }
+    }
+
     private fun reader(lineHeight: Float? = null) = CssReaderStyle(
         fontSize = 18f, lineHeightMultiplier = lineHeight, justifyUnspecifiedProse = false,
     )

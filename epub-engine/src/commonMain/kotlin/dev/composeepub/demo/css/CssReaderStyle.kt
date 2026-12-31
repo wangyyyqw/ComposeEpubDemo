@@ -59,7 +59,7 @@ internal class CssReaderScope(
     private val prose = ordinary && !compact && element.isProseBlock()
     private val proseDiv = prose && element.tag == "div"
     private val spacing = if (wideSpaceOnly) 0f else reader.paragraphSpacing?.takeIf {
-        css.display == CssDisplay.Block && (element.tag == "p" || imageRow || proseDiv)
+        css.display == CssDisplay.Block && (imageRow || proseDiv || element.tag == "p" && !element.isShortDisplayText())
     }
     // 独立换行按阅读行高占位，混排段落及带局部行高的组件沿用作者声明。
     private val breakRow = ordinary && !compact && !prose && element.isBreakRow()
@@ -206,6 +206,28 @@ internal fun CssStyle.isSmallRelativeTo(parent: CssStyle): Boolean = fontSize < 
 
 private val PROSE_BASES = setOf("html", "body", "p")
 private val NON_PROSE_CONTAINERS = setOf("pre", "code", "nav", "figure", "figcaption", "header", "footer", "aside")
+
+/** 居中或带框的短段保留原有段距，默认的 1em 也按该段字号参与相邻外边距折叠。 */
+private fun StyledElement.isShortDisplayText(): Boolean {
+    if (style.textAlign != CssTextAlign.Center && style.border.horizontal + style.border.vertical == 0f &&
+        style.padding.left.value + style.padding.right.value <= 0f) return false
+    var length = 0
+    fun collect(node: StyledElement): Boolean {
+        for (child in node.children) when (child) {
+            is StyledText -> {
+                length += child.text.trim().length
+                if (length > 40) return false
+            }
+            is StyledElement -> {
+                if (child.style.display == CssDisplay.None) continue
+                if (child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None ||
+                    child.tag in setOf("img", "image", "svg", "object") || !collect(child)) return false
+            }
+        }
+        return true
+    }
+    return collect(this) && length > 0
+}
 
 /** 文字块的 em 宽度跟随实际字号，包裹块级内容和插图的外框沿用书内尺寸。 */
 private fun StyledElement.hasInlineTextOnly(): Boolean {
