@@ -16,6 +16,7 @@ import dev.composeepub.demo.css.preferIntrinsicRatio
 import dev.composeepub.demo.css.resolveBoxHeight
 import dev.composeepub.demo.css.resolveBoxWidth
 import dev.composeepub.demo.css.resolveContentWidth
+import dev.composeepub.demo.css.withHeightBasis
 import dev.composeepub.demo.epub.EpubImageReference
 import dev.composeepub.demo.epub.resolveEpubImageForDisplay
 import dev.composeepub.demo.epub.EpubResourcePaths
@@ -87,7 +88,8 @@ internal class ChapterImages(
     fun imageSize(style: CssStyle, box: FlowBox, intrinsic: Size?): Size {
         val authored = style.aspectRatio?.takeUnless { intrinsic != null && style.preferIntrinsicRatio }
         val ratio = authored ?: intrinsic?.let { it.width / it.height } ?: return missingSize(style, box)
-        return ratioSize(style, box, intrinsic?.width, ratio, authored != null)
+        // 有比例的图片只按确定的包含块解算百分比。缺图占位沿用独立的版心降级规则。
+        return ratioSize(style.withHeightBasis(box.definiteHeight), box, intrinsic?.width, ratio, authored != null)
     }
 
     private fun ratioSize(
@@ -100,11 +102,11 @@ internal class ChapterImages(
         // 固有比例始终基于内容盒。只有明确指定的比例才遵循 box-sizing。
         val sizing = if (authored) style.boxSizing else CssBoxSizing.ContentBox
         val dimensions = CssRatioBox(ratio, sizing, horizontal, vertical)
-        val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, box.height) }
+        val declaredHeight = style.height?.let { style.resolveBoxHeight(box.width, 0f, box.definiteHeight) }
         val autoWidth = declaredHeight?.let(dimensions::widthFrom) ?: naturalWidth ?: available
         var width = style.resolveContentWidth(box.width, horizontal, autoWidth)
         val autoHeight = dimensions.heightFrom(width)
-        val height = declaredHeight ?: style.resolveBoxHeight(box.width, autoHeight, box.height)
+        val height = declaredHeight ?: style.resolveBoxHeight(box.width, autoHeight, box.definiteHeight)
         if (style.width == null && style.height == null && height != autoHeight) {
             width = style.resolveContentWidth(box.width, horizontal, dimensions.widthFrom(height))
         }

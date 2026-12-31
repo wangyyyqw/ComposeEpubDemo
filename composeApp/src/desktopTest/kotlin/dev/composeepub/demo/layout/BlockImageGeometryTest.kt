@@ -183,6 +183,30 @@ class BlockImageGeometryTest {
     }
 
     @Test
+    fun 自动高度中间盒切断行内图和块图的百分比高度链() {
+        val cases = listOf(
+            "height:40%" to 40f,
+            "height:calc(30% + 8px)" to 38f,
+            "max-height:20%" to 20f,
+            "min-height:60%" to 60f,
+        )
+        for (display in listOf("block", "inline")) {
+            for ((height, expected) in cases) {
+                val image = "<img src='known.png' style='display:$display;width:48px;$height'/>"
+                for ((parent, side) in listOf("height:auto" to 48f, "min-height:50px" to 48f, "height:80%" to expected)) {
+                    val body = "<section style='height:125px'><div style='$parent'>$image</div></section><p>尾</p>"
+                    render(body) { _, pages, _ ->
+                        val picture = pages.single().images.single()
+                        assertEquals(48f, picture.contentRect.width, .01f, "$display $parent $height")
+                        assertEquals(side, picture.contentRect.height, .01f, "$display $parent $height")
+                        assertEquals(125f, pages.single().lines.last().rect.top, .01f)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `作者自动尺寸覆盖图片属性并按固有比例补边`() {
         for ((css, edge) in listOf("width:80px;height:auto" to 80f, "height:35px;width:auto" to 35f)) {
             render("<p>前<img src='known.png' width='150' height='110' style='$css'/>后</p>") { _, pages, _ ->

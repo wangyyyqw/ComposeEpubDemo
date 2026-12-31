@@ -1526,7 +1526,7 @@ private class BlockBox(
     topMargin: Float? = null,
 ) {
     private val replaced = image != null
-    private val containingHeight = if (replaced) parent.height else parent.definiteHeight
+    private val containingHeight = parent.definiteHeight
     val style = node.style.withHeightBasis(containingHeight)
     val border get() = style.border
     val containingWidth = parent.width
