@@ -425,6 +425,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 208 | 渡簿与潮汐 · [CSS](tools/epub_styles/208-渡簿与潮汐.css) · [HTML](tools/epub_styles/208-渡簿与潮汐.html) | 检查首行百分比与像素混合时的内距计算。 |
 | 209 | 渡簿与沿程 · [CSS](tools/epub_styles/209-渡簿与沿程.css) · [HTML](tools/epub_styles/209-渡簿与沿程.html) | 在跨列表头上区分列净宽和合并后的真实宽度。 |
 | 210 | 渡簿与往返 · [CSS](tools/epub_styles/210-渡簿与往返.css) · [HTML](tools/epub_styles/210-渡簿与往返.html) | 跨页追踪带间距的百分比列、表头与原文。 |
+| 211 | 驼铃与商队 · [CSS](tools/epub_styles/211-驼铃与商队.css) · [HTML](tools/epub_styles/211-驼铃与商队.html) | 同组中阿文表格分别按右起与左起排布。 |
+| 212 | 驼铃与驿路 · [CSS](tools/epub_styles/212-驼铃与驿路.css) · [HTML](tools/epub_styles/212-驼铃与驿路.html) | 核查右起表格内的合并表头、跨行单元格与公共边线。 |
+| 213 | 驼铃与驿印 · [CSS](tools/epub_styles/213-驼铃与驿印.css) · [HTML](tools/epub_styles/213-驼铃与驿印.html) | 检查右起首列中图片链接的位置与 CFI。 |
+| 214 | 驼铃与行囊 · [CSS](tools/epub_styles/214-驼铃与行囊.css) · [HTML](tools/epub_styles/214-驼铃与行囊.html) | 在右起表格中插入左起内表，比较内外格位。 |
+| 215 | 驼铃与商账 · [CSS](tools/epub_styles/215-驼铃与商账.css) · [HTML](tools/epub_styles/215-驼铃与商账.html) | 跨页核对右端编号、重复表头和原文顺序。 |
 
 ### 回归与对照采集
 
