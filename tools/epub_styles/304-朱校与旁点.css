@@ -1,0 +1,10 @@
+* { margin: 0; padding: 0; }
+body { color: #21455a; font-family: serif; }
+h2 { font: bold 20px/42px serif; text-align: center; }
+.sample { margin-left: 18px; line-height: 48px; }
+.ink { font-size: 20px; text-decoration: underline solid #b23a25 2px; text-underline-offset: 5px; }
+.ink { text-decoration: none; text-emphasis: filled dot #b23a25; }
+.circle { text-emphasis-style: open circle; }
+.tri { text-emphasis-style: filled triangle; }
+.below { text-emphasis-position: under right; }
+.custom { text-emphasis-style: "※"; }

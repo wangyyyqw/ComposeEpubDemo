@@ -1,0 +1,10 @@
+* { margin: 0; padding: 0; }
+body { color: #21455a; font-family: serif; }
+h2 { font: bold 20px/42px serif; text-align: center; }
+.sample { margin-left: 18px; line-height: 48px; }
+.ink { font-size: 20px; text-decoration: underline solid #b23a25 2px; text-underline-offset: 5px; }
+.double { text-decoration-style: double; }
+.dashed { text-decoration-style: dashed; }
+.dotted { text-decoration-style: dotted; }
+.wave { text-decoration-style: wavy; }
+.fine { text-decoration: underline dotted #b23a25 1px; }

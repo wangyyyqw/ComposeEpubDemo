@@ -1,0 +1,10 @@
+* { margin: 0; padding: 0; }
+body { color: #21455a; font-family: serif; }
+h2 { font: bold 20px/42px serif; text-align: center; }
+.sample { margin-left: 18px; line-height: 48px; }
+.ink { font-size: 20px; text-decoration: underline solid #b23a25 2px; text-underline-offset: 5px; }
+.edit { text-decoration: line-through double #b23a25 2px; }
+.move { text-decoration: overline wavy #b23a25 1.5px; }
+.erase { text-decoration: line-through dashed #b23a25 1px; }
+.twin { text-decoration: underline overline double #b23a25 1px; }
+.tiny { font-size: 14px; text-decoration-thickness: 15%; text-underline-offset: 25%; }

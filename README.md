@@ -515,6 +515,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 298 | 题牌与缩放 · [CSS](tools/epub_styles/298-题牌与缩放.css) · [HTML](tools/epub_styles/298-题牌与缩放.html) | 弹性容器的 em、标签的 rem 和固定行高 |
 | 299 | 题牌与明细 · [CSS](tools/epub_styles/299-题牌与明细.css) · [HTML](tools/epub_styles/299-题牌与明细.html) | 局部百分比行高与作者段距 |
 | 300 | 题牌与名录 · [CSS](tools/epub_styles/300-题牌与名录.css) · [HTML](tools/epub_styles/300-题牌与名录.html) | 多页资料框的悬签与重复边框 |
+| 301 | 朱校与线谱 · [CSS](tools/epub_styles/301-朱校与线谱.css) · [HTML](tools/epub_styles/301-朱校与线谱.html) | 细点、粗点、虚线、双线与波浪线的行带裁剪 |
+| 302 | 朱校与眉批 · [CSS](tools/epub_styles/302-朱校与眉批.css) · [HTML](tools/epub_styles/302-朱校与眉批.html) | 跨字号与颜色的祖先装饰线 |
+| 303 | 朱校与改字 · [CSS](tools/epub_styles/303-朱校与改字.css) · [HTML](tools/epub_styles/303-朱校与改字.html) | 上划线、删除线与百分比线宽 |
+| 304 | 朱校与旁点 · [CSS](tools/epub_styles/304-朱校与旁点.css) · [HTML](tools/epub_styles/304-朱校与旁点.html) | 着重号形状、标点与上下位置 |
+| 305 | 朱校与校样 · [CSS](tools/epub_styles/305-朱校与校样.css) · [HTML](tools/epub_styles/305-朱校与校样.html) | 跨页长校样的混合字级与波浪线 |
 
 ### 回归与对照采集
 
