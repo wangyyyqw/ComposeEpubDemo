@@ -500,6 +500,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 283 | 星印与长窗 · [CSS](tools/epub_styles/283-星印与长窗.css) · [HTML](tools/epub_styles/283-星印与长窗.html) | 对照 slice 在宽框中的上下裁切位置。 |
 | 284 | 星印与侧影 · [CSS](tools/epub_styles/284-星印与侧影.css) · [HTML](tools/epub_styles/284-星印与侧影.html) | 对照 slice 在窄框中的左右裁切位置。 |
 | 285 | 星印与星册 · [CSS](tools/epub_styles/285-星印与星册.css) · [HTML](tools/epub_styles/285-星印与星册.html) | 跨页混排六种 SVG 对齐方式，核对图文衔接。 |
+| 286 | 釉彩与叠色 · [CSS](tools/epub_styles/286-釉彩与叠色.css) · [HTML](tools/epub_styles/286-釉彩与叠色.html) | 比较属性、行内样式和半透明图层的叠色。 |
+| 287 | 釉彩与镂空 · [CSS](tools/epub_styles/287-釉彩与镂空.css) · [HTML](tools/epub_styles/287-釉彩与镂空.html) | 核对继承的奇偶填充与路径自身的非零填充。 |
+| 288 | 釉彩与描金 · [CSS](tools/epub_styles/288-釉彩与描金.css) · [HTML](tools/epub_styles/288-釉彩与描金.html) | 检查 currentColor、圆头描边和镂空边线。 |
+| 289 | 釉彩与倒影 · [CSS](tools/epub_styles/289-釉彩与倒影.css) · [HTML](tools/epub_styles/289-釉彩与倒影.html) | 同一路径分别平移和绕中心旋转。 |
+| 290 | 釉彩与连纹 · [CSS](tools/epub_styles/290-釉彩与连纹.css) · [HTML](tools/epub_styles/290-釉彩与连纹.html) | 八幅路径图跨页，验证图层状态和原文定位。 |
 
 ### 回归与对照采集
 
