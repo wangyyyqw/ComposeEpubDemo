@@ -421,6 +421,17 @@ class FlexPaginationTest {
     }
 
     @Test
+    fun 弹性项相对字号继承容器倍率且根字号与局部计算各用自身基准() {
+        val css = ".row{display:flex;font-size:.75em}.item:nth-child(2){font-size:130%}" +
+            ".item:nth-child(3){font-size:.75rem}.item:last-child{font-size:calc(1em - 2px)}"
+        val root = prepareChapterStyles(chapter(css, "甲", "乙", "丙", "丁"),
+            readerStyle = CssReaderStyle(fontSize = 20f)).root
+        val body = root.children.single() as StyledElement
+        val row = body.children.single() as StyledElement
+        assertEquals(listOf(15f, 19.5f, 15f, 12.5f), row.children.map { (it as StyledElement).style.fontSize })
+    }
+
+    @Test
     fun 居中卡片保留相对字号计算且普通弹性行仍随阅读字号缩放() {
         for ((align, fixed) in listOf("center" to 16f, "flex-start" to 20f)) {
             val css = ".row{display:flex;justify-content:center;align-items:$align}" +

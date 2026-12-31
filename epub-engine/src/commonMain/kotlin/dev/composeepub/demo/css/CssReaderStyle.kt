@@ -100,17 +100,25 @@ internal class CssReaderScope(
     private val relativeChain: Boolean = parent?.relativeChain == true ||
         element.tag != "html" && css.hasExplicitFontSize && fontMeasure != null && fontMeasure.unit != CssUnit.Px
 
+    // 块级弹性容器向文字项传递字号基准，容器本身的尺寸、间距和行内弹性盒仍走各自的计算。
+    private val flexContainer: Boolean = css.display == CssDisplay.Flex && !authored.inTable &&
+        css.writingMode == CssWritingMode.HorizontalTb && (parent?.textFlow == true || parent?.flexContainer == true)
+    private val flexText = parent?.flexContainer == true && css.display == CssDisplay.Block &&
+        css.writingMode == CssWritingMode.HorizontalTb && css.position != CssPosition.Absolute &&
+        css.position != CssPosition.Fixed && element.hasInlineTextOnly()
+
     // 全局 body 只提供书内基准，局部相对声明逐级相乘。根相对字号还参与墨屿的文档基准折算。
-    private val bodySize: Float? = when {
-        !textFlow || reader.fontSize == null -> null
+    private val relativeBase: Float? = when {
+        reader.fontSize == null || !(textFlow || flexContainer || flexText) -> null
         fontMeasure?.unit == CssUnit.Px || globalSize && fontMeasure?.unit == CssUnit.Number -> reader.fontSize
         element.tag == "html" -> rootBasis(reader.fontSize)
         element.tag == "body" && globalSize && fontMeasure != null ->
             if (fontMeasure.unit == CssUnit.Rem) reader.fontSize else parent?.bodySize
         fontMeasure?.unit == CssUnit.Rem -> fontMeasure.length(0f, reader.fontSize).value
         fontMeasure?.unit == CssUnit.Calc -> scaledCalculation(reader.fontSize)
-        else -> sizeDeclaration.inlineSize(parent?.bodySize)
+        else -> sizeDeclaration.inlineSize(parent?.relativeBase)
     }
+    private val bodySize = relativeBase.takeIf { textFlow }
     // 居中短题和浮图沿用正文比例，固定字号的组件保留原值。
     private val scale: Float = when {
         authored.inTable || reader.fontSize == null || css.fontSize <= 0f -> 1f
@@ -139,6 +147,7 @@ internal class CssReaderScope(
             style.writingMode == CssWritingMode.HorizontalTb) bookRootSize else flexRootSize
 
     private val readingSize: Float? = when {
+        flexText && fontMeasure?.unit != CssUnit.Px -> relativeBase
         bodySize != null && !compact && element.tag !in HEADING_TAGS &&
             (!shortLabel || genericPaddedProse(element)) && (flowingText || element.hasInlineTextOnly()) ->
             if (globalSize && parent?.relativeChain != true) reader.fontSize else bodySize
@@ -174,7 +183,7 @@ internal class CssReaderScope(
     private fun scaledCalculation(size: Float): Float {
         val font = authored.authorFont
         val reference = parent?.authored?.authorFont?.size ?: parent?.css?.fontSize
-        val ratio = if (parent?.bodySize != null && reference != null && reference > 0f) parent.bodySize / reference
+        val ratio = if (parent?.relativeBase != null && reference != null && reference > 0f) parent.relativeBase / reference
             else size / (font?.base ?: size)
         return (font?.size ?: css.fontSize) * ratio
     }
