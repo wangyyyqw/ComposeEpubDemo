@@ -1,0 +1,7 @@
+html, body, h2, figure, figcaption { margin: 0; padding: 0; }
+body { font: 16px/1.5 serif; color: #224858; }
+h2 { font: bold 20px/32px serif; text-align: center; }
+figure { width: 208px; margin: 10px auto; text-align: center; background: #f6e6ca; break-inside: avoid; }
+figcaption { text-align: center; font: 14px/24px serif; background: #fcf6ea; }
+svg { display: block; margin: auto; width: 208px; height: 80px; }
+svg { width: 78px; height: 120px; }

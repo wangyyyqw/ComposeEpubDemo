@@ -495,6 +495,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 278 | 量笺与夹注 · [CSS](tools/epub_styles/278-量笺与夹注.css) · [HTML](tools/epub_styles/278-量笺与夹注.html) | 比较嵌套 em 与 rem 外边距、通用预排字和局部声明。 |
 | 279 | 量笺与小楷 · [CSS](tools/epub_styles/279-量笺与小楷.css) · [HTML](tools/epub_styles/279-量笺与小楷.html) | 核对独立星图的根相对尺寸和定高短段的溢出。 |
 | 280 | 量笺与重排 · [CSS](tools/epub_styles/280-量笺与重排.css) · [HTML](tools/epub_styles/280-量笺与重排.html) | 九组短札跨页，检查段距累积和续页位置。 |
+| 281 | 星印与端点 · [CSS](tools/epub_styles/281-星印与端点.css) · [HTML](tools/epub_styles/281-星印与端点.html) | 核查带偏移原点的 SVG 在横框左右对齐时的留白。 |
+| 282 | 星印与满幅 · [CSS](tools/epub_styles/282-星印与满幅.css) · [HTML](tools/epub_styles/282-星印与满幅.html) | 比较默认等比容纳和非等比铺满。 |
+| 283 | 星印与长窗 · [CSS](tools/epub_styles/283-星印与长窗.css) · [HTML](tools/epub_styles/283-星印与长窗.html) | 对照 slice 在宽框中的上下裁切位置。 |
+| 284 | 星印与侧影 · [CSS](tools/epub_styles/284-星印与侧影.css) · [HTML](tools/epub_styles/284-星印与侧影.html) | 对照 slice 在窄框中的左右裁切位置。 |
+| 285 | 星印与星册 · [CSS](tools/epub_styles/285-星印与星册.css) · [HTML](tools/epub_styles/285-星印与星册.html) | 跨页混排六种 SVG 对齐方式，核对图文衔接。 |
 
 ### 回归与对照采集
 
