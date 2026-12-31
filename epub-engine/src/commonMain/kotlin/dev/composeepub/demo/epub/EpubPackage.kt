@@ -307,6 +307,10 @@ private fun countManifestResourceRepairs(
                 archive?.record("E_RESOURCE_REPAIRED", item.href, "路径恢复至 $actual", EpubReadability.L1)
                 repairCount++
             }
+            // 字体读取按真实归档键检查清单。保留索引恢复的唯一匹配，避免登记和读取的路径不一致。
+            if (expected == "font" && item.path != null && item.path != actual && !paths.containsExact(item.path)) {
+                aliases[item.path] = actual
+            }
             continue
         }
         val selected = index.requests[keys to expected]?.let { index.sniffed.singleStemMatch(it) }

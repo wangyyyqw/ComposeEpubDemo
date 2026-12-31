@@ -120,7 +120,24 @@ class EpubInspectionTest {
             val chapter = book.loadChapter(assertNotNull(book.toc.single().target).chapterIndex)
             assertEquals("OPS/a b.css", chapter.styleSheets.single().path)
             assertEquals("OPS/img/_:x.png", book.resolveResourcePath(chapter.path, "IMG/_:x.png"))
-            assertNotNull(book.readFont(book.fonts.single().path))
+            assertEquals("OPS/fonts/f x.ttf", book.fonts.single().path)
+            val font = assertNotNull(book.readFont(book.fonts.single().path))
+            assertTrue(font.bytes.contentEquals(syntheticTrueTypeFont()))
+        }
+    }
+
+    @Test
+    fun 字体路径大小写有多个候选时只接受完整精确匹配() {
+        val fonts = mapOf("OPS/fonts/f.ttf" to syntheticTrueTypeFont(), "OPS/FONTS/f.ttf" to syntheticUpperTrueTypeFont())
+        for (directory in listOf("fonts", "FONTS", "Fonts")) {
+            val opf = entries.getValue("OPS/book.opf").decodeToString().replace("</manifest>",
+                "<item id='font' href='$directory/f.ttf' media-type='font/ttf'/></manifest>")
+            withEpubBook(entries + fonts + ("OPS/book.opf" to opf.encodeToByteArray())) { book ->
+                val expected = fonts["OPS/$directory/f.ttf"]
+                val actual = book.readFont(book.fonts.single().path)
+                if (expected == null) assertEquals(null, actual)
+                else assertTrue(expected.contentEquals(assertNotNull(actual).bytes))
+            }
         }
     }
 
