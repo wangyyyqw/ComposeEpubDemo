@@ -1,0 +1,8 @@
+html, body, section, p, h2, div { margin: 0; padding: 0; }
+body { font: 16px/1.5 serif; color: #264c4e; }
+section { position: relative; width: 262px; height: 188px; margin: 18px auto; background: #eee3d3; }
+h2 { position: absolute; width: 86px; height: 52px; padding: 4px 6px; color: #fff; background: #944034; font: bold 18px/26px serif; text-align: center; }
+p { text-indent: 0; margin: 0 auto; width: 80%; }
+h2, div { position: absolute; top: 10px; bottom: 14px; height: auto; margin: 5px 8px; padding: 12px 6px; }
+h2 { left: 16px; width: 34px; }
+div { right: 16px; width: 154px; box-sizing: border-box; text-align: center; background: #376a66; color: #fff; font: 15px/30px serif; }

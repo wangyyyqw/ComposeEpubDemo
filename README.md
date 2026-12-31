@@ -450,6 +450,11 @@ python3 tools/build_style_epub.py --out "$HOME/Documents/EPUB样式回归-$(date
 | 233 | 灯序与明题 · [CSS](tools/epub_styles/233-灯序与明题.css) · [HTML](tools/epub_styles/233-灯序与明题.html) | 生成式章名与两段献词居中，复核可见字与原文的区别。 |
 | 234 | 灯序与暗款 · [CSS](tools/epub_styles/234-灯序与暗款.css) · [HTML](tools/epub_styles/234-灯序与暗款.html) | 隐藏标题保留空间，右侧落款叠加间距、边框和百分比留白。 |
 | 235 | 灯序与长寄 · [CSS](tools/epub_styles/235-灯序与长寄.css) · [HTML](tools/epub_styles/235-灯序与长寄.html) | 八段长信撑开最小高度后自然跨页，核查续页和原文区间。 |
+| 236 | 门笺与正中 · [CSS](tools/epub_styles/236-门笺与正中.css) · [HTML](tools/epub_styles/236-门笺与正中.html) | 两轴同时指定偏移，按最终边框盒与可用空间居中题签。 |
+| 237 | 门笺与落印 · [CSS](tools/epub_styles/237-门笺与落印.css) · [HTML](tools/epub_styles/237-门笺与落印.html) | 两组相反方向的单侧自动外距把题签与印章推向对角。 |
+| 238 | 门笺与右起 · [CSS](tools/epub_styles/238-门笺与右起.css) · [HTML](tools/epub_styles/238-门笺与右起.html) | 右起容器中定位左起标题，核对过约束方向与垂直居中。 |
+| 239 | 门笺与长幅 · [CSS](tools/epub_styles/239-门笺与长幅.css) · [HTML](tools/epub_styles/239-门笺与长幅.html) | 不同盒模型下给定上下偏移，比较两张自动高度题签的底边。 |
+| 240 | 门笺与合扉 · [CSS](tools/epub_styles/240-门笺与合扉.css) · [HTML](tools/epub_styles/240-门笺与合扉.html) | 百分比偏移与最大宽高叠加，复核圆角题签的最后位置。 |
 
 ### 回归与对照采集
 

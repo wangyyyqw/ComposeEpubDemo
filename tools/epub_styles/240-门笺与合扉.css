@@ -1,0 +1,7 @@
+html, body, section, p, h2, div { margin: 0; padding: 0; }
+body { font: 16px/1.5 serif; color: #264c4e; }
+section { position: relative; width: 262px; height: 188px; margin: 18px auto; background: #eee3d3; }
+h2 { position: absolute; width: 86px; height: 52px; padding: 4px 6px; color: #fff; background: #944034; font: bold 18px/26px serif; text-align: center; }
+p { text-indent: 0; margin: 0 auto; width: 80%; }
+section { padding: 8px 10px; border: 4px double #34635b; border-radius: 14px; }
+h2 { inset: 12% 8%; margin: auto; width: auto; height: auto; max-width: 160px; max-height: 100px; padding: 12px; border: 2px solid #f9e9ca; border-radius: 18px; line-height: 46px; }
