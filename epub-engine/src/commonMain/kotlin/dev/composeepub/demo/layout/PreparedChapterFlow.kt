@@ -182,8 +182,10 @@ private class PreparedClear(val clear: CssClear) : PreparedEvent {
 
 private class PreparedGroup(
     val events: List<PreparedEvent>, private val avoid: Boolean, val needsNext: Boolean, private val figure: Boolean,
+    private val floatRow: Boolean = false,
 ) : PreparedEvent {
     override fun consume(pages: PageComposer) {
+        if (floatRow) pages.beginFloatRow(events.filterIsInstance<PreparedFloatBox>())
         // 竖排图组先检查原始占高，普通横排图组可用完整试排结果判断能否同页。
         val vertical = pages.publicationSpecialAxis && events.any(::containsVertical)
         if (vertical && figure) pages.publicationGroup(events.publicationExtent())
@@ -521,6 +523,15 @@ internal class PreparedChapterFlow(
         val source = if (inlineAnchor != null) "" else node.sourcePath?.let { coordinates?.value?.floatSources?.get(it) }.orEmpty()
         offset += source.length
         emitContent(PreparedFloatImage(node, image, box, source, inlineAnchor))
+    }
+
+    // 排末清浮动，将最高列计入外框。复用整组试排，页底不足时优先把同排各列一起移到续页。
+    suspend fun floatRow(content: suspend () -> Unit) {
+        captures.add(mutableListOf())
+        content()
+        emit(PreparedClear(CssClear.Both))
+        val row = captures.removeAt(captures.lastIndex)
+        emit(PreparedGroup(row, avoid = true, needsNext = false, figure = false, floatRow = true))
     }
 
     fun floatBox(node: StyledElement, paragraph: PreparedParagraph?, containingBox: FlowBox, contentSize: Size,

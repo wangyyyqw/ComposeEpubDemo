@@ -76,7 +76,7 @@ class FloatPaginationTest {
     private val poems = listOf("千生心力坐销磨", "纸上烟云过眼多", "拟筑书仓今老矣", "只应说鬼以东坡",
         "前因后果验无差", "琐记搜罗鬼一车", "传语洛闽门弟子", "稗官原不入儒家")
 
-    private fun poetryBook(extraCss: String = ""): Map<String, ByteArray> {
+    private fun poetryBook(extraCss: String = "", following: String = ""): Map<String, ByteArray> {
         val body = "<div class='border'><h2 class='poetry-title'>诗二首</h2>" +
             poems.joinToString("") { "<p class='poetry-text'>$it</p>" } +
             "<p class='poetry-author'>观弈道人自题<img src='seal.png'/></p></div>"
@@ -86,7 +86,57 @@ class FloatPaginationTest {
             ".poetry-text{float:right;width:1em;margin:.5em .25em 0 0;font-size:1em;line-height:1.3em;text-align:center}" +
             ".poetry-author{float:right;width:1em;margin:2.35em .85em 1em 0;padding-bottom:1em;font-size:.85em;text-align:center}" +
             "img{height:1em}"
-        return progressBookEntries(listOf(body), css + extraCss)
+        return progressBookEntries(listOf(body + following), css + extraCss)
+    }
+
+    @Test
+    fun 诗列字格超过版心时按原文分排且外框托住印章和后文() {
+        withEpubBook(poetryBook(following = "<p>后文</p>")) { book ->
+            val chapter = book.loadChapter(0)
+            for ((width, size) in listOf(240 to 26f, 180 to 20f, 261 to 26f)) {
+                val styled = styleChapter(chapter, CssReaderStyle(fontSize = size), baseFontSize = 16f, baseLineHeight = null)
+                val page = paginateChapter(chapter, styled, width, 760, measurer, trimTextEdges = false) {
+                    ImageBitmap(18, 18)
+                }.single()
+                val frame = page.backgrounds.single().rect
+                val seal = page.images.single()
+                val starts = poems.map { text -> page.lines.first { it.textLayout.layoutInput.text.text == text }.rect }
+                assertEquals(2, starts.map { it.top }.distinct().size)
+                assertTrue(starts[4].top > starts[3].bottom)
+                assertTrue(starts[4].left > starts[3].left)
+                assertEquals(size, starts.last().width, .05f)
+                assertTrue(seal.contentRect.right <= starts.last().left && seal.contentRect.top > starts.last().top)
+                assertTrue(seal.contentRect.bottom <= frame.bottom - size)
+                assertTrue(page.lines.last().rect.top >= frame.bottom)
+                assertEquals("诗二首" + poems.joinToString("") + "观弈道人自题\uFFFC后文", page.sourceText)
+            }
+        }
+    }
+
+    @Test
+    fun 超高诗框按整排续页且落款与末列同页无空白尾页() {
+        withEpubBook(poetryBook()) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter, CssReaderStyle(fontSize = 34f), baseFontSize = 16f, baseLineHeight = null)
+            for (height in listOf(420, 460, 760, 800)) {
+                val pages = paginateChapter(chapter, styled, 320, height, measurer, trimTextEdges = false) {
+                    ImageBitmap(18, 18)
+                }
+                assertEquals(2, pages.size, "页高 $height")
+                assertEquals("诗二首" + poems.take(4).joinToString(""), pages.first().sourceText)
+                assertEquals(poems.drop(4).joinToString("") + "观弈道人自题\uFFFC", pages.last().sourceText)
+                assertEquals(pages.first().endOffset, pages.last().firstOffset)
+                for (page in pages) {
+                    val frame = page.backgrounds.single().rect
+                    assertTrue(page.lines.all { it.rect.top >= frame.top - .01f && it.rect.bottom <= frame.bottom + .01f })
+                    assertTrue(frame.bottom <= height + .01f)
+                }
+                val last = pages.last()
+                val seal = last.images.single()
+                assertTrue(seal.contentRect.bottom <= last.backgrounds.single().rect.bottom)
+                assertEquals(assertNotNull(seal.cfi), last.hitTest(seal.contentRect.center, ChapterCfiIndex(chapter))?.cfi)
+            }
+        }
     }
 
     @Test

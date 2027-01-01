@@ -117,26 +117,60 @@ internal fun CssStyle.horizontalExtras(width: Float): Float =
     margin.left.resolve(width) + margin.right.resolve(width) + padding.left.resolve(width) +
         padding.right.resolve(width) + border.horizontal
 
-// 定高单字列必须在首列落位前一起量宽。只让出横向 em 留白，保持字格、行高和印章尺寸。
-internal fun StyledElement.fitFloatColumns(parentWidth: Float): StyledElement {
-    val spacing = style.components.box.columnSpacing ?: return this
-    if (style.float != CssFloat.None) return this
+internal class FloatColumnFit(val frame: StyledElement, val rowEnds: List<Int>)
+
+private class ColumnWidth(val index: Int, val width: Float, val spacing: Float) {
+    val fixed get() = width - spacing
+}
+
+// 定高单字列在首列落位前一起量宽。只让出横向 em 留白，保持字格、行高和印章尺寸。
+internal fun StyledElement.fitFloatColumns(parentWidth: Float): FloatColumnFit? {
+    val spacing = style.components.box.columnSpacing ?: return null
+    if (style.float != CssFloat.None) return null
     val width = style.resolveFlowWidth(parentWidth)
-    var required = 0f
-    var flexible = spacing.total
-    for (child in children) {
-        if (child !is StyledElement || child.style.display == CssDisplay.None) continue
-        val column = child.style
-        required += column.resolveBoxWidth(width) + column.horizontalExtras(width)
-        flexible += column.components.box.columnSpacing?.total ?: 0f
+    val columns = children.mapIndexedNotNull { index, child ->
+        val column = (child as? StyledElement)?.style ?: return@mapIndexedNotNull null
+        if (column.display == CssDisplay.None) return@mapIndexedNotNull null
+        val flexible = column.components.box.columnSpacing?.total ?: 0f
+        ColumnWidth(index, column.resolveBoxWidth(width) + column.horizontalExtras(width), flexible)
     }
-    val deficit = required - width
-    // 字格本身已经放不下时，仍按正常浮动规则换行。
-    if (deficit <= 0f || deficit > flexible) return this
-    val scale = 1f - deficit / flexible
-    return copy(style = scaledColumnStyle(scale), children = children.map {
+    val available = width + spacing.total
+    if (columns.isEmpty() || columns.any { it.fixed > available }) return null
+    val rows = columns.balancedRows(available)
+    // 各排沿用单排的浮点求和顺序，以最挤的一排确定共同的留白倍率。
+    val scale = rows.minOf { row ->
+        val required = row.fold(0f) { sum, it -> sum + it.width }
+        val flexible = row.fold(spacing.total) { sum, it -> sum + it.spacing }
+        if (required <= width || flexible == 0f) 1f else (1f - (required - width) / flexible).coerceAtLeast(0f)
+    }
+    if (rows.size == 1 && scale == 1f) return null
+    val scaled = scaledColumnStyle(scale)
+    // 换排后作者高度只作下限，实际占高由每排最高的浮动外边距盒决定。
+    val frame = if (rows.size == 1) scaled else scaled.copy(height = null, minHeight = scaled.minHeight ?: scaled.height)
+    val fitted = copy(style = frame, children = children.map {
         if (it is StyledElement) it.copy(style = it.scaledColumnStyle(scale)) else it
     })
+    val ends = if (rows.size == 1) emptyList() else rows.dropLast(1).map { it.last().index + 1 } + children.size
+    return FloatColumnFit(fitted, ends)
+}
+
+// 先按不可压缩宽度求最少排数，再均分列数，避免落款独占末排。宽度不均时以实际容纳量为准。
+private fun List<ColumnWidth>.balancedRows(width: Float): List<List<ColumnWidth>> {
+    val rows = mutableListOf<List<ColumnWidth>>()
+    var start = 0
+    var used = 0f
+    for ((index, column) in withIndex()) {
+        if (used + column.fixed > width + .01f) {
+            rows += subList(start, index)
+            start = index
+            used = 0f
+        }
+        used += column.fixed
+    }
+    rows += subList(start, size)
+    if (rows.size == 1) return rows
+    val balanced = List(rows.size) { i -> subList(i * size / rows.size, (i + 1) * size / rows.size) }
+    return if (balanced.all { row -> row.sumOf { it.fixed.toDouble() } <= width + .01f }) balanced else rows
 }
 
 private fun StyledElement.scaledColumnStyle(scale: Float): CssStyle {

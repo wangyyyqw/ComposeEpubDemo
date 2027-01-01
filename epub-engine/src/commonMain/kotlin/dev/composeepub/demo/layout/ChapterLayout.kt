@@ -572,7 +572,8 @@ private class ChapterFlow(
             image == null && style.display == CssDisplay.Block &&
             style.writingMode == CssWritingMode.HorizontalTb && node.hasOnlyTextFloatInlines(checkCancellation)
         ) measureFitWidth(node, parent) else null
-        val fitted = node.fitFloatColumns(parent.width)
+        val columns = node.fitFloatColumns(parent.width)
+        val fitted = columns?.frame ?: node
         val box = BlockBox(fitted, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {
@@ -627,7 +628,7 @@ private class ChapterFlow(
                 content(node, activeBox.content.copy(centerVerticalText = true))
             } else {
                 val childBox = openingBannerBox(node, activeBox.content)
-                content(fitted.centeredFlexFallback(), childBox)
+                content(fitted.centeredFlexFallback(), childBox, columns?.rowEnds.orEmpty())
             }
         }
         if (table != null && table.rows.size in table.gridBreaks) prepared.breakPage()
@@ -688,13 +689,22 @@ private class ChapterFlow(
         return copy(children = children.map { if (it === item) centered else it })
     }
 
-    private suspend fun content(node: StyledElement, box: FlowBox) {
+    private suspend fun content(node: StyledElement, box: FlowBox, rowEnds: List<Int> = emptyList()) {
         val flow = BlockContent(node, box)
         val path = resumePath?.takeIf { it.isNotEmpty() && node.sourcePath == it.dropLast(1) }
         val start = if (path == null) 0 else node.children.indexOfFirst { (it as? StyledElement)?.sourcePath == path }
             .also { if (it < 0) throw ChapterResumeRejected() }
-        for (index in start until node.children.size) flow.visit(node.children[index], node, null)
-        flow.flush()
+        suspend fun visit(from: Int, end: Int) {
+            for (index in from until end) flow.visit(node.children[index], node, null)
+            flow.flush()
+        }
+        if (rowEnds.isEmpty()) return visit(start, node.children.size)
+        var from = start
+        for (end in rowEnds) {
+            if (end <= from) continue
+            prepared.floatRow { visit(from, end) }
+            from = end
+        }
     }
 
     private suspend fun measureFitWidth(node: StyledElement, parent: FlowBox): Float {

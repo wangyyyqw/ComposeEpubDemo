@@ -1294,6 +1294,29 @@ internal class PageComposer(
         publishStable()
     }
 
+    // 同排各列共用起点，不能按较短的题签裁页首留白。末排还要预留框底内距和边框。
+    fun beginFloatRow(columns: List<PreparedFloatBox>) {
+        if (columns.isEmpty()) return
+        val extent = columns.maxOf { column ->
+            val style = column.node.style
+            val width = column.containingBox.width
+            val inset = BoxInsets(style, width)
+            style.margin.top.resolve(width) + inset.top + column.contentSize.height + inset.bottom +
+                style.margin.bottom.resolve(width).coerceAtLeast(0f)
+        } + bottomInsets(columns.last().endings)
+        val limit = height + fitPolicy.tolerance
+        if (draft.hasContent && flowTop(false) + extent > limit && extent <= limit) breakPage()
+        if (draft.hasContent) return
+        val active = activeBands.last()
+        val excess = flowTop(false) + extent - limit
+        // 首块的上距可能已折叠到祖先，读原始边距并保留框内的上内距。
+        val margin = active.box.node.style.margin.top.resolve(active.band.width)
+        val trim = minOf(excess, active.startLeading, margin, leading)
+        if (trim <= 0f) return
+        leading -= trim
+        activeBands[activeBands.lastIndex] = active.copy(start = active.start - trim, startLeading = active.startLeading - trim)
+    }
+
     fun floatBox(float: PreparedFloatBox) {
         if (float.blockPages.size > 1) {
             placeFloatPart(FloatContinuation(float))
