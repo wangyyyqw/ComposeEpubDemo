@@ -18,6 +18,7 @@ import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.cssFontValueTrim
 import dev.composeepub.demo.css.hasTightLineHeight
 import dev.composeepub.demo.css.isRubyAnnotation
+import dev.composeepub.demo.css.isShortDisplayText
 import dev.composeepub.demo.css.isSmallRelativeTo
 
 /** 一次遍历确定正文补齐资格、对齐和标点默认值。独立块读取作者链，行内后缀读取最终父值。 */
@@ -44,8 +45,8 @@ private class ProseContext(node: StyledElement, parent: ProseContext?) {
     fun appliesTypography(tag: String, structured: Boolean): Boolean =
         ordinaryFlow && (css.readerTypographyApplied ?: (tag !in HEADINGS && !compact && !structured))
 
-    fun allowsDefaults(structured: Boolean): Boolean =
-        !compact && !(css.authoredProseStructured ?: structured)
+    fun allowsDefaults(node: StyledElement): Boolean =
+        !compact && !(css.authoredProseStructured ?: node.isShortDisplayText())
 }
 
 private class ProseSpacingProjection(private val checkCancellation: () -> Unit) {
@@ -60,7 +61,7 @@ private class ProseSpacingProjection(private val checkCancellation: () -> Unit) 
         val prose = context.candidate && trimmed.isNotEmpty() && '\n' !in text
         // 行尾补齐排除可见的伪内容和行内浮动。标点与对齐默认值另按作者结构判断。
         val fill = prose && typography && node.allowsLineFill(checkCancellation)
-        val defaults = prose && context.allowsDefaults(structured) && node.children.none(::containsBlock)
+        val defaults = prose && context.allowsDefaults(node) && node.children.none(::containsBlock)
         val style = css.projected(inlineParent.takeIf { context.inline }, typography, defaults)
         val children = node.children.map { child ->
             if (child is StyledElement) project(child, context, style) else child

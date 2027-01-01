@@ -427,7 +427,7 @@ private val INLINE_MEDIA = setOf("img", "image", "svg", "object")
 private val NON_PROSE_CONTAINERS = setOf("pre", "code", "nav", "figure", "figcaption", "header", "footer", "aside")
 
 /** 居中或带框的短段保留原有段距，默认的 1em 也按该段字号参与相邻外边距折叠。 */
-private fun StyledElement.isShortDisplayText(): Boolean {
+internal fun StyledElement.isShortDisplayText(): Boolean {
     if (style.textAlign != CssTextAlign.Center && style.border.horizontal + style.border.vertical == 0f &&
         style.padding.left.value + style.padding.right.value <= 0f) return false
     var length = 0

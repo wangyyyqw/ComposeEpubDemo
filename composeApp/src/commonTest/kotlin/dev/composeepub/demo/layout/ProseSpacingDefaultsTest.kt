@@ -87,6 +87,14 @@ class ProseSpacingDefaultsTest {
     }
 
     @Test
+    fun 作者模式带框正文以四十个可见基字区分短题() {
+        val css = "#target{border:1px solid transparent}"
+        val text = "甲".repeat(40)
+        assertUnchanged(projected(paragraph(text), css).find("target").style)
+        assertDefaults(projected(paragraph(text + "乙"), css).find("target").style)
+    }
+
+    @Test
     fun `短结构块以作者边框与横向内边距判定且阅读覆盖不改变结果`() {
         for (reader in listOf(null, CssReaderStyle(fontSize = 30f))) {
             for (declaration in listOf("border:1px solid transparent", "padding-left:1px", "padding-right:1px")) {
