@@ -63,33 +63,27 @@ function onSwipe(element, move) {
 
 const mobile = matchMedia("(max-width: 760px)")
 const position = document.querySelector("#position")
-const groupSize = 5
 let center = 2
 
 function renderSpread() {
-  const group = Math.floor(center / groupSize)
-  if (!mobile.matches) center = group * groupSize + 2
+  const count = samples.length
+  const half = Math.floor(count / 2)
   samples.forEach((shot, index) => {
-    const slot = (index - center + 2 + samples.length) % samples.length
-    shot.hidden = mobile.matches ? slot < 1 || slot > 3 : slot >= groupSize
-    shot.dataset.slot = slot
-    shot.style.order = slot
+    // 取环上最短距离，让首尾两张始终相邻。
+    const offset = (index - center + count + half) % count - half
+    shot.dataset.slot = Math.max(-1, Math.min(5, offset + 2))
+    shot.inert = Math.abs(offset) > (mobile.matches ? 1 : 2)
   })
+  const label = samples[center].querySelector("span").textContent
   position.textContent = mobile.matches
-    ? `${samples[center].querySelector("span").textContent}　${center + 1} / ${samples.length}`
-    : `第 ${group + 1} / ${Math.ceil(samples.length / groupSize)} 组`
+    ? `${label}　${center + 1} / ${count}`
+    : `第 ${center + 1} / ${count} 张`
 }
 
 function moveSpread(direction) {
-  const step = mobile.matches ? 1 : groupSize
-  center = (center + direction * step + samples.length) % samples.length
+  center = (center + direction + samples.length) % samples.length
+  spread.classList.add("sliding")
   renderSpread()
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    spread.animate([
-      { transform: `translateX(${direction * 22}px)`, opacity: 0.6 },
-      { transform: "translateX(0)", opacity: 1 }
-    ], { duration: 240, easing: "ease-out" })
-  }
 }
 
 document.querySelector(".back").onclick = () => moveSpread(-1)
