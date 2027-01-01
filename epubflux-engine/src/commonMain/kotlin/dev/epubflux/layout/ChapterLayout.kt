@@ -434,8 +434,18 @@ private class ChapterFlow(
         !style.outOfFlowPosition && !style.clipOverflow && style.border.vertical == 0f && style.border.horizontal == 0f &&
         style.backgroundColor == null && style.backgroundLayers.isEmpty() && style.components.decoration.box?.visible != true
 
-    private fun topMargin(node: StyledElement, width: Float): Float =
-        node.style.margin.top.resolve(width) + if (node.flowList()) node.style.padding.top.resolve(width) else 0f
+    private fun topMargin(node: StyledElement, width: Float): Float {
+        val style = node.style
+        val margin = style.margin.top
+        // 章首横排标题上移时，按图高限制叠入通栏图的比例，避免盖住图案。
+        if (margin.unit == CssLengthUnit.Percent && margin.value < 0f && style.usesReaderStyle &&
+            node.tag in HEADINGS && style.writingMode == CssWritingMode.HorizontalTb &&
+            style.position == CssPosition.Static && style.float == CssFloat.None
+        ) {
+            prepared.precedingBannerHeight()?.let { return margin.resolve(minOf(width, it)) }
+        }
+        return margin.resolve(width) + if (node.flowList()) style.padding.top.resolve(width) else 0f
+    }
 
     /** 首个普通流块的上外边距与祖先折叠；浮动、绝对定位和只含空白的文本不阻断折叠。 */
     private fun planTopMarginCollapse(node: StyledElement, width: Float): Float {
@@ -1102,7 +1112,7 @@ private class ChapterFlow(
                     block.style.copy(textIndent = marker.insideIndent, textIndentLength = dev.epubflux.css.CssLength(marker.insideIndent))
                 } else block.style
                 val original = paragraphs.measure(paragraph, css, box)
-                val flow = if (marker == null) readableProseBox(css, paragraph, original) else box
+                val flow = if (marker == null) readableTextBox(css, paragraph, original) else box
                 val lines = if (flow === box) original.withListMarker(marker) else paragraphs.measure(paragraph, css, flow)
                 checkCancellation()
                 prepared.paragraph(paragraph, css, flow, lines, checkpoint) { start, width ->
@@ -1111,15 +1121,16 @@ private class ChapterFlow(
             }
         }
 
-        /** 先按原盒测量。只有文字越过纸边才收回版心，装饰和未越界的短行保留原位。 */
-        private fun readableProseBox(css: CssStyle, paragraph: InlineParagraph, lines: List<MeasuredLine>): FlowBox {
+        /** 标题和正文先按原盒测量，只有字行越过纸边才收回版心，装饰保留原位。 */
+        private fun readableTextBox(css: CssStyle, paragraph: InlineParagraph, lines: List<MeasuredLine>): FlowBox {
             val right = box.left + box.width
             if (box.left >= paper.left && right <= paper.right) return box
-            if (!css.usesReaderStyle || css.authoredProseCompact == true || atomicOffset != null ||
+            if (!css.usesReaderStyle || atomicOffset != null ||
                 css.width != null || css.float != CssFloat.None || css.position != CssPosition.Static ||
                 css.transforms.isNotEmpty() || paragraph.boxes.isNotEmpty() ||
-                paragraph.images.isNotEmpty() || css.overflow.clipsX || !block.isProseBlock()
+                paragraph.images.isNotEmpty() || css.overflow.clipsX
             ) return box
+            if (!paragraph.isHeading && (css.authoredProseCompact == true || !block.isProseBlock())) return box
             val leftOverflow = box.left < paper.left && css.margin.left.resolve(box.width) < 0f
             val rightOverflow = right > paper.right && css.margin.right.resolve(box.width) < 0f
             val clipped = lines.any {

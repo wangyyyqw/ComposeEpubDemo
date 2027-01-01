@@ -500,6 +500,13 @@ internal class PreparedChapterFlow(
         if (image.size.width > 0f && image.size.height > 0f) emitContent(PreparedImage(node, image, box, layoutWidth))
     }
 
+    fun precedingBannerHeight(): Float? {
+        if (offset != 0) return null
+        val previous = boxes.lastOrNull()?.lastContent as? PreparedImage ?: return null
+        if (previous.endings.firstOrNull()?.band?.bleed != bannerEdges) return null
+        return previous.image.size.height
+    }
+
     fun positioningOwner(): PreparedBox? = boxes.lastOrNull { it.node.style.position != CssPosition.Static }
 
     fun positioned(event: PreparedPositioned) {

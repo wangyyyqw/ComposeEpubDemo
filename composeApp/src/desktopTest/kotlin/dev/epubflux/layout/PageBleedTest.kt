@@ -713,6 +713,34 @@ class PageBleedTest {
     }
 
     @Test
+    fun 章首通栏图后的标题按图高限制百分比上移且不改变普通图() {
+        val body = banner + "<h2>第1章<br/>章节标题</h2>"
+        val style = "$css h2{margin:-29% 0 2em -10%;font-size:.8em;line-height:100%}"
+        val reader = CssReaderStyle(fontSize = 20f)
+        val page = pages(body, style, reader = reader, deferredSize = IntSize(1080, 750)).single()
+        val image = page.images.single().contentRect
+        assertEquals(image.bottom - image.height * .29f, page.lines.first().rect.top, .01f)
+        val tall = pages(body, style, reader = reader, deferredSize = IntSize(240, 260)).single()
+        assertEquals(tall.images.single().contentRect.bottom - 216f * .29f, tall.lines.first().rect.top, .01f)
+        val normal = pages(body, "$style div{duokan-bleed:none}", reader = reader).single()
+        assertEquals(normal.images.single().contentRect.bottom - 216f * .29f, normal.lines.first().rect.top, .01f)
+    }
+
+    @Test
+    fun 负外边距章标题仅在文字越过纸边时收回版心() {
+        val body = "<h2>第<b>1</b>章<br/><b> 章节标题</b></h2>"
+        val css = "h2{margin:0 0 2em -5%;font-size:.8em;line-height:100%;text-indent:0;text-align:left}h2 b{font-size:1.3em}"
+        val reader = CssReaderStyle(fontSize = 20f)
+        val narrow = pages(body, css, paper.copy(left = -6f), reader).single()
+        assertEquals(2, narrow.lines.size)
+        narrow.lines.forEach { assertEquals(0f, it.rect.left, .01f) }
+        val wide = pages(body, css, reader = reader).single()
+        wide.lines.forEach { assertEquals(-10.8f, it.rect.left, .01f) }
+        val right = pages(body, "$css h2{margin:0 -10% 0 0;text-align:right}", reader = reader).single()
+        right.lines.forEach { assertEquals(216f, it.rect.right, .01f) }
+    }
+
+    @Test
     fun 负外边距正文仅在字行越过纸边时收回且保留缩进与背景() {
         val body = "<blockquote><p class='body'>${"阅读文字".repeat(10)}</p></blockquote>"
         val css = "blockquote{margin:0 20px}.body{margin:0 -2em;text-indent:2em;line-height:1.8em;background:red}"
