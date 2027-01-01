@@ -35,7 +35,8 @@ internal class CssReaderScope(
     private val inlineImage = element.tag == "img" && css.display == CssDisplay.Inline &&
         css.float == CssFloat.None && parent?.imageRow != true && css.writingMode == CssWritingMode.HorizontalTb
     private val imageRow = css.float == CssFloat.None && element.containsOnlyImages()
-    val wideSpaceOnly = element.isWideSpaceParagraph() && !css.needsSpaceLineBox()
+    // 居中扉页通过宽空格留出一行，普通无装饰的占位段仍折叠。
+    val wideSpaceOnly = element.isWideSpaceParagraph() && css.textAlign != CssTextAlign.Center && !css.needsSpaceLineBox()
     private val textWidth = if (css.display == CssDisplay.Block && css.width != null && reader.fontSize != null &&
         css.writingMode == CssWritingMode.HorizontalTb
     ) {
@@ -103,6 +104,10 @@ internal class CssReaderScope(
     // 块级弹性容器向文字项传递字号基准，容器本身的尺寸、间距和行内弹性盒仍走各自的计算。
     private val flexContainer: Boolean = css.display == CssDisplay.Flex && !authored.inTable &&
         css.writingMode == CssWritingMode.HorizontalTb && (parent?.textFlow == true || parent?.flexContainer == true)
+    // 只覆盖正文中的普通弹性行，居中卡片和嵌套组件保留书内固定字号。
+    private val proseFlexRow = flexContainer && parent?.textFlow == true &&
+        (css.flexDirection == CssFlexDirection.Row || css.flexDirection == CssFlexDirection.RowReverse) &&
+        (css.justifyContent != CssJustifyContent.Center || css.alignItems != CssAlignItems.Center)
     private val flexText = parent?.flexContainer == true && css.display == CssDisplay.Block &&
         css.writingMode == CssWritingMode.HorizontalTb && css.position != CssPosition.Absolute &&
         css.position != CssPosition.Fixed && element.hasInlineTextOnly()
@@ -131,9 +136,15 @@ internal class CssReaderScope(
         element.tag in HEADING_TAGS && fontMeasure?.unit != CssUnit.Px &&
             css.writingMode == CssWritingMode.HorizontalTb && !element.isEmptyTextBlock() && !imageRow
     }
+    // 定高框中的单字浮动列模拟竖排，框与各列的 em 需沿用同一阅读倍率。
+    private val columnFrame = reader.fontSize != null && textFlow && !verticalBody && css.height != null &&
+        (cascade.unscaledWinner(CssProperty.Height, CssProperty.BlockSize)?.value as? CssMeasure)?.unit == CssUnit.Em &&
+        element.hasOnlyFloatColumns()
+    private val framedColumn: Boolean = parent?.columnFrame == true && css.float != CssFloat.None
     private val component = headingSize != null && headingSize != css.fontSize ||
         scale != 1f && css.writingMode == CssWritingMode.HorizontalTb && (
-            floatingImage || element.tag == "img" && (parent?.floatingImage == true || css.float != CssFloat.None) ||
+            columnFrame || framedColumn || floatingImage ||
+                element.tag == "img" && (parent?.floatingImage == true || css.float != CssFloat.None) ||
                 element.tag == "p" && css.textAlign == CssTextAlign.Center &&
                 fontMeasure?.unit != CssUnit.Px && !element.isEmptyTextBlock() && !imageRow)
     private val flexRootSize: Float? = reader.fontSize?.takeIf {
@@ -148,6 +159,7 @@ internal class CssReaderScope(
 
     private val readingSize: Float? = when {
         flexText && fontMeasure?.unit != CssUnit.Px -> relativeBase
+        flexText && parent?.proseFlexRow == true && element.tag in TEXT_COLUMNS && !shortLabel -> reader.fontSize
         bodySize != null && !compact && element.tag !in HEADING_TAGS &&
             (!shortLabel || genericPaddedProse(element)) && (flowingText || element.hasInlineTextOnly()) ->
             if (globalSize && parent?.relativeChain != true) reader.fontSize else bodySize
@@ -250,13 +262,14 @@ internal class CssReaderScope(
             relativeFontSizePx = relativeSizePx.takeIf { size == css.fontSize },
             authoredImageRowMargin = css.margin.takeIf { imageRow && margin != it },
             scaledVerticalMargins = if (margin == css.margin) verticalMargins() else null,
-            authoredProseCompact = compact, authoredProseStructured = false)
+            authoredProseCompact = compact, authoredProseStructured = shortLabel)
         // 弹性项按字体度量排版，仅排除阅读倍率，保留祖先及本项声明的行高。
         val natural = parent?.css?.display == CssDisplay.Flex && !hasLineHeight && reader.lineHeightMultiplier != null
         val measure = lineDeclaration?.value as? CssMeasure
         val body = !shortLabel && (flowingText || framedProse || centeredProse)
         val height = reader.overrideHeight?.let { override ->
             when {
+                framedColumn && !hasLineHeight -> CssLineHeight(1f, proportional = true)
                 // 局部百分比按最终字号计算，行内后代继承确定的长度。
                 body && localPercent != null -> CssLineHeight(localPercent.length(size, 0f).resolve(size), false)
                 heading || body -> override
@@ -283,7 +296,9 @@ internal class CssReaderScope(
             em(PADDINGS.physical[index], PADDINGS.logical[axes.logicalAtPhysical(index)]) ?: current
         val inset = css.padding
         return css.copy(
-            width = em(CssProperty.Width, CssProperty.InlineSize) ?: css.width,
+            // 放大字格时让百分宽外框占满版心，仍由块布局扣除边框和内距。
+            width = if (columnFrame && size > css.fontSize && css.width?.unit == CssLengthUnit.Percent) null
+                else em(CssProperty.Width, CssProperty.InlineSize) ?: css.width,
             height = em(CssProperty.Height, CssProperty.BlockSize) ?: css.height,
             padding = CssInsets(padding(0, inset.top), padding(1, inset.right), padding(2, inset.bottom), padding(3, inset.left)),
         )
@@ -465,16 +480,31 @@ internal fun StyledElement.isShortDisplayText(): Boolean {
     return collect(this) && length > 0
 }
 
+private fun StyledElement.hasOnlyFloatColumns(): Boolean {
+    var found = false
+    for (child in children) when (child) {
+        is StyledText -> if (child.text.isNotBlank()) return false
+        is StyledElement -> {
+            val column = child.style
+            if (column.display == CssDisplay.None) continue
+            if (column.float == CssFloat.None || column.writingMode != CssWritingMode.HorizontalTb ||
+                column.width != CssLength(column.fontSize) || !child.hasInlineTextOnly(allowImage = true)) return false
+            found = true
+        }
+    }
+    return found
+}
+
 /** 文字块的 em 宽度跟随实际字号，包裹块级内容和插图的外框沿用书内尺寸。 */
-private fun StyledElement.hasInlineTextOnly(): Boolean {
+private fun StyledElement.hasInlineTextOnly(allowImage: Boolean = false): Boolean {
     var text = false
     for (child in children) when (child) {
         is StyledText -> if (child.text.isNotBlank()) text = true
         is StyledElement -> {
             if (child.style.display == CssDisplay.None) continue
             if (child.style.display != CssDisplay.Inline || child.style.float != CssFloat.None) return false
-            if (child.tag == "br") continue
-            if (!child.hasInlineTextOnly()) return false
+            if (child.tag == "br" || allowImage && child.tag == "img") continue
+            if (!child.hasInlineTextOnly(allowImage)) return false
             text = true
         }
     }
