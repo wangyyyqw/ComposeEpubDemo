@@ -15,6 +15,7 @@ import dev.composeepub.demo.css.CssTableLayout
 import dev.composeepub.demo.css.CssTextAlign
 import dev.composeepub.demo.css.CssVerticalAlign
 import dev.composeepub.demo.css.CssVisibility
+import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
 import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.isPercentBased
@@ -101,7 +102,7 @@ internal class TableLayout(
     private val checkCancellation: () -> Unit,
     private val viewportHeight: Int,
 ) {
-    fun measure(table: StyledElement, box: FlowBox, startOffset: Int): MeasuredTable {
+    fun measure(table: StyledElement, box: FlowBox, startOffset: Int, fittedPanel: Boolean = false): MeasuredTable {
         var offset = startOffset
         val captionNode = table.children.filterIsInstance<StyledElement>().firstOrNull {
             it.tag == "caption" || it.style.display == CssDisplay.TableCaption
@@ -113,6 +114,7 @@ internal class TableLayout(
         }
         val rows = table.tableRows()
         if (rows.isEmpty()) return emptyTable(table, startOffset, captionContent)
+        val fitLabels = fittedPanel && rows.all { it.isLabelRow() }
         val slotInputs = rows.map { row -> row.cells.map { TableSlotInput(it.colspan, it.rowspan) } }
         val occupancyColumns = max(1, rows.sumOf { row -> row.cells.sumOf { max(1, it.colspan) } })
         val provisional = tableSlots(rows.size, occupancyColumns, slotInputs, checkCancellation)
@@ -138,7 +140,9 @@ internal class TableLayout(
                 // 仅百分比图片需要窄宽探测。探测不能把同格定宽图或自然尺寸图的最小宽也压成 8px。
                 val minimum = if (content.relativeImages && refit != null && table.style.tableLayout != CssTableLayout.Fixed)
                     max(content.fixedImageWidth, cellIntrinsicWidths(refit(8f)).minimum) else intrinsic.minimum
-                val declared = style.minWidth?.takeUnless { table.style.tableLayout == CssTableLayout.Fixed }
+                val declared = style.minWidth?.takeUnless {
+                    table.style.tableLayout == CssTableLayout.Fixed || fitLabels && cellIndex == 0 && cell.colspan == 1
+                }
                     ?.let { CssBoxAxis(box.width, inset.horizontal, style.boxSizing).bound(it) } ?: 0f
                 cellBuilders[rowIndex to cellIndex] = TableCellPrepared(
                     content, max(natural, declared) + inset.horizontal, max(minimum, declared) + inset.horizontal,
@@ -330,6 +334,14 @@ private data class TableCellSource(
     val colspan: Int,
     val rowspan: Int,
 )
+
+/** 被版心压窄的双栏说明表以不换行标签的自然宽度为下限，保留跨栏标题和右栏约束。 */
+private fun TableRowSource.isLabelRow(): Boolean {
+    if (cells.singleOrNull()?.colspan == 2) return true
+    if (cells.size != 2 || cells.any { it.colspan != 1 || it.rowspan != 1 }) return false
+    val label = cells.first().node.style
+    return label.whiteSpace == CssWhiteSpace.NoWrap && label.width == null && label.minWidth != null
+}
 
 /** 跨行格已参与自然高度计算，不能再把它的声明高度算给起始行。 */
 private fun List<TableRowSource>.fitHeights(

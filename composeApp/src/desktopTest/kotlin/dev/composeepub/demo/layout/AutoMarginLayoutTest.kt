@@ -30,6 +30,32 @@ class AutoMarginLayoutTest {
     private val image = ImageBitmap(120, 160)
 
     @Test
+    fun 百分宽居中面板只收紧内距造成的溢出且尊重最小宽度() {
+        val body = "<section>甲</section>"
+        fun panel(extra: String) = layout(body,
+            "section{width:95%;margin:0 auto;border:1px solid;padding:0 20px;$extra}", 320).first.borders.single().rect
+        val fitted = panel("")
+        assertEquals(320f, fitted.width, .01f)
+        assertEquals(160f, fitted.center.x, .01f)
+        assertEquals(352f, panel("min-width:310px").width, .01f)
+        assertEquals(346f, panel("margin-left:0").width, .01f)
+        assertEquals(304f, panel("box-sizing:border-box").width, .01f)
+    }
+
+    @Test
+    fun 窄屏只放宽收紧面板内的自动布局标签列约束() {
+        val body = "<div><table><tr><td>标签</td><td>说明文字需要留出足够宽度供窄屏阅读</td></tr></table></div>"
+        val css = "div{width:95%;margin:auto;padding:0 20px}table{width:100%;border-collapse:collapse}" +
+            "td:first-child{min-width:150px;white-space:nowrap}"
+        fun label(width: Int, extra: String = "") = layout(body, css + extra, width).first
+            .tableFlowLines.single().cells.first().rect.width
+        assertTrue(label(320) < 140f)
+        assertTrue(label(320, "div{width:80%}") >= 150f)
+        assertTrue(label(320, "td:first-child{white-space:normal}") >= 150f)
+        assertTrue(label(900) >= 150f)
+    }
+
+    @Test
     fun 仅超宽居中面板按标签自然宽度为说明腾出空间() {
         val body = "<div><table><tr><td colspan='2'>属性表现</td></tr>" +
             "<tr><td class='label'>斗气强度</td><td>4<span>每一点体质提升100点气血，1点攻击，2点防御。</span></td></tr></table></div>"

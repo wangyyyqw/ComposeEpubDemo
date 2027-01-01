@@ -90,14 +90,17 @@ fun CssStyle.resolveBoxWidth(containingWidth: Float, availableWidth: Float = con
     return resolveContentWidth(containingWidth, inset, auto)
 }
 
-/** 阅读模式中居中的定宽块先收至父内容盒，再由作者最小宽度和自动外边距决定最终位置。 */
+/** 只收紧双侧居中盒。百分宽面板由内距挤出版心时收紧，作者明确超宽或裁剪的盒子仍保留原宽。 */
 internal fun CssStyle.resolveFlowWidth(containingWidth: Float): Float {
     val content = resolveBoxWidth(containingWidth)
-    if (!usesReaderStyle || width == null || width.isPercentBased() || margin.left != autoMargin ||
+    if (!usesReaderStyle || width == null || margin.left != autoMargin ||
         margin.right != autoMargin || writingMode != CssWritingMode.HorizontalTb ||
         display != CssDisplay.Block && display != CssDisplay.ListItem || !allowsAutoMargins(false)
     ) return content
     val inset = padding.left.resolve(containingWidth) + padding.right.resolve(containingWidth) + border.horizontal
+    if (width.isPercentBased() && (width.unit != CssLengthUnit.Percent || width.value > 100f ||
+            clipOverflow || borderImage != null || position != CssPosition.Static || inset >= containingWidth)
+    ) return content
     val available = (containingWidth - inset).coerceAtLeast(0f)
     if (content <= available) return content
     val minimum = minWidth?.let { CssBoxAxis(containingWidth, inset, boxSizing).bound(it) }

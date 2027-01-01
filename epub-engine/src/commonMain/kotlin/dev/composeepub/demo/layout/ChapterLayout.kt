@@ -386,6 +386,7 @@ internal data class FlowBox(val left: Float, val width: Float, val height: Float
     val centerVerticalText: Boolean = false,
     /** 当前分页器内已经由祖先占用的上下内边距及边框。 */
     val pageInsets: Float = 0f,
+    val fittedPanel: Boolean = false,
 )
 
 private class ChapterFlow(
@@ -579,7 +580,7 @@ private class ChapterFlow(
         }
         val verticalText = node.isCenteredVerticalText()
         val table = if (gallery || verticalText) null else when (style.display) {
-            CssDisplay.Table -> tables.measure(node, box.content, prepared.offset)
+            CssDisplay.Table -> tables.measure(node, box.content, prepared.offset, parent.fittedPanel)
             CssDisplay.Flex, CssDisplay.Grid -> {
                 val flex = if (box.style === style) node else node.copy(style = box.style)
                 flexes.measure(flex, box.content, prepared.offset, parent.width)
@@ -1582,6 +1583,8 @@ private class BlockBox(
         } else 0f,
         definiteHeight = ratioHeight ?: specifiedHeight,
         pageInsets = parent.pageInsets + insetTop + insetBottom,
+        fittedPanel = style.width?.unit == CssLengthUnit.Percent && style.margin.left == autoMargin &&
+            style.margin.right == autoMargin && contentWidth < style.resolveBoxWidth(parent.width),
         allowsTextFloat = parent.allowsTextFloat && style.columnCount == null && style.columnWidth == null,
         rootDecorationBackground = node.decorationBackgroundForDescendants(parent.rootDecorationBackground, promoted),
         imageBleed = node.imageBleed(parent.imageBleed),
