@@ -21,6 +21,10 @@ EpubFlux 的核心是 [EPUB 排版与渲染引擎](epubflux-engine)。[Compose �
 
 提交合并请求时，说明问题、改动范围、验证命令和结果。涉及可见变化时可附同一设置下的对照图。生成的 EPUB、截图、构建产物和日志留在本地。
 
+## 项目主页
+
+[项目主页](https://wangyyyqw.github.io/EpubFlux/)的静态文件位于 [site](site)。运行 `python3 -m http.server 8000 --bind 127.0.0.1 --directory site` 预览。维护者提交并推送主分支后，可用 `git subtree push --prefix=site origin gh-pages` 发布该目录。发布前核对版本、下载链接和公开截图，勿放入书籍或设备数据。
+
 ## 本地开发快照
 
 两个库共用 [SDK 版本号](sdk/version.txt)。日常构建自动加上 `-SNAPSHOT`。需要在其他工程验证 Maven 解析时，先执行以下命令。

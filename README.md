@@ -6,7 +6,7 @@
 
 引擎基于 Kotlin Multiplatform，使用 Compose UI 排版，支持 Android API 24+、桌面 JVM 17 和 iOS arm64 真机及模拟器。
 
-[下载 SDK 0.2.0-rc.5](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5) · [真机截图与 APK](#示例阅读器真机截图) · [运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
+[项目主页与复杂排版实拍](https://wangyyyqw.github.io/EpubFlux/) · [下载 SDK 0.2.0-rc.5](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5) · [真机截图与 APK](#示例阅读器真机截图) · [运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
 
 ## 引擎能做什么
 
