@@ -5,35 +5,40 @@ for (let i = 0; i < 32; i++) {
   lines.append(line)
 }
 
-const shots = Array.from(document.querySelectorAll(".phone"))
 const spread = document.querySelector(".spread")
+const samples = Array.from(spread.children)
+const shelf = document.querySelector(".reader .phone")
 const dialog = document.querySelector("dialog")
 const full = document.querySelector("#full")
 const [previous, next] = document.querySelectorAll(".controls button")
-let current = 0
+let current
 
-function showImage(src, alt) {
-  full.src = src
-  full.alt = alt
-  document.querySelector("#original").href = src
-  document.querySelector("#source").href = src
-}
-
-function display(index) {
-  current = (index + shots.length) % shots.length
-  const shot = shots[current]
+function display(shot, index) {
+  current = index
   const image = shot.querySelector("img")
-  showImage(shot.dataset.original || image.src, image.alt)
+  full.src = shot.dataset.original || image.src
+  full.alt = image.alt
+  document.querySelector("#original").href = full.src
+  document.querySelector("#source").href = full.src
   document.querySelector("#caption").textContent = shot.dataset.caption
   document.querySelector("#description").textContent = shot.dataset.description
-  const label = shot.querySelector("span")?.textContent || "书架"
-  document.querySelector("#counter").textContent = `${current + 1} / ${shots.length}　${label}`
+  document.querySelector("#counter").textContent = shot === shelf
+    ? "书架"
+    : `${index + 1} / ${samples.length}　${shot.querySelector("span").textContent}`
+  previous.hidden = next.hidden = shot === shelf
   if (!dialog.open) dialog.showModal()
 }
 
-shots.forEach((shot, index) => shot.onclick = () => display(index))
-previous.onclick = () => display(current - 1)
-next.onclick = () => display(current + 1)
+function moveViewer(direction) {
+  if (current === undefined) return
+  const index = (current + direction + samples.length) % samples.length
+  display(samples[index], index)
+}
+
+samples.forEach((shot, index) => shot.onclick = () => display(shot, index))
+shelf.onclick = () => display(shelf)
+previous.onclick = () => moveViewer(-1)
+next.onclick = () => moveViewer(1)
 dialog.querySelector(".close").onclick = () => dialog.close()
 dialog.onclick = event => {
   if (event.target === dialog) dialog.close()
@@ -43,35 +48,62 @@ dialog.onkeydown = event => {
   if (event.key === "ArrowLeft") previous.click()
 }
 
-let startX
-full.ontouchstart = event => startX = event.touches[0].clientX
-full.ontouchend = event => {
-  const distance = event.changedTouches[0].clientX - startX
-  if (Math.abs(distance) > 45 && window.visualViewport.scale === 1) {
-    display(current - Math.sign(distance))
+function onSwipe(element, move) {
+  let start
+  element.ontouchstart = event => {
+    start = event.touches.length === 1 ? event.touches[0] : null
+  }
+  element.ontouchend = event => {
+    if (!start || window.visualViewport.scale !== 1) return
+    const dx = event.changedTouches[0].clientX - start.clientX
+    const dy = event.changedTouches[0].clientY - start.clientY
+    if (Math.abs(dx) > Math.max(45, Math.abs(dy))) move(-Math.sign(dx))
   }
 }
 
-spread.scrollTo({ left: (spread.scrollWidth - spread.clientWidth) / 2, behavior: "instant" })
-document.querySelector(".enlarge").onclick = () => {
-  const center = window.innerWidth / 2
-  const distance = shot => Math.abs(shot.getBoundingClientRect().left + shot.offsetWidth / 2 - center)
-  const nearest = [...spread.children].reduce((a, b) => distance(a) < distance(b) ? a : b)
-  nearest.click()
+const mobile = matchMedia("(max-width: 760px)")
+const position = document.querySelector("#position")
+const groupSize = 5
+let center = 2
+
+function renderSpread() {
+  const group = Math.floor(center / groupSize)
+  if (!mobile.matches) center = group * groupSize + 2
+  samples.forEach((shot, index) => {
+    const slot = (index - center + 2 + samples.length) % samples.length
+    shot.hidden = mobile.matches ? slot < 1 || slot > 3 : slot >= groupSize
+    shot.dataset.slot = slot
+    shot.style.order = slot
+  })
+  position.textContent = mobile.matches
+    ? `${samples[center].querySelector("span").textContent}　${center + 1} / ${samples.length}`
+    : `第 ${group + 1} / ${Math.ceil(samples.length / groupSize)} 组`
 }
 
-const pages = document.querySelector("#pages")
-const [back, forward] = document.querySelectorAll(".browse button")
-
-function updateBrowse() {
-  back.disabled = pages.scrollLeft <= 1
-  forward.disabled = pages.scrollLeft + pages.clientWidth >= pages.scrollWidth - 1
+function moveSpread(direction) {
+  const step = mobile.matches ? 1 : groupSize
+  center = (center + direction * step + samples.length) % samples.length
+  renderSpread()
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    spread.animate([
+      { transform: `translateX(${direction * 22}px)`, opacity: 0.6 },
+      { transform: "translateX(0)", opacity: 1 }
+    ], { duration: 240, easing: "ease-out" })
+  }
 }
 
-back.onclick = () => pages.scrollBy({ left: -pages.clientWidth })
-forward.onclick = () => pages.scrollBy({ left: pages.clientWidth })
-pages.addEventListener("scroll", updateBrowse)
-new ResizeObserver(updateBrowse).observe(pages)
+document.querySelector(".back").onclick = () => moveSpread(-1)
+document.querySelector(".forward").onclick = () => moveSpread(1)
+document.querySelector(".enlarge").onclick = () => samples[center].click()
+document.querySelector("#gallery").onkeydown = event => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+  moveSpread(event.key === "ArrowLeft" ? -1 : 1)
+  if (spread.contains(event.target)) samples[center].focus({ preventScroll: true })
+}
+onSwipe(spread, moveSpread)
+onSwipe(full, moveViewer)
+mobile.addEventListener("change", renderSpread)
+renderSpread()
 
 const copy = document.querySelector("#copy")
 copy.onclick = async () => {
