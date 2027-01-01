@@ -493,7 +493,7 @@ private fun EpubPageData.prepareFrame(palette: EpubPalette) =
 
 `object-fit: fill` 是图片默认值。位图拉伸后与内容框等大，百分比可用的剩余空间为零，但长度偏移仍生效。比如 `object-position: right 10px bottom 6px` 将位图往左上移动 10 和 6 个 CSS 像素。空出的部分露出背景，点击仍按内容框命中。`object-position` 不接受背景图专用的三值写法。
 
-普通流式章节中，单图指定 `object-fit` 或 `object-position` 后按正文图片布局。无样式单图仍可自动适配整页。固定版和 OPF 显式整页标记保留各自规则。
+当前源码中，普通流式章节里的无样式单图通常按固有尺寸排版。固定像素尺寸的正文图片遵循 `object-fit` 和 `object-position`。若独立图片的 CSS 宽高均为 `100%`，且外层没有阻止整页显示的装饰或其他内容，引擎会按整页等比居中。封面、固定版和 OPF 显式整页标记另有适配规则。使用旧候选包时请以随包说明为准。
 
 整页图片默认沿用正文预览布局。需要整纸效果时，将纸面相对正文的边界传给 `image.bitmapDestination(paperBounds)`，并按纸面裁剪。普通图片忽略该参数。目标矩形尚未应用祖先变换、圆角或滤镜，自绘整页可直接复用下方配色入口。
 

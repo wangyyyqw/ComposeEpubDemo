@@ -88,7 +88,7 @@ class ObjectPositionTest {
     fun 作者定位的单图按普通正文排版且全幅裁切遵循作者设置() = withFixture(
         cover = pngBytes(),
         firstBody = """<img src="cover.png" style="display:block;object-position:12px 0"/>""",
-        secondBody = """<img src="cover.png" style="display:block;width:100%;height:100%;object-fit:cover;object-position:right bottom"/>""",
+        secondBody = """<img src="cover.png" style="display:block;width:200px;height:300px;object-fit:cover;object-position:right bottom"/>""",
     ) { file, cache ->
         runBlocking {
             desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
@@ -105,9 +105,9 @@ class ObjectPositionTest {
     }
 
     @Test
-    fun 显式拉伸的单图按作者尺寸显示而无样式单图仍自动适配() = withFixture(
+    fun 固定尺寸单图按作者要求拉伸而无样式单图保留固有尺寸() = withFixture(
         cover = pngBytes(),
-        firstBody = """<img src="cover.png" style="display:block;width:100%;height:100%;object-fit:fill"/>""",
+        firstBody = """<img src="cover.png" style="display:block;width:200px;height:300px;object-fit:fill"/>""",
         secondBody = """<img src="cover.png"/>""",
     ) { file, cache ->
         runBlocking {
@@ -116,7 +116,28 @@ class ObjectPositionTest {
                 assertFalse(image.fullPage)
                 assertEquals(Rect(0f, 0f, 200f, 300f), image.bitmapDestination())
                 assertTrue(book.turnPage(true))
-                assertTrue(assertNotNull(book.currentPage).data.images.single().fullPage)
+                val original = assertNotNull(book.currentPage).data.images.single()
+                assertFalse(original.fullPage)
+                assertEquals(Size(80f, 40f), original.contentRect.size)
+            }
+        }
+    }
+
+    @Test
+    fun 宽高均为百分之百的独立单图按整页等比居中() = withFixture(
+        cover = pngBytes(),
+        firstBody = """<img src="cover.png" style="display:block;width:100%;height:100%;object-fit:fill"/>""",
+        secondBody = """<img src="cover.png" style="display:block;width:100%;height:100%;object-fit:cover;object-position:right bottom"/>""",
+    ) { file, cache ->
+        runBlocking {
+            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                val first = book.layout(200, 300).data.images.single()
+                assertTrue(book.turnPage(true))
+                val second = assertNotNull(book.currentPage).data.images.single()
+                for (image in listOf(first, second)) {
+                    assertTrue(image.fullPage)
+                    assertEquals(Rect(0f, 100f, 200f, 200f), image.bitmapDestination())
+                }
             }
         }
     }

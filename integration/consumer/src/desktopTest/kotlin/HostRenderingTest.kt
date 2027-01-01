@@ -220,7 +220,8 @@ class HostRenderingTest {
 
     @Test
     fun 翻页回弹期间整页图按纸面提供目标矩形() = withFixture(
-        cover = pngBytes(), firstBody = "<p>书首</p>", secondBody = """<img src="cover.png"/>""",
+        cover = pngBytes(), firstBody = "<p>书首</p>",
+        secondBody = """<img src="cover.png" style="width:100%;height:100%"/>""",
     ) { file, cache ->
         runBlocking {
             desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->

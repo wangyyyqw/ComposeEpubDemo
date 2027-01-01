@@ -89,7 +89,7 @@ class ImageApiTest {
         cover = pngBytes(),
         firstBody = """<p>前<img src="cover.png" style="width:40px;height:40px;object-fit:cover;object-position:right center"/>
             <img src="missing.png" width="16" height="16"/>后</p>""",
-        secondBody = """<img src="cover.png"/>""",
+        secondBody = """<img src="cover.png" style="width:100%;height:100%"/>""",
     ) { file, cache ->
         runBlocking {
             desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
@@ -111,6 +111,7 @@ class ImageApiTest {
     @Test
     fun 整页图独立采样并支持原图回退() = withFixture(
         cover = pngBytes(), firstBody = """<img src="cover.png"/>""",
+        firstProperties = "rendition:layout-pre-paginated",
     ) { file, cache ->
         runBlocking {
             var target: Int? = null
