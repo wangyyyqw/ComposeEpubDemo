@@ -104,7 +104,7 @@ suspend fun readPages(engine: EpubFlux, file: Path, savedCfi: String? = null) {
 ## 适配与验证
 
 - [阅读组件](sdk/examples/compose-reader/src/commonMain/kotlin/Reader.kt)封装了翻页、连续滚动和脚注交互。运行 `./gradlew --offline -p sdk/examples run --args='"/绝对路径/书籍.epub"'` 可直接查看排版效果。
-- [示例阅读器](composeApp)提供文件导入、书架、偏好、书签和进度存储，方便在不同平台复现问题。参见[字体准备与运行方式](CONTRIBUTING.md#完整示例的字体与打包)。
+- [示例阅读器](composeApp)提供文件导入、书架、偏好、书签和进度存储，方便在不同平台复现问题。参见[字体准备与运行方式](CONTRIBUTING.md#示例阅读器的字体与打包)。
 - [独立宿主测试](integration/consumer)会自行生成 EPUB。运行 `./gradlew --offline -p integration/consumer --include-build "$PWD" desktopTest` 验证引擎接入，追加 `-PwithReader` 可一起验证阅读组件。
 
 [贡献指南](CONTRIBUTING.md) · [版本记录](CHANGELOG.md) · [Apache License 2.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [Unicode 数据许可](epubflux-engine/src/commonMain/resources/licenses/Unicode-3.0.txt) · [英文断词数据许可](epubflux-engine/src/commonMain/resources/hyphenation/LICENSE.txt)

@@ -1,4 +1,4 @@
-# EpubFlux 引擎与 Compose 阅读组件 API 使用指南
+# EpubFlux 排版与渲染引擎 API 使用指南
 
 [快速接入](快速接入.md) · [返回首页](../README.md)
 
@@ -6,7 +6,9 @@
 
 ## 新接入推荐入口
 
-自建界面和 Compose 组件共用 `EpubReadingRequest`，宿主按书籍保存原文 CFI 字符串即可。以下入口的 Kotlin 公开签名只使用库主包和通用平台类型。已有项目仍可继续使用 `withBook`、`rememberEpubSession` 和会话版 `EpubReader`。
+接入 `epubflux-engine` 后，应用可以直接打开 EPUB，按指定尺寸排版并绘制页面。需要现成的阅读界面时，可选用配套的 `epub-compose`。两种方式共用 `EpubReadingRequest`，宿主按书保存原文 CFI 字符串即可。
+
+以下入口的 Kotlin 公开签名只使用库主包和通用平台类型。已有项目仍可继续使用 `withBook`、`rememberEpubSession` 和会话版 `EpubReader`。
 
 ### 自建分页界面
 

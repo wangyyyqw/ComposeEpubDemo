@@ -1,14 +1,14 @@
-# EpubFlux 引擎与 Compose 阅读组件 0.2.0-rc.5
+# EpubFlux 0.2.0-rc.5 · EPUB 排版与渲染引擎
+
+EpubFlux 为 Android、桌面 JVM 和 iOS arm64 真机及模拟器提供 EPUB 解析、CSS 排版、分页绘制和原文定位。引擎可独立接入，配套的 Compose 阅读组件用于快速验证排版和交互。
 
 本候选版仅供本地验收。使用旧版的项目请先阅读[从旧候选版升级](../docs/快速接入.md#从旧候选版升级)或[从首版迁移](../docs/快速接入.md#从首版迁移)。
 
-将 EPUB 阅读区域嵌入现有应用，或者用引擎自己绘制阅读界面。支持 Android、桌面 JVM 和 iOS KMP 真机与模拟器 arm64。
-
 1. 将整个解压目录放到宿主项目的 `libs/compose-epub-0.2.0-rc.5/`。
 2. 按[仓库配置](../docs/快速接入.md#添加到现有工程)将 `dev.composeepub` 限定到本包的文件仓库，保留 `google()` 和 `mavenCentral()`。
-3. 在 `commonMain.dependencies` 里添加 `implementation("dev.composeepub:epub-compose:0.2.0-rc.5")`。自建界面时只需 `implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5")`。
+3. 在 `commonMain.dependencies` 中添加 `implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5")`。如需嵌入现成的阅读界面，改用 `implementation("dev.composeepub:epub-compose:0.2.0-rc.5")`，它会自动引入引擎。
 
-[快速接入](../docs/快速接入.md)包含最小阅读界面和运行命令。[API 使用指南](../docs/API使用指南.md)介绍目录、搜索、位置恢复、自绘、字体与图片。[多看扩展兼容性](../docs/多看扩展兼容性.md)列出已适配的写法和限制。
+[快速接入](../docs/快速接入.md)介绍引擎接入和示例运行方式。[API 使用指南](../docs/API使用指南.md)介绍目录、搜索、位置恢复、自绘、字体与图片。[多看扩展兼容性](../docs/多看扩展兼容性.md)列出已适配的写法和限制。
 
 - [纯引擎示例](examples/engine)在终端打印正文、翻页和原文位置。传入第二个参数可在新目录导出带高亮的翻页预览 PNG，见[自绘代码](examples/engine/src/commonMain/kotlin/Read.kt)。
 - [Compose 示例](examples/compose-reader)打开阅读窗口并记住进度。

@@ -1,13 +1,15 @@
-# Compose EPUB 版本记录
+# EpubFlux 版本记录
 
 ## 0.2.0-rc.5（候选版，未公开发布）
 
-引擎更名为 **EpubFlux**，开发快照为 `0.2.0-rc.5-SNAPSHOT`。布局指纹沿用 v225。
+EPUB 排版与渲染引擎更名为 **EpubFlux**，开发快照为 `0.2.0-rc.5-SNAPSHOT`。布局指纹沿用 v225。
 
 - 引擎模块和依赖从 `epub-engine` 改为 `epubflux-engine`，公开类型从 `EpubEngine` 改为 `EpubFlux`。平台工厂改为 `androidEpubFlux`、`desktopEpubFlux` 和 `iosEpubFlux`。
 - **源码及二进制不兼容。** `epub-compose` 保留原名，接收引擎的接口改用新类型。请按[升级说明](docs/快速接入.md#从旧候选版升级)更新引用并重新编译中间库和宿主。
 
-## 0.2.0-rc.4（候选版，未公开发布）
+## 0.2.0-rc.4（GitHub 预发布版）
+
+[此版本](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.4)发布时项目名为 Compose EPUB，引擎模块为 `epub-engine`。
 
 开发快照为 `0.2.0-rc.4-SNAPSHOT`。本次补齐 Unicode 17.0 表情属性数据的版权和许可声明。两库公开接口及布局指纹 v225 与 `0.2.0-rc.3` 一致。
 
@@ -21,7 +23,7 @@
 - **二进制不兼容。** 历史包中 `CssStyle` 的构造和 `copy` 签名已变化，`ReaderPage` 的 JVM 内部构造签名也有变化。使用这些入口的中间库和宿主必须重新编译，详见[从旧候选版升级](docs/快速接入.md#从旧候选版升级)。
 - 引擎新增 `ReaderPage.isStandaloneImage`、`isStandaloneBackground`、`isCssFullPageImage`、`hidesReaderStatus` 和 `ReaderSession.readsFromRight`。阅读组件的 ABI 基线保持不变。
 
-- 桌面示例可以从源码直接试读 EPUB 或导出翻页过程，无需完整 Demo 的字体。
+- 桌面示例可以从源码直接试读 EPUB 或导出翻页过程，无需示例阅读器的字体。
 - 支持按阅读字距、首行缩进和原文范围重排文字，改进独立封面、浮动内容和窄屏诗列的排版。
 - 在长章开头提前准备上一章末页，减少反向跨章时等待分页的情况。
 

@@ -9,6 +9,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+description = "用于验证 EpubFlux 排版和交互的示例阅读器"
+
 kotlin {
     androidTarget {
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }

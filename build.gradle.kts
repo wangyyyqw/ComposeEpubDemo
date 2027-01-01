@@ -13,6 +13,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21" apply false
 }
 
+description = "跨平台 EPUB 排版与渲染引擎"
+
 val sdkVersion = file("sdk/version.txt").readText().trim()
 // 版本号也是清理临时仓库时的目录名。
 require(sdkVersion.matches(Regex("""[0-9][A-Za-z0-9.-]*"""))) { "无效的 SDK 版本号：$sdkVersion" }

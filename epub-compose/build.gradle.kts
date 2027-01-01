@@ -8,6 +8,8 @@ plugins {
     `maven-publish`
 }
 
+description = "EpubFlux 的可选 Compose 阅读组件"
+
 kotlin {
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation { enabled.set(true) }
@@ -46,6 +48,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+publishing.publications.withType<MavenPublication>().configureEach {
+    pom.name.set("EpubFlux Compose 阅读组件")
+    pom.description.set(project.description)
 }
 
 // 当前 Kotlin 插件将 ABI 检查注册为独立任务，常规检查也要复核公开签名。

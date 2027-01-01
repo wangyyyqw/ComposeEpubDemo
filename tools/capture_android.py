@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""构建隔离的 Android 采集包，在真机采集 Compose EPUB 布局及页面。"""
+"""构建隔离的 Android 采集包，在真机采集 EpubFlux 的排版数据与渲染页面。"""
 
 import argparse
 from hashlib import sha256

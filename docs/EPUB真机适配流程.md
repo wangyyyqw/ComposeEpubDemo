@@ -1,10 +1,10 @@
 # EPUB 真机适配流程
 
-本流程从真机当前阅读画面出发，自动完成“截图 → 获取当前 EPUB → 浏览器渲染同位置 → 差异对比 → 归因线索 → 修复验证”，把每次证据保存在仓外。脚本只读设备数据，不改阅读进度；修复动作另行提交。
+用 EpubFlux 示例阅读器复现 EPUB 排版与渲染问题。脚本截取真机当前页面，读取对应的 EPUB，在浏览器渲染同一位置并标出差异，便于定位问题和验证修复。采集结果保存在仓外，脚本不会修改阅读进度。
 
 ## 前置条件
 
-- macOS 或 Linux，`adb` 已连接一台开发机；目标阅读器为可调试包（默认 `dev.composeepub.demo`，`run-as` 可读私有目录），且必须在前台（`capture` 会校验前台包名，避免截到参考阅读器/其他应用）。
+- 在 macOS 或 Linux 上用 `adb` 连接一台开发机。将可调试的示例阅读器（默认包名 `dev.composeepub.demo`）置于前台，确保 `run-as` 可读其私有目录。`capture` 会校验前台包名，避免截取其他应用的画面。
 - Python 3.9+（流程本身只用标准库，不依赖 Pillow）、Node.js 22+（自带 `fetch`/`WebSocket`）和本机 Chrome。
 - Chrome 的 `--window-size` 在 headless 下会把布局宽度钳到 500px；流程使用 `tools/epub_adapt_browser.mjs` 通过 CDP `Emulation.setDeviceMetricsOverride` 精确设置视口。
 - 可选：桌面引擎探针需要本机 Gradle 与离线字体目录（`--fonts-dir` 或 `EPUB_READER_FONTS_DIR`）。

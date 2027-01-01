@@ -1,6 +1,6 @@
 # EPUB 双引擎解析对照
 
-在仓库根运行，沿用示例应用的 `EPUB_READER_FONTS_DIR`。需要本地 Gradle 依赖、Flutter 和已完成依赖解析的 Spectacular 工作树。默认读取同级 `../Spectacular`，可用 `--spectacular` 指定其他目录。
+在仓库根运行，沿用 EpubFlux 示例阅读器的 `EPUB_READER_FONTS_DIR`。需要本地 Gradle 依赖、Flutter 和已完成依赖解析的 Spectacular 工作树。默认读取同级 `../Spectacular`，可用 `--spectacular` 指定其他目录。
 
 ```sh
 python3 tools/compare_epub.py --out samples.json

@@ -6,7 +6,7 @@
 
 在系统文件选择器导入平铺六文件 ZIP；通过原生按钮运行；用系统创建文档选择器导出原始布局、PNG、原探针结果及独立安装证据；桌面执行 `collect` 复验。界面只有平台标准控件，按钮同时有中文可见文字和 `contentDescription`，按钮排在可增长状态文本前，状态为无障碍 live region；不依赖截图或坐标。没有新增依赖、权限申请或手机 shell 路径。
 
-按最新指定使用独立包名 `dev.composeepub.demo.interactivecapture`，应用显示名为 `EPUB 隔离交互采集`。它与正式包 `dev.composeepub.demo`、既有采集包 `dev.composeepub.demo.capture` 都不同。脚本只构建，不执行安装；主代理安装前仍需确认固定的新包名没有未知既有安装，避免把同名旧工具当成新装。只清理该独立包自己 `cache/epub-capture` 下的输入或上轮输出，不卸载任何包。
+按最新指定使用独立包名 `dev.composeepub.demo.interactivecapture`，应用显示名为 `EPUB 隔离交互采集`。它与示例阅读器 `dev.composeepub.demo`、既有采集包 `dev.composeepub.demo.capture` 都不同。脚本只构建，不执行安装；主代理安装前仍需确认固定的新包名没有未知既有安装，避免把同名旧工具当成新装。只清理该独立包自己 `cache/epub-capture` 下的输入或上轮输出，不卸载任何包。
 
 **系统 Instrumentation 与托管原入口必须区分。** 官方 Android 16 的 ActivityManagerService（固定提交 `99b01a65cc4c104933788b3143285ab6bae65827`）14525–14534 行表明：当系统 `Build.IS_DEBUGGABLE` 为 false，且调用者既不是 root/shell/system，也没有已激活的 Instrumentation 时，`startInstrumentation` 抛出 `SecurityException`。这里检查的是系统构建，目标应用的 `debuggable=true`、同 UID 和同签名都不足以绕过。另有目标与仪器签名核对。普通量产手机无法在这些约束下保证启动真正系统仪器。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用 Compose 正式桌面排版和绘制入口采集 EPUB 布局及页面。"""
+"""通过 EpubFlux 的桌面绘制入口采集 EPUB 排版数据与渲染页面。"""
 
 import argparse
 from hashlib import sha256

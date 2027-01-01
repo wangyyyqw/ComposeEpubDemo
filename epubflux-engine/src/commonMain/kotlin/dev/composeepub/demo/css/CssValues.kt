@@ -377,7 +377,7 @@ private fun ratioNumber(token: String): Double? {
 
 internal val CSS_NUMBER = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[+-]?[0-9]+)?")
 
-/** CSS `mix-blend-mode`；分页阅读器只建模冻结引擎支持的六种模式。 */
+/** 引擎按冻结基线支持的六种 CSS `mix-blend-mode` 混合模式。 */
 enum class CssMixBlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten }
 
 /** `clip-path` 的四种基本形状与参照盒。 */

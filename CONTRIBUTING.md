@@ -1,6 +1,6 @@
-# 参与 EpubFlux 和 Compose 阅读组件开发
+# 参与 EpubFlux 引擎开发
 
-先按[首页](README.md#从源码试读)运行轻量示例。修复引擎或组件时可直接[验证独立宿主](README.md#适配与验证)，无需准备完整 Demo 的字体和外部书库。
+EpubFlux 的核心是 [EPUB 排版与渲染引擎](epubflux-engine)。[Compose 阅读组件](epub-compose)和[示例阅读器](composeApp)用于适配 EPUB 和验证交互。先[运行引擎示例](README.md#从源码试读)或[验证独立宿主](README.md#适配与验证)，无需准备示例阅读器的字体和外部书库。
 
 ## 反馈问题
 
@@ -15,7 +15,7 @@
 | 解析、排版和会话 | [引擎 API](epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine) · [内部实现](epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo) | `./gradlew --offline :epubflux-engine:desktopTest` 和纯引擎宿主 |
 | 阅读组件和翻页交互 | [阅读组件 API](epub-compose/src/commonMain/kotlin/dev/composeepub/compose) | 含 `-PwithReader` 的宿主测试 |
 | 样式适配 | [场景源文件](tools/epub_styles) | 按[样式回归说明](docs/EPUB样式回归.md#新增场景)补充场景，重新生成测试书并复查对应章节 |
-| 书架、偏好和平台接入 | [示例应用](composeApp/src) | 按改动选择下方桌面或移动端验证 |
+| 书架、偏好和平台接入 | [示例阅读器](composeApp/src) | 按改动选择下方桌面或移动端验证 |
 
 对外示例优先使用 `dev.composeepub.engine` 和 `dev.composeepub.compose`。部分旧接口还引用历史包名，改动公开接口时请检查签名和宿主源码兼容性。
 
@@ -59,7 +59,7 @@ exclusiveContent {
 
 使用 Maven 本地仓库时，确认宿主解析到本次构建的快照。验证候选版时，改用解压包的独占仓库配置。
 
-## 完整示例的字体与打包
+## 示例阅读器的字体与打包
 
 Android 和 macOS 的示例阅读器需要 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`，这些文件未随仓库分发。将三个文件放在仓外同一目录，用 `EPUB_READER_FONTS_DIR` 或优先级更高的 `-PreaderFontsDir=/绝对路径/字体目录` 指定。构建时按[字体清单](composeApp/reader-fonts.tsv)校验文件长度和 SHA-256。
 
@@ -85,7 +85,7 @@ git -C ../Spectacular archive 9da4dc26870cc849df83b3e770aa829e7a96ba65:apps/read
 
 ## 回归与对照采集
 
-- 日常回归运行 `./gradlew --offline -PportableDesktopTests=true :epubflux-engine:desktopTest :composeApp:desktopTest`。此模式排除依赖 macOS 系统字体、固定外部字体或 EPUB 样本的指定套件。测试范围见 [构建配置](composeApp/build.gradle.kts)。macOS 仍须配置示例应用字体。
+- 日常回归运行 `./gradlew --offline -PportableDesktopTests=true :epubflux-engine:desktopTest :composeApp:desktopTest`。此模式排除依赖 macOS 系统字体、固定外部字体或 EPUB 样本的指定套件。测试范围见 [构建配置](composeApp/build.gradle.kts)。macOS 仍须配置示例阅读器字体。
   - 可移植模式未设置 `COMPOSE_EPUB_CAPTURE_FONTS` 时，`DesktopFontStretchTest` 跳过固定思源宋体断言，其余字宽测试独立运行。设置后会检查目录中的 `SourceHanSerifSC-Regular.otf`。完整模式缺少该配置会报错。
 - 移动端运行 `./gradlew --offline --continue :epubflux-engine:testDebugUnitTest :composeApp:testDebugUnitTest :epubflux-engine:iosSimulatorArm64Test :composeApp:assembleDebug :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64`。iOS 编译需要 macOS 和 Xcode。
 - 完整桌面验收运行 `./gradlew --offline :epubflux-engine:desktopTest --rerun :composeApp:desktopTest --rerun`。默认保留所有测试，包括脚注上划线的原生绘制对照及跨后端像素断言。请在 macOS 上提供下列仓外输入。
@@ -111,7 +111,7 @@ EPUB 样本、字体、安装包、截图、布局 JSON 和日志存放在本地
 
 两个库、随包示例和独立验收工程共用 [SDK 版本号](sdk/version.txt)。临时仓库和归档文件按版本区分。重建旧版 `0.2.0-rc.1` 请在提交 `c7d9df1` 的独立目录中打包。修改发布内容时分配新版本，日常验证先使用源码或开发快照。
 
-在配置好 JDK 17、Android SDK 36 和 Xcode 的 macOS 上执行。首次缺少依赖时去掉 `--offline` 重试。两个库都无需示例应用的字体。
+在配置好 JDK 17、Android SDK 36 和 Xcode 的 macOS 上执行。首次缺少依赖时去掉 `--offline` 重试。两个库都无需示例阅读器的字体。
 
 ```sh
 ./gradlew --offline packageEpubSdk

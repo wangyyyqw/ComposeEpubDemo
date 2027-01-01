@@ -45,7 +45,7 @@ fun main() = application {
     Window(
         onCloseRequest = requestClose,
         state = rememberWindowState(width = 760.dp, height = 880.dp),
-        title = "EPUB 阅读器",
+        title = "EpubFlux 示例阅读器",
     ) {
         ReaderWindowLifecycle(window, flushReader)
         val libraryDirectory = remember { desktopLibraryDirectory() }

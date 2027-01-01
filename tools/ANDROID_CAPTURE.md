@@ -6,7 +6,7 @@
 
 ```sh
 # 从仓库根目录运行，按本机目录调整以下路径。
-m0="$PWD/../ComposeEpubDemo验收/M0"
+m0="$PWD/../EpubFlux验收/M0"
 flutter_repo="$PWD/../Spectacular"
 flutter_bin="$(command -v flutter)"
 baseline=9da4dc26870cc849df83b3e770aa829e7a96ba65
@@ -49,7 +49,7 @@ API 24–28 保留原有 Compose 首族/平台回退路径，`defaultFallback: [
 
 API 31+ 采集发布前通过真实 Compose `FontFamily.Resolver` → `TextRunShaper` 自检：普通/粗体 × 正体/斜体请求都必须使“甲”选中宋体、“炷”选中黑体，且实际选择的文件、400/700 字重、非零 glyph ID 均正确，否则整次采集失败。冻结宋体 Regular/Bold 均不含“炷”，冻结黑体两款均包含它，此检查验证实际缺字消费。`engine.fontAdapter.glyphProbe.checks` 记录八条选择结果；`requestPolicyProbe` 同时检查冻结 alias、声明回退、去重与不做包含匹配的规则。Android 16 应输出 `glyphProbe.status: passed`，仍不代表跨平台 M0 已通过。
 
-正式客户端的多书内族链另由 `productionBookFontsProbe` 检查。该探针构造带四个真实字体资源的章节，经 `androidReaderFontPlatform`、`BookFonts.chapterResolver`、正式 Compose resolver 到 `TextRunShaper`，复用生产字体文件缓存和 native 链工厂，不调用采集专用 builder。API 31+ 对宋→黑、黑→宋两种顺序，分别请求 400／523／700 与正体／斜体，验证“甲”来自首族、“炷”来自黑体，共 24 项。按文件 SHA-256 识别生产缓存的随机文件名；400／700 检查真实资产字重，523 检查实际请求描述符和 native 所选资产，不虚构 523 字体文件。辅助功能字重 adjustment 如实记录；没有变量字体资产时明确记为未测。
+`productionBookFontsProbe` 检查 EpubFlux 在 Android 上如何从多个书内字体族中选择字体。该探针构造带四个真实字体资源的章节，经 `androidReaderFontPlatform`、`BookFonts.chapterResolver`、正式 Compose resolver 到 `TextRunShaper`，复用生产字体文件缓存和 native 链工厂，不调用采集专用 builder。API 31+ 对宋→黑、黑→宋两种顺序，分别请求 400／523／700 与正体／斜体，验证“甲”来自首族、“炷”来自黑体，共 24 项。按文件 SHA-256 识别生产缓存的随机文件名；400／700 检查真实资产字重，523 检查实际请求描述符和 native 所选资产，不虚构 523 字体文件。辅助功能字重 adjustment 如实记录；没有变量字体资产时明确记为未测。
 
 同一正式探针还要求四个 face 在重复解析时只创建四个缓存文件，`BookFonts.close()` 后全部删除；此项证明文件释放，不代表 native 字体缓存或进程 RSS 已释放。API 31 以下明确返回 `unsupported`。生产链只表达书中实际声明的有序字体族，不因此声称已补齐冻结 Flutter 的默认 alias、系统尾链或 `_scriptFamilies` 分段策略；书籍布局仍使用前述采集专用配置，两个入口的证据分别记录。
 

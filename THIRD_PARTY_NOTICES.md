@@ -1,6 +1,6 @@
-# Compose EPUB 授权与第三方声明
+# EpubFlux 授权与第三方声明
 
-## 库与示例
+## EPUB 排版与渲染引擎、阅读组件和示例
 
 版权所有 © 2026 Compose EPUB 贡献者。两个库、接入示例及配套文档中有权授权的原创内容采用 [Apache License 2.0](LICENSE)。许可允许商业应用及闭源应用接入。分发时请遵守协议第 4 条，随附许可文本，保留适用的版权、归属及其他声明，并标明修改过的文件。
 
@@ -25,4 +25,4 @@ EPUB 解析、排版、绘制和阅读交互包含从 Spectacular Reader 的 Dar
 | Kotlin、Kotlin 协程、Compose Multiplatform、AndroidX Activity Compose、Okio | Apache-2.0 |
 | Ksoup | MIT |
 
-示例使用 Gradle Wrapper 启动脚本，Gradle 发行版由宿主单独获取。分发包不含示例应用、样书、书内字体或示例应用的内置字体。
+示例使用 Gradle Wrapper 启动脚本，Gradle 发行版由宿主单独获取。分发包不含示例阅读器及其内置字体，也不含样书和书内字体。
