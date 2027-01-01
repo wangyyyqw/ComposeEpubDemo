@@ -17,7 +17,7 @@ let current
 function display(shot, index) {
   current = index
   const image = shot.querySelector("img")
-  full.src = shot.dataset.original || image.src
+  full.src = shot.dataset.original
   full.alt = image.alt
   document.querySelector("#original").href = full.src
   document.querySelector("#source").href = full.src
@@ -96,11 +96,18 @@ dialog.addEventListener("close", scheduleSlide)
 function renderSpread() {
   const count = samples.length
   const half = Math.floor(count / 2)
+  const radius = mobile.matches ? 1 : 2
   samples.forEach((shot, index) => {
     // 取环上最短距离，让首尾两张始终相邻。
     const offset = (index - center + count + half) % count - half
     shot.dataset.slot = Math.max(-1, Math.min(5, offset + 2))
-    shot.inert = Math.abs(offset) > (mobile.matches ? 1 : 2)
+    shot.inert = Math.abs(offset) > radius
+    // 提前加载两侧各一张，切换时无需等待整组图片。
+    const preview = shot.querySelector("img[data-preview]")
+    if (preview && Math.abs(offset) <= radius + 1) {
+      preview.src = preview.dataset.preview
+      delete preview.dataset.preview
+    }
   })
   const label = samples[center].querySelector("span").textContent
   position.textContent = mobile.matches
