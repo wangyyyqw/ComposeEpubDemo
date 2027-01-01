@@ -1,4 +1,4 @@
-package dev.composeepub.demo
+package dev.epubflux
 
 import android.content.ContentValues
 import android.graphics.BitmapFactory
@@ -20,10 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
-import dev.composeepub.compose.EpubReader
-import dev.composeepub.demo.ui.*
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubSession
+import dev.epubflux.compose.EpubReader
+import dev.epubflux.ui.*
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubSession
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import okio.Path.Companion.toPath

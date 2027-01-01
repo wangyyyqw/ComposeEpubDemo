@@ -4,7 +4,7 @@
 
 ## 前置条件
 
-- 在 macOS 或 Linux 上用 `adb` 连接一台开发机。将可调试的示例阅读器（默认包名 `dev.composeepub.demo`）置于前台，确保 `run-as` 可读其私有目录。`capture` 会校验前台包名，避免截取其他应用的画面。
+- 在 macOS 或 Linux 上用 `adb` 连接一台开发机。将可调试的示例阅读器（默认包名 `dev.epubflux`）置于前台，确保 `run-as` 可读其私有目录。`capture` 会校验前台包名，避免截取其他应用的画面。
 - Python 3.9+（流程本身只用标准库，不依赖 Pillow）、Node.js 22+（自带 `fetch`/`WebSocket`）和本机 Chrome。
 - Chrome 的 `--window-size` 在 headless 下会把布局宽度钳到 500px；流程使用 `tools/epub_adapt_browser.mjs` 通过 CDP `Emulation.setDeviceMetricsOverride` 精确设置视口。
 - 可选：桌面引擎探针需要本机 Gradle 与离线字体目录（`--fonts-dir` 或 `EPUB_READER_FONTS_DIR`）。
@@ -34,7 +34,7 @@ python3 tools/epub_adapt.py capture --serial <设备序列号> --out <仓外新�
   --viewport 364x683 --content-origin 28,319
 ```
 
-`capture` 先读取前台包名：不是 `dev.composeepub.demo` 时直接失败并提示切回目标阅读器，防止“截到别的应用 + 读取我们的书库”造成错配。随后执行 `adb exec-out screencap -p` 保存 `device.png`，读取屏幕尺寸、密度与系统栏 insets，写入 `capture.json`（含 `foregroundPackage`、纸面 CSS 尺寸与纸面边界）。
+`capture` 先读取前台包名：不是 `dev.epubflux` 时直接失败并提示切回目标阅读器，防止“截到别的应用 + 读取我们的书库”造成错配。随后执行 `adb exec-out screencap -p` 保存 `device.png`，读取屏幕尺寸、密度与系统栏 insets，写入 `capture.json`（含 `foregroundPackage`、纸面 CSS 尺寸与纸面边界）。
 
 视口标定（单位 CSS px）：
 
@@ -44,11 +44,11 @@ python3 tools/epub_adapt.py capture --serial <设备序列号> --out <仓外新�
 
 ### 2. 获取当前显示的 EPUB 与位置
 
-`capture` 用 `adb exec-out run-as dev.composeepub.demo cat` 读取：
+`capture` 用 `adb exec-out run-as dev.epubflux cat` 读取：
 
-- `files/library/index.xml`：选 `lastReadAt` 最大且带 CFI 的书，记录书名、书 id、CFI、`pageIndex`、内容版本；可用 `--book-id` 或 `--title` 指定。
-- `files/library/<书 id>/source.epub`：保存为 `book.epub`。按远端 `stat -c '%s %y'` 指纹缓存在 `~/.cache/epub-adapt/books`（可用 `EPUB_ADAPT_CACHE` 覆盖）；同一本书重复跑不再经 adb 传大文件。`capture.json` 的 `bookCacheHit` 记录是否命中。
-- `files/library/reader-preferences.xml`：字号、行高、段距、四边页边距、角标（页眉/页脚）与日夜/分页设置。
+- `files/EpubFlux/library/index.xml`：选 `lastReadAt` 最大且带 CFI 的书，记录书名、书 id、CFI、`pageIndex`、内容版本；可用 `--book-id` 或 `--title` 指定。
+- `files/EpubFlux/library/<书 id>/source.epub`：保存为 `book.epub`。按远端 `stat -c '%s %y'` 指纹缓存在 `~/.cache/epub-adapt/books`（可用 `EPUB_ADAPT_CACHE` 覆盖）；同一本书重复跑不再经 adb 传大文件。`capture.json` 的 `bookCacheHit` 记录是否命中。
+- `files/EpubFlux/library/reader-preferences.xml`：字号、行高、段距、四边页边距、角标（页眉/页脚）与日夜/分页设置。
 
 CFI 的 `/6/<step>!` 映射 spine：`spineIndex = step / 2 - 1`（例如 `/6/10` → 第 5 项，0 基下标 4）。`render` 再用 `META-INF/container.xml` → OPF 的 `manifest`/`spine` 定位章节 XHTML，无法解析时用 `--spine-index` 手动指定。
 

@@ -14,7 +14,7 @@ from capture_validation import validate_capture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = "dev.composeepub.demo.capture.DesktopLayoutCaptureTest"
+TEST = "dev.epubflux.capture.DesktopLayoutCaptureTest"
 AUTHOR_VIEWPORT = (350, 800, 16)
 
 
@@ -27,7 +27,7 @@ def source_digest(sources):
 
 
 def source_digests():
-    desktop_tests = ROOT / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture"
+    desktop_tests = ROOT / "composeApp/src/desktopTest/kotlin/dev/epubflux/capture"
     production = [source for target in ("commonMain", "desktopMain")
                   for module in ("epubflux-engine", "epub-compose", "composeApp")
                   for source in (ROOT / module / "src" / target).rglob("*.kt")]

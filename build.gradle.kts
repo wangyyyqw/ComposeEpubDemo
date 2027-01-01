@@ -24,7 +24,7 @@ val sdkRepository = sdkStage.map { it.dir("repository") }
 val libraries = listOf(project(":epubflux-engine"), project(":epub-compose"))
 
 subprojects {
-    group = "dev.composeepub"
+    group = "dev.epubflux"
     version = if (sdkBuild) sdkVersion else "$sdkVersion-SNAPSHOT"
 }
 
@@ -75,7 +75,7 @@ fun ZipFile.verifySdkGuides(version: String) {
         val text = getInputStream(doc).bufferedReader().use { it.readText() }
         if (doc.name == "README.md" || doc.name == "docs/快速接入.md") {
             for (module in listOf("epubflux-engine", "epub-compose")) {
-                check("dev.composeepub:$module:$version\"" in text) { "${doc.name} 缺少 $module 的 $version 接入坐标" }
+                check("dev.epubflux:$module:$version\"" in text) { "${doc.name} 缺少 $module 的 $version 接入坐标" }
             }
         }
         for (match in link.findAll(text)) {
@@ -108,7 +108,7 @@ fun ZipFile.verifySdkArtifacts(version: String) {
     for (library in listOf("epubflux-engine", "epub-compose")) {
         for ((suffix, type) in targets) {
             val module = library + suffix
-            val prefix = "repository/dev/composeepub/$module/$version/$module-$version"
+            val prefix = "repository/dev/epubflux/$module/$version/$module-$version"
             for (path in listOf(".$type", ".module", ".pom", "-sources.jar").map { prefix + it }) {
                 val artifact = getEntry(path)
                 val digest = getEntry("$path.sha256")
@@ -196,12 +196,12 @@ fun Zip.includeSdkProjects() {
 val stageSdk = tasks.register<Zip>("stageEpubSdk") {
     dependsOn("checkPublicApi")
     dependsOn(libraries.map { "${it.path}:publishAllPublicationsToSdkRepository" })
-    archiveFileName.set("compose-epub-$sdkVersion.zip")
+    archiveFileName.set("EpubFlux-$sdkVersion.zip")
     destinationDirectory.set(sdkStage)
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
     from(sdkRepository) {
-        include("dev/composeepub/*/$sdkVersion/**")
+        include("dev/epubflux/*/$sdkVersion/**")
         into("repository")
     }
     from("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "sdk/version.txt")

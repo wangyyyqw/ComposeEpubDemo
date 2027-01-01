@@ -1,4 +1,4 @@
-import dev.composeepub.engine.desktopEpubFlux
+import dev.epubflux.engine.desktopEpubFlux
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

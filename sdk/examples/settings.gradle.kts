@@ -15,7 +15,7 @@ dependencyResolutionManagement {
     repositories {
         if (!fromSource) exclusiveContent {
             forRepository { maven { url = uri("../../repository") } }
-            filter { includeGroup("dev.composeepub") }
+            filter { includeGroup("dev.epubflux") }
         }
         google()
         mavenCentral()

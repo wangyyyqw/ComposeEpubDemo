@@ -20,7 +20,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             val library = if (withReader) "epub-compose" else "epubflux-engine"
-            implementation("dev.composeepub:$library:$epubVersion")
+            implementation("dev.epubflux:$library:$epubVersion")
         }
         val desktopTest by getting {
             if (withReader) kotlin.srcDir("src/readerTest/kotlin")

@@ -21,7 +21,7 @@ UPPER_FONT = "Fonts/upper-probe.ttf"
 
 def probe_font(path):
     """复用项目自制的多边形字形，仅在大型字体样例中补零至 33 MiB。"""
-    source = ROOT / "composeApp/src/commonTest/kotlin/dev/composeepub/demo/epub/SyntheticEpubFonts.kt"
+    source = ROOT / "composeApp/src/commonTest/kotlin/dev/epubflux/epub/SyntheticEpubFonts.kt"
     function = "syntheticUpperTrueTypeFont" if path == UPPER_FONT else "syntheticTrueTypeFont"
     data = source.read_text(encoding="utf-8").split(f"fun {function}()", 1)[1].split('"""', 2)[1]
     font = b64decode(data)

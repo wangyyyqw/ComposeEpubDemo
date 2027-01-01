@@ -16,21 +16,21 @@ from capture_compose import source_digests
 from css_compatibility import MATRIX_PRESETS, ROOT, choose_cases, epub_input, read_json
 
 
-TEST = "dev.composeepub.demo.capture.CaptureHitProbeTest"
+TEST = "dev.epubflux.capture.CaptureHitProbeTest"
 LINK_CONTROL = "transformed-link-and-pointer-events"
 OUTCOMES = ("hit", "rejected", "uncovered", "mismatch")
 MODES = ("paged", "scroll")
 
 
-Z_INDEX_TEST = "dev.composeepub.demo.layout.ZIndexLinkHitTest"
+Z_INDEX_TEST = "dev.epubflux.layout.ZIndexLinkHitTest"
 Z_INDEX_METHOD = "正反层级和pointerEventsNone同时核对重叠像素与链接命中"
 
 
-FIXED_BACKGROUND_TEST = "dev.composeepub.demo.layout.AuthorBackgroundLayersTest"
+FIXED_BACKGROUND_TEST = "dev.epubflux.layout.AuthorBackgroundLayersTest"
 FIXED_BACKGROUND_METHOD = "固定整纸背景随滚动视口定位而滚动背景仍随内容移动"
 
 
-FONT_VARIANT_TEST = "dev.composeepub.demo.ui.FontVariantPaintControlTest"
+FONT_VARIANT_TEST = "dev.epubflux.ui.FontVariantPaintControlTest"
 FONT_VARIANT_METHOD = "核对小型大写字形和压缩字宽"
 
 

@@ -1,7 +1,7 @@
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import com.sun.net.httpserver.HttpServer
-import dev.composeepub.engine.*
+import dev.epubflux.engine.*
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger

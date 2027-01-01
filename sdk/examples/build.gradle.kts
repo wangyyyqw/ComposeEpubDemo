@@ -27,7 +27,7 @@ kotlin {
             getByName("desktopMain").kotlin.srcDir("$example/src/desktopMain/kotlin")
         }
         commonMain.dependencies {
-            implementation("dev.composeepub:$epubLibrary:$epubVersion")
+            implementation("dev.epubflux:$epubLibrary:$epubVersion")
             if (epubLibrary == "epub-compose") implementation(compose.foundation)
         }
         val desktopMain by getting {
@@ -40,7 +40,7 @@ kotlin {
 }
 
 android {
-    namespace = "example.epub"
+    namespace = "dev.epubflux.example"
     compileSdk = 36
     defaultConfig { minSdk = 24 }
     compileOptions {

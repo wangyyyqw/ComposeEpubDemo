@@ -1,4 +1,4 @@
-package dev.composeepub.demo.capture.interactive
+package dev.epubflux.capture.interactive
 
 import android.content.Context
 import android.content.pm.PackageManager
@@ -10,7 +10,7 @@ import java.security.MessageDigest
 
 /** 只读固定正式包的安装 APK 和签名；不读取其私有数据，不接受外部传入包名。 */
 internal object InstalledFormalApk {
-    private const val FORMAL_PACKAGE = "dev.composeepub.demo"
+    private const val FORMAL_PACKAGE = "dev.epubflux"
 
     @Suppress("DEPRECATION")
     fun capture(context: Context) {

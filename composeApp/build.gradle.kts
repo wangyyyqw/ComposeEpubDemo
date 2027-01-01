@@ -20,7 +20,7 @@ kotlin {
     }
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
-            baseName = "ComposeEpubDemo"
+            baseName = "EpubFlux"
             isStatic = true
         }
     }
@@ -126,10 +126,10 @@ tasks.configureEach {
 }
 
 android {
-    namespace = "dev.composeepub.demo"
+    namespace = "dev.epubflux"
     compileSdk = 36
     defaultConfig {
-        applicationId = "dev.composeepub.demo"
+        applicationId = "dev.epubflux"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
@@ -144,12 +144,15 @@ android {
 
 compose.desktop {
     application {
-        mainClass = "dev.composeepub.demo.MainKt"
+        mainClass = "dev.epubflux.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
-            packageName = "ComposeEpubDemo"
+            packageName = "EpubFlux"
             packageVersion = "0.1.0"
-            macOS { packageVersion = "1.0.0" }
+            macOS {
+                bundleID = "dev.epubflux"
+                packageVersion = "1.0.0"
+            }
         }
     }
 }

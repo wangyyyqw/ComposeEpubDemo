@@ -1,4 +1,4 @@
-package dev.composeepub.demo.capture
+package dev.epubflux.capture
 
 import android.annotation.TargetApi
 import android.content.Context
@@ -11,14 +11,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
-import dev.composeepub.demo.css.CssFontFace
-import dev.composeepub.demo.css.CssFontSource
-import dev.composeepub.demo.css.CssStyle
-import dev.composeepub.demo.css.StyledChapter
-import dev.composeepub.demo.css.StyledElement
-import dev.composeepub.demo.epub.EpubFont
-import dev.composeepub.demo.ui.BookFonts
-import dev.composeepub.demo.ui.androidReaderFontPlatform
+import dev.epubflux.css.CssFontFace
+import dev.epubflux.css.CssFontSource
+import dev.epubflux.css.CssStyle
+import dev.epubflux.css.StyledChapter
+import dev.epubflux.css.StyledElement
+import dev.epubflux.epub.EpubFont
+import dev.epubflux.ui.BookFonts
+import dev.epubflux.ui.androidReaderFontPlatform
 import java.io.File
 import kotlinx.coroutines.CancellationException
 

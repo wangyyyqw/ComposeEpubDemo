@@ -113,7 +113,7 @@ def main():
     }
 }""")
         subprocess.run(['./gradlew', '--offline', '-I', init, '-PportableDesktopTests=true', ':composeApp:desktopTest',
-                        '--rerun', '--tests', 'dev.composeepub.demo.epub.ParseEpubTest', '-q'], cwd=ROOT, env=env, check=True)
+                        '--rerun', '--tests', 'dev.epubflux.epub.ParseEpubTest', '-q'], cwd=ROOT, env=env, check=True)
         subprocess.run(['flutter', 'test', '--no-pub', '-r', 'expanded', PROBES / 'parse_epub_test.dart'],
                        cwd=args.spectacular / 'packages/reader_core', env=env, check=True)
         reports = [compare(path, read_rows(directory / f'k{i}'), read_rows(directory / f'd{i}'))

@@ -1,4 +1,4 @@
-package dev.composeepub.demo.capture
+package dev.epubflux.capture
 
 import android.app.Activity
 import android.app.Instrumentation
@@ -21,17 +21,17 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import dev.composeepub.demo.css.CssReaderStyle
-import dev.composeepub.demo.css.CssViewport
-import dev.composeepub.demo.css.prepareStyledChapter
-import dev.composeepub.demo.layout.ChapterLayoutContract
-import dev.composeepub.demo.epub.EpubBook
-import dev.composeepub.demo.layout.ReaderPage
-import dev.composeepub.demo.layout.drawReaderPage
-import dev.composeepub.demo.layout.drawAuthorPageBackground
-import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
-import dev.composeepub.demo.position.ChapterTextCoordinates
-import dev.composeepub.demo.ui.ReaderImageResources
+import dev.epubflux.css.CssReaderStyle
+import dev.epubflux.css.CssViewport
+import dev.epubflux.css.prepareStyledChapter
+import dev.epubflux.layout.ChapterLayoutContract
+import dev.epubflux.epub.EpubBook
+import dev.epubflux.layout.ReaderPage
+import dev.epubflux.layout.drawReaderPage
+import dev.epubflux.layout.drawAuthorPageBackground
+import dev.epubflux.layout.paginateChapterWithImageMetadata
+import dev.epubflux.position.ChapterTextCoordinates
+import dev.epubflux.ui.ReaderImageResources
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale

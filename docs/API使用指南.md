@@ -13,9 +13,9 @@
 ### 自建分页界面
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubReadingRequest
-import dev.composeepub.engine.read
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubReadingRequest
+import dev.epubflux.engine.read
 import okio.Path
 
 suspend fun readPage(engine: EpubFlux, file: Path, saved: String?, save: (String) -> Unit) =
@@ -34,9 +34,9 @@ suspend fun readPage(engine: EpubFlux, file: Path, saved: String?, save: (String
 
 ```kotlin
 import androidx.compose.runtime.Composable
-import dev.composeepub.compose.EpubReader
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubReadingRequest
+import dev.epubflux.compose.EpubReader
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubReadingRequest
 import okio.Path
 
 @Composable
@@ -58,10 +58,10 @@ fun ReaderScreen(
 书架阶段可以读取 `readEpubMetadata(file).contents`，阅读时使用 `book.contents`。其中 `source` 区分 Nav、NCX 和按阅读顺序生成的目录，`chapters` 按原书顺序排列，`entries` 与 `children` 保留目录层级。纯分组的 `chapterIndex` 为空，点击时可展开子项。`activeContentsPath` 是当前目录项的层级下标。
 
 ```kotlin
-import dev.composeepub.engine.EpubContentsEntry
-import dev.composeepub.engine.EpubMatch
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubTextStyle
+import dev.epubflux.engine.EpubContentsEntry
+import dev.epubflux.engine.EpubMatch
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubTextStyle
 
 suspend fun applyStyle(book: EpubReadingSession, width: Int, height: Int) =
     book.layoutWithStyle(width, height, EpubTextStyle(
@@ -87,9 +87,9 @@ suspend fun selectMatch(book: EpubReadingSession, match: EpubMatch) =
 在原有 `EpubTextStyle` 上调用 `withTypography` 可得到一份新样式，原对象保持不变。正文的 `letterSpacingEm` 按各处应用局部样式前的字号计算，`firstLineIndentEm` 按普通 `p` 的字号计算。传 `null` 沿用书内设置，传 `0f` 清除该项间距。标题、列表、表格、浮动内容和多看图集保留自己的排版。
 
 ```kotlin
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubTextOverlay
-import dev.composeepub.engine.EpubTextStyle
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubTextOverlay
+import dev.epubflux.engine.EpubTextStyle
 
 suspend fun emphasize(book: EpubReadingSession, startCfi: String, endCfi: String) =
     book.layoutWithStyle(358, 812, EpubTextStyle(fontSize = 18f).withTypography(
@@ -160,10 +160,10 @@ suspend fun emphasize(book: EpubReadingSession, startCfi: String, endCfi: String
 ```kotlin
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
-import dev.composeepub.engine.EpubPagePaint
-import dev.composeepub.engine.EpubPalette
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubTextStyle
+import dev.epubflux.engine.EpubPagePaint
+import dev.epubflux.engine.EpubPalette
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubTextStyle
 
 suspend fun preparePage(book: EpubReadingSession, dark: Boolean, palette: EpubPalette): EpubPagePaint {
     val page = book.layoutForColorScheme(
@@ -203,8 +203,8 @@ figcaption {
 
 ```kotlin
 import androidx.compose.ui.geometry.Offset
-import dev.composeepub.engine.EpubLine
-import dev.composeepub.engine.EpubPageData
+import dev.epubflux.engine.EpubLine
+import dev.epubflux.engine.EpubPageData
 
 fun linesAt(data: EpubPageData, point: Offset): List<EpubLine> =
     (data.lines + data.tableLines).filter { it.rect.contains(point) }
@@ -225,8 +225,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import dev.composeepub.engine.EpubPageData
-import dev.composeepub.engine.EpubPalette
+import dev.epubflux.engine.EpubPageData
+import dev.epubflux.engine.EpubPalette
 
 fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offset) -> Unit {
     val paint = data.preparePaint(palette)
@@ -263,7 +263,7 @@ fun prepareTextLayer(data: EpubPageData, palette: EpubPalette): DrawScope.(Offse
 
 ```kotlin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import dev.composeepub.engine.EpubPagePaint
+import dev.epubflux.engine.EpubPagePaint
 
 fun DrawScope.drawInBookOrder(paint: EpubPagePaint) {
     val ordered = paint.withDecorations(background = { box ->
@@ -292,7 +292,7 @@ fun DrawScope.drawInBookOrder(paint: EpubPagePaint) {
 
 ```kotlin
 import androidx.compose.ui.graphics.Color
-import dev.composeepub.engine.EpubPagePaint
+import dev.epubflux.engine.EpubPagePaint
 
 fun recolorBoxes(paint: EpubPagePaint): EpubPagePaint =
     paint.withDecorations(
@@ -390,8 +390,8 @@ h2 {
 
 ```kotlin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import dev.composeepub.engine.EpubBackground
-import dev.composeepub.engine.EpubBorder
+import dev.epubflux.engine.EpubBackground
+import dev.epubflux.engine.EpubBorder
 
 fun DrawScope.drawBox(
     background: EpubBackground?,
@@ -415,7 +415,7 @@ fun DrawScope.drawBox(
 
 Compose 阅读器在多帧画廊下方提供循环切换按钮，点中间序号也可前进。当前选图只在阅读窗口中保留，切图不修改书籍进度。
 
-使用原始页面绘制时，可通过 `EpubPage.galleryItems()` 取得图集，用 `page.selectGalleryFrame(galleryIndex, frameIndex)` 返回选帧后的页面。重新准备该页配色，用 `session.hitTestGalleryPage(selectedPage, point)` 命中正在显示的帧。传入本会话当前分页或滚动片段及其局部坐标，重排后重新取页。这三个扩展位于 `dev.composeepub.engine`，旧版 `0.2.0-rc.1` 仍使用下面的视图接口。
+使用原始页面绘制时，可通过 `EpubPage.galleryItems()` 取得图集，用 `page.selectGalleryFrame(galleryIndex, frameIndex)` 返回选帧后的页面。重新准备该页配色，用 `session.hitTestGalleryPage(selectedPage, point)` 命中正在显示的帧。传入本会话当前分页或滚动片段及其局部坐标，重排后重新取页。这三个扩展位于 `dev.epubflux.engine`，旧版 `0.2.0-rc.1` 仍使用下面的视图接口。
 
 多看图集和媒体的类名按 CSS 空白分隔，包括空格、制表符、换行、回车和换页符。不换行空格和全角空格属于类名的一部分。
 
@@ -455,7 +455,7 @@ suspend fun mediaBytes(book: EpubReadingSession, page: EpubPageView, point: Offs
 
 ```kotlin
 import androidx.compose.ui.geometry.Rect
-import dev.composeepub.engine.EpubPageData
+import dev.epubflux.engine.EpubPageData
 
 fun frameMarks(page: EpubPageData, index: Int, start: Int, end: Int): List<Rect> =
     page.galleryPages(index).flatMap { part ->
@@ -472,8 +472,8 @@ fun frameMarks(page: EpubPageData, index: Int, start: Int, end: Int): List<Rect>
 下例只给允许显示占位的缺图绘制浅色块。其他图片继续由引擎绘制。
 
 ```kotlin
-import dev.composeepub.engine.EpubPageData
-import dev.composeepub.engine.EpubPalette
+import dev.epubflux.engine.EpubPageData
+import dev.epubflux.engine.EpubPalette
 
 private fun EpubPageData.prepareFrame(palette: EpubPalette) =
     preparePaint(palette).withImageRenderer { image, bounds ->
@@ -506,9 +506,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import dev.composeepub.engine.EpubPageData
-import dev.composeepub.engine.EpubPagePaint
-import dev.composeepub.engine.EpubPalette
+import dev.epubflux.engine.EpubPageData
+import dev.epubflux.engine.EpubPagePaint
+import dev.epubflux.engine.EpubPalette
 
 fun prepareNightPage(data: EpubPageData): EpubPagePaint =
     data.preparePaint(EpubPalette(background = Color.Black, text = Color.White))
@@ -533,11 +533,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
-import dev.composeepub.engine.EpubPageData
-import dev.composeepub.engine.EpubPagePaint
-import dev.composeepub.engine.EpubPalette
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubSourceRange
+import dev.epubflux.engine.EpubPageData
+import dev.epubflux.engine.EpubPagePaint
+import dev.epubflux.engine.EpubPalette
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubSourceRange
 
 class Sheet(val paint: EpubPagePaint, val marks: List<Rect>)
 
@@ -578,7 +578,7 @@ fun DrawScope.drawFrame(current: Sheet, next: Sheet, progress: Float) {
 
 ```kotlin
 import androidx.compose.ui.geometry.Rect
-import dev.composeepub.engine.EpubReadingSession
+import dev.epubflux.engine.EpubReadingSession
 
 suspend fun layoutWithMargins(book: EpubReadingSession, density: Float) =
     book.layoutPaper(360, 640, Rect(-16f, -24f, 376f, 664f), devicePixelRatio = density)
@@ -591,10 +591,10 @@ suspend fun layoutWithMargins(book: EpubReadingSession, density: Float) =
 ### 注册宿主字体
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubFont
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubTextStyle
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubFont
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubTextStyle
 
 fun configureFonts(
     base: EpubFlux,
@@ -620,10 +620,10 @@ suspend fun layoutWithHostFont(book: EpubReadingSession) =
 使用 `engine.withImages(options)` 返回的新引擎打开书籍。配置同时用于自建界面和 Compose 阅读组件。再次调用会替换整套图片选项，`withFonts` 与 `withImages` 可以按任意顺序组合。原引擎和已经打开的书保持原配置。
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubImageOptions
-import dev.composeepub.engine.EpubImageSources
-import dev.composeepub.engine.EpubRemoteMode
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubImageOptions
+import dev.epubflux.engine.EpubImageSources
+import dev.epubflux.engine.EpubRemoteMode
 
 fun offlineEngine(base: EpubFlux) = base.withImages(
     EpubImageOptions(sources = EpubImageSources(remote = EpubRemoteMode.Disabled))
@@ -639,12 +639,12 @@ fun offlineEngine(base: EpubFlux) = base.withImages(
 `allowArchive` 控制阅读时的包内图片和脚注图片，`allowInline` 控制 data URI 图片，默认均允许。图片来源设置不改变书架封面提取、字体读取或普通外链的处理方式。
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubImageCache
-import dev.composeepub.engine.EpubImageLimits
-import dev.composeepub.engine.EpubImageOptions
-import dev.composeepub.engine.EpubImageSources
-import dev.composeepub.engine.EpubRemoteImageRequest
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubImageCache
+import dev.epubflux.engine.EpubImageLimits
+import dev.epubflux.engine.EpubImageOptions
+import dev.epubflux.engine.EpubImageSources
+import dev.epubflux.engine.EpubRemoteImageRequest
 import okio.Path
 
 fun imageEngine(
@@ -670,7 +670,7 @@ fun imageEngine(
 
 ```kotlin
 import androidx.compose.ui.graphics.ImageBitmap
-import dev.composeepub.engine.EpubImageDecoder
+import dev.epubflux.engine.EpubImageDecoder
 
 fun sampledImages(
     decodeOriginal: (ByteArray) -> ImageBitmap?,
@@ -687,8 +687,8 @@ fun sampledImages(
 ```kotlin
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
-import dev.composeepub.engine.EpubImageDecodePlan
-import dev.composeepub.engine.EpubImageDecoder
+import dev.epubflux.engine.EpubImageDecodePlan
+import dev.epubflux.engine.EpubImageDecoder
 
 fun plannedImages(
     decodeOriginal: (ByteArray) -> ImageBitmap?,
@@ -711,8 +711,8 @@ Android 内置解码器按 `inSampleSize` 估算中间位图，宽高向上取�
 ### 自建连续滚动界面
 
 ```kotlin
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubScrollSlice
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubScrollSlice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -740,11 +740,11 @@ fun CoroutineScope.showContinuous(
 按书保存 `EpubLocation`。它包含原文 `cfi` 和可选的 `pageHint`。旧记录只有字符串时可用 `EpubLocation(cfi)`。原先使用 `EpubPosition` 的宿主可按同名字段读取已有记录，保留原来的存储格式。
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubLocation
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubResumeRequest
-import dev.composeepub.engine.readWithLocation
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubLocation
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubResumeRequest
+import dev.epubflux.engine.readWithLocation
 
 suspend fun resumeBook(
     engine: EpubFlux,
@@ -773,11 +773,11 @@ v47 修复了嵌套选择器。例如 `:is(:unknown), p { width: 155px }` 仍会
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubLocation
-import dev.composeepub.engine.EpubPaginationCacheOptions
-import dev.composeepub.engine.EpubResumeRequest
-import dev.composeepub.engine.readWithLocation
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubLocation
+import dev.epubflux.engine.EpubPaginationCacheOptions
+import dev.epubflux.engine.EpubResumeRequest
+import dev.epubflux.engine.readWithLocation
 import okio.Path
 
 suspend fun reopen(
@@ -798,10 +798,10 @@ suspend fun reopen(
 保留旧 EPUB，传入新旧版本路径以及按原记录顺序组织的位置。点位置使用原 CFI，范围输入使用同一章内的范围 CFI。
 
 ```kotlin
-import dev.composeepub.engine.EpubLocation
-import dev.composeepub.engine.EpubRevisionKind
-import dev.composeepub.engine.EpubRevisionRecord
-import dev.composeepub.engine.relocateEpubPositions
+import dev.epubflux.engine.EpubLocation
+import dev.epubflux.engine.EpubRevisionKind
+import dev.epubflux.engine.EpubRevisionRecord
+import dev.epubflux.engine.relocateEpubPositions
 import okio.Path
 
 suspend fun previewRevision(old: Path, revised: Path, progress: EpubLocation, bookmark: EpubLocation) =
@@ -824,9 +824,9 @@ suspend fun previewRevision(old: Path, revised: Path, progress: EpubLocation, bo
 
 ```kotlin
 import androidx.compose.ui.geometry.Offset
-import dev.composeepub.engine.EpubPageView
-import dev.composeepub.engine.EpubReadingSession
-import dev.composeepub.engine.EpubSourceRange
+import dev.epubflux.engine.EpubPageView
+import dev.epubflux.engine.EpubReadingSession
+import dev.epubflux.engine.EpubSourceRange
 
 fun selectUntil(
     book: EpubReadingSession,
@@ -848,12 +848,12 @@ fun selectUntil(
 
 ```kotlin
 import androidx.compose.runtime.Composable
-import dev.composeepub.compose.EpubReader
-import dev.composeepub.compose.EpubReaderOptions
-import dev.composeepub.compose.rememberEpubReaderState
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubReadingRequest
-import dev.composeepub.engine.EpubReadingSession
+import dev.epubflux.compose.EpubReader
+import dev.epubflux.compose.EpubReaderOptions
+import dev.epubflux.compose.rememberEpubReaderState
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubReadingRequest
+import dev.epubflux.engine.EpubReadingSession
 
 @Composable
 fun ControlledReader(
@@ -879,13 +879,13 @@ fun ControlledReader(
 
 ```kotlin
 import androidx.compose.runtime.Composable
-import dev.composeepub.compose.EpubPageTurnController
-import dev.composeepub.compose.EpubReader
-import dev.composeepub.compose.rememberEpubPageTurn
-import dev.composeepub.compose.rememberEpubReaderStateWithLocation
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubLocation
-import dev.composeepub.engine.EpubResumeRequest
+import dev.epubflux.compose.EpubPageTurnController
+import dev.epubflux.compose.EpubReader
+import dev.epubflux.compose.rememberEpubPageTurn
+import dev.epubflux.compose.rememberEpubReaderStateWithLocation
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubLocation
+import dev.epubflux.engine.EpubResumeRequest
 
 @Composable
 fun ReaderWithControls(
@@ -920,8 +920,8 @@ fun ReaderWithControls(
 在创建引擎之前即可调用。函数会在后台解析归档并自动关闭，返回值可以独立保存。
 
 ```kotlin
-import dev.composeepub.engine.EpubMetadata
-import dev.composeepub.engine.readEpubMetadata
+import dev.epubflux.engine.EpubMetadata
+import dev.epubflux.engine.readEpubMetadata
 import okio.Path
 
 suspend fun inspect(file: Path): EpubMetadata =
@@ -935,7 +935,7 @@ suspend fun inspect(file: Path): EpubMetadata =
 ### 检查 EPUB 可读性
 
 ```kotlin
-import dev.composeepub.engine.inspectEpub
+import dev.epubflux.engine.inspectEpub
 import okio.Path
 
 suspend fun checkBook(file: Path) {
@@ -965,10 +965,10 @@ suspend fun checkBook(file: Path) {
 
 ```kotlin
 import androidx.compose.runtime.Composable
-import dev.composeepub.compose.EpubReader
-import dev.composeepub.compose.rememberEpubSession
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubPosition
+import dev.epubflux.compose.EpubReader
+import dev.epubflux.compose.rememberEpubSession
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubPosition
 import okio.Path
 
 @Composable
@@ -992,9 +992,9 @@ fun BookScreen(
 ### 使用完整会话自行显示页面
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubPosition
-import dev.composeepub.engine.EpubReaderStyle
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubPosition
+import dev.epubflux.engine.EpubReaderStyle
 import okio.Path
 
 suspend fun readNext(engine: EpubFlux, file: Path, saved: EpubPosition?): EpubPosition? =
@@ -1006,10 +1006,10 @@ suspend fun readNext(engine: EpubFlux, file: Path, saved: EpubPosition?): EpubPo
     }
 ```
 
-- `layout` 接收扣除边距后的 CSS 像素尺寸并等待当前页。改变尺寸或样式后再次调用时，按原文锚点重排。可使用 `currentPage` 读取当前页，或在 Compose 的 `DrawScope` 中调用 `dev.composeepub.engine` 包的 `drawEpubPage(page)`。使用相同的正文区坐标调用 `session.hitTestCurrentPage(offset)`，需先逆转宿主设置的缩放和平移。
+- `layout` 接收扣除边距后的 CSS 像素尺寸并等待当前页。改变尺寸或样式后再次调用时，按原文锚点重排。可使用 `currentPage` 读取当前页，或在 Compose 的 `DrawScope` 中调用 `dev.epubflux.engine` 包的 `drawEpubPage(page)`。使用相同的正文区坐标调用 `session.hitTestCurrentPage(offset)`，需先逆转宿主设置的缩放和平移。
 - `turnPage` 按前后顺序调用，到达边界时返回 `false`。调用 `jumpToChapter`、`jumpToTocEntry` 或 `jumpToCfi` 后，用 `awaitPage()` 等待结果。严格跳转失败会抛出 `IllegalStateException`，保留已提交的页面和位置。下一次翻页或重排可直接继续。导航被替换时请向上传递协程取消。
 - 在同一界面线程使用会话。保持 `withBook` 作用域存活，退出或取消时会停止分页并释放字体、图片和归档。宿主可保存 `EpubPosition.cfi`，或以 `EpubPosition(cfi)` 恢复。只有传入匹配的 `contentRevision` 时才使用已保存的页码提示。
-- 需要直接读取章节或资源时，可直接使用 `EpubBook.open`，在后台线程执行并用 `finally` 关闭。部分底层类型沿用原有 `dev.composeepub.demo.*` 包名，它们已经随库分发。
+- 需要直接读取章节或资源时，可直接使用 `EpubBook.open`，在后台线程执行并用 `finally` 关闭。部分底层类型沿用原有 `dev.epubflux.*` 包名，它们已经随库分发。
 
 ### 处理书内链接和脚注
 
@@ -1017,10 +1017,10 @@ suspend fun readNext(engine: EpubFlux, file: Path, saved: EpubPosition?): EpubPo
 
 ```kotlin
 import androidx.compose.ui.geometry.Offset
-import dev.composeepub.engine.EpubFootnotePopup
-import dev.composeepub.engine.EpubLinkResult
-import dev.composeepub.engine.EpubPage
-import dev.composeepub.engine.EpubSession
+import dev.epubflux.engine.EpubFootnotePopup
+import dev.epubflux.engine.EpubLinkResult
+import dev.epubflux.engine.EpubPage
+import dev.epubflux.engine.EpubSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -1047,11 +1047,11 @@ fun onNoteClosed(session: EpubSession) = session.links.dismissFootnote()
 在已经排版的会话中调用。搜索逐章提供累计结果，宿主可以用新快照替换上一批。下例使用第一个结果，实际应用可将定位部分放在用户选择结果时执行。
 
 ```kotlin
-import dev.composeepub.engine.EpubPage
-import dev.composeepub.engine.EpubSearch
-import dev.composeepub.engine.EpubSearchHit
-import dev.composeepub.engine.EpubSession
-import dev.composeepub.engine.jumpToCfi
+import dev.epubflux.engine.EpubPage
+import dev.epubflux.engine.EpubSearch
+import dev.epubflux.engine.EpubSearchHit
+import dev.epubflux.engine.EpubSession
+import dev.epubflux.engine.jumpToCfi
 
 suspend fun findFirst(session: EpubSession, query: String): EpubPage? {
     var first: EpubSearchHit? = null

@@ -1,8 +1,8 @@
-import dev.composeepub.engine.EpubFont
-import dev.composeepub.engine.EpubReadingRequest
-import dev.composeepub.engine.EpubTextStyle
-import dev.composeepub.engine.desktopEpubFlux
-import dev.composeepub.engine.read
+import dev.epubflux.engine.EpubFont
+import dev.epubflux.engine.EpubReadingRequest
+import dev.epubflux.engine.EpubTextStyle
+import dev.epubflux.engine.desktopEpubFlux
+import dev.epubflux.engine.read
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

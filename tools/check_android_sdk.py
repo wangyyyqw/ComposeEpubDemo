@@ -45,7 +45,7 @@ def check_aar(aar: Path, directory: Path) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path, help="解压后的 SDK 根目录")
-    root = parser.parse_args().sdk / "repository/dev/composeepub"
+    root = parser.parse_args().sdk / "repository/dev/epubflux"
     errors = []
     with TemporaryDirectory() as directory:
         for module in ("epubflux-engine-android", "epub-compose-android"):

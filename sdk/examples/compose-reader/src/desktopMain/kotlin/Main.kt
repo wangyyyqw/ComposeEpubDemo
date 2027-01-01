@@ -1,6 +1,6 @@
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
-import dev.composeepub.engine.desktopEpubFlux
+import dev.epubflux.engine.desktopEpubFlux
 import java.io.File
 import java.util.Properties
 import okio.Path.Companion.toPath

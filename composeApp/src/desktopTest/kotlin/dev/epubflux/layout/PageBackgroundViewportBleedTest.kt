@@ -1,0 +1,92 @@
+package dev.epubflux.layout
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import dev.epubflux.css.prepareChapterStyles
+import dev.epubflux.epub.withEpubBook
+import dev.epubflux.position.progressBookEntries
+import dev.epubflux.ui.drawPaperPage
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Surface
+
+/** `html` 与 `body` 同为整屏底色时，跨页后正文盒背景仍需覆盖整纸并与根背景一致合成。 */
+class PageBackgroundViewportBleedTest {
+    private val measurer = TextMeasurer(createFontFamilyResolver(), cssDensity, LayoutDirection.Ltr)
+
+    @Test
+    fun `半透明正文背景跨页时不越出版心`() {
+        // 两层 #FFD9D9D9 依次叠在白纸上：rgb(255, 218, 218)。
+        val css = "html,body{margin:0;padding:0;width:100%;height:100%;background:#FFD9D9D9}" +
+            "p{margin:0;font-size:18px;line-height:24px}"
+        val body = (0 until 7).joinToString("") { "<p>甲</p>" }
+        val pages = pages(css, body)
+        assertTrue(pages.size >= 2, "正文应溢出到第二页，实际 ${pages.size} 页")
+        for (page in pages) {
+            assertEquals(noBleed, page.backgrounds.first().bleed)
+            pixels(page) { color ->
+                val rootColor = color(2, 2)
+                for (x in listOf(2, 5, 114, 117)) for (y in listOf(2, 10, 25, 120, 145, 157)) {
+                    assertEquals(rootColor, color(x, y), "纸面边距只能显示根背景")
+                }
+                assertEquals(0xFFFFDADA.toInt(), color(80, 25), "正文范围内保留两层合成底色")
+            }
+        }
+        pixels(pages[1]) { color -> assertEquals(color(2, 2), color(80, 120)) }
+    }
+
+    @Test
+    fun `未铺满视口的正文背景保持内容盒范围`() {
+        val css = "html,body{margin:0;padding:0;width:100%;height:100%}" +
+            "html{background:#0000ff}body{background:#ff0000;height:80px}" +
+            "p{margin:0;font-size:18px;line-height:24px}"
+        val body = "<p>甲</p><p>乙</p>"
+        val pages = pages(css, body)
+        assertEquals(1, pages.size)
+        pixels(pages[0]) { color ->
+            assertEquals(Color.Red.toArgb(), color(50, 30), "正文盒内应保留自身的红色背景")
+            assertEquals(Color.Blue.toArgb(), color(5, 30), "纸张边距只保留根背景")
+            assertEquals(Color.Blue.toArgb(), color(50, 120), "超出正文盒高度后只保留根背景")
+        }
+    }
+
+    private fun pages(css: String, body: String): List<ReaderPage> {
+        val entries = progressBookEntries(listOf(body), css)
+        lateinit var result: List<ReaderPage>
+        withEpubBook(entries) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = prepareChapterStyles(chapter, loadResource = book::readResource)
+            result = paginateChapterWithImageMetadata(
+                chapter, styled.root, 100, 120, measurer, trimTextEdges = true,
+                checkCancellation = {}, layoutContract = ChapterLayoutContract.FrozenPublication,
+                paperBounds = Rect(-10f, -20f, 110f, 140f),
+            )
+        }
+        return result
+    }
+
+    private fun pixels(page: ReaderPage, verify: ((Int, Int) -> Int) -> Unit) {
+        Surface.makeRasterN32Premul(120, 160).use { surface ->
+            val paint = prepareReaderPagePaint(page, ReaderPaintPalette(Color.White, Color.Black))
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, surface.canvas.asComposeCanvas(), Size(120f, 160f)) {
+                drawPaperPage(page, 0f, Offset(10f, 20f), paint)
+            }
+            Bitmap().use { pixels ->
+                check(pixels.allocPixels(surface.imageInfo))
+                surface.makeImageSnapshot().use { check(it.readPixels(pixels)) }
+                verify { x, y -> pixels.getColor(x, y) }
+            }
+        }
+    }
+}

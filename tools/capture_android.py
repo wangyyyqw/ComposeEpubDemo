@@ -20,11 +20,11 @@ from compare_layout import read_layout
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
-APP = "dev.composeepub.demo.capture"
+APP = "dev.epubflux.capture"
 RUNNER = APP + ".AndroidLayoutCapture"
 REMOTE = "cache/epub-capture"
 FONTS = tuple(f"SourceHan{family}SC-{weight}.otf" for family in ("Serif", "Sans") for weight in ("Regular", "Bold"))
-TEST_SOURCE = "kotlin/dev/composeepub/demo/capture"
+TEST_SOURCE = "kotlin/dev/epubflux/capture"
 SHARED_SOURCES = ("CaptureJson.kt", "CaptureLayout.kt", "CaptureStyles.kt", "CaptureMargins.kt", "CaptureFontNames.kt")
 MODULE = "composeApp"
 MODULES = ("epubflux-engine", "epub-compose", MODULE)

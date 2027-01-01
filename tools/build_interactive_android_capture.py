@@ -23,9 +23,9 @@ INPUT_NAMES = frozenset(("request.json", "input.epub", *FONTS))
 RESULT_NAMES = frozenset(("request.json", "build-identity.json", "interactive-result.json", "system-start-attempt.json", "layout.json",
                           "installed-formal-apk.json", "installed-formal-base.apk"))
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-APP = "dev.composeepub.demo.interactivecapture"
-RUNNER = "dev.composeepub.demo.capture.interactive.InteractiveLayoutCapture"
-ACTIVITY = "dev.composeepub.demo.capture.interactive.InteractiveCaptureActivity"
+APP = "dev.epubflux.interactivecapture"
+RUNNER = "dev.epubflux.capture.interactive.InteractiveLayoutCapture"
+ACTIVITY = "dev.epubflux.capture.interactive.InteractiveCaptureActivity"
 DECLARATION = "class AndroidLayoutCapture : Instrumentation() {"
 
 
@@ -180,8 +180,8 @@ def wire_manifest(path, package):
     queries = root.find("queries")
     if queries is None:
         queries = ET.SubElement(root, "queries")
-    if not any(item.get(ANDROID + "name") == "dev.composeepub.demo" for item in queries.findall("package")):
-        ET.SubElement(queries, "package", {ANDROID + "name": "dev.composeepub.demo"})
+    if not any(item.get(ANDROID + "name") == "dev.epubflux" for item in queries.findall("package")):
+        ET.SubElement(queries, "package", {ANDROID + "name": "dev.epubflux"})
     app.set(ANDROID + "label", "EPUB 隔离交互采集")
     app.set(ANDROID + "allowBackup", "false")
     for activity in app.findall("activity"):
@@ -233,7 +233,7 @@ def stage_project(capture, project, package):
             bridge.write(path.read_bytes())
     shutil.copy2(Path(__file__), mirror / Path(__file__).name)
     wire_manifest(project / capture.MODULE / "src/androidMain/AndroidManifest.xml", package)
-    suffix = package.removeprefix("dev.composeepub.demo")
+    suffix = package.removeprefix("dev.epubflux")
     with (project / capture.MODULE / "build.gradle.kts").open("a") as build:
         build.write(f'\n// 仅限临时交互采集工程，使用指定独立包名。\nandroid {{ buildTypes.named("debug") {{ applicationIdSuffix = "{suffix}" }} }}\n')
     sources = [*target.glob("*.kt"), *mirror.glob("*.py")]
@@ -356,7 +356,7 @@ def validate_formal_snapshot(directory):
             raise ValueError("正式包 APK 快照缺少独立来源记录")
         return "not-recorded"
     formal = json.loads(record.read_bytes())
-    if formal.get("requestedPackageName") != "dev.composeepub.demo":
+    if formal.get("requestedPackageName") != "dev.epubflux":
         raise ValueError("正式包证据不属于唯一允许读取的固定包")
     if formal.get("status") == "available":
         if not snapshot.is_file() or file_sha(snapshot) != formal.get("baseApkSha256"):

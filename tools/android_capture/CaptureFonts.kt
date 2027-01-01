@@ -1,18 +1,18 @@
-package dev.composeepub.demo.capture
+package dev.epubflux.capture
 
 import android.content.Context
 import android.os.Build
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import dev.composeepub.demo.css.StyledChapter
-import dev.composeepub.demo.epub.EpubFont
-import dev.composeepub.demo.layout.composeFamily
-import dev.composeepub.demo.ui.ApplicationFontAsset
-import dev.composeepub.demo.ui.ApplicationFontSupply
-import dev.composeepub.demo.ui.BookFonts
-import dev.composeepub.demo.ui.FrozenFontRequest
-import dev.composeepub.demo.ui.androidReaderFontPlatform
+import dev.epubflux.css.StyledChapter
+import dev.epubflux.epub.EpubFont
+import dev.epubflux.layout.composeFamily
+import dev.epubflux.ui.ApplicationFontAsset
+import dev.epubflux.ui.ApplicationFontSupply
+import dev.epubflux.ui.BookFonts
+import dev.epubflux.ui.FrozenFontRequest
+import dev.epubflux.ui.androidReaderFontPlatform
 import java.io.File
 
 internal data class CaptureFace(val family: String, val weight: FontWeight, val file: File)

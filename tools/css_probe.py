@@ -18,7 +18,7 @@ from capture_compose import source_digest
 from css_compatibility import ROOT, author_sources, css_declarations, xhtml
 
 
-TEST = "dev.composeepub.demo.css.CssParsingProbeTest"
+TEST = "dev.epubflux.css.CssParsingProbeTest"
 ALIAS_FILE = Path("packages/reader_core/lib/css/property_aliases.dart")
 ALIAS_ENTRY = re.compile(r"^\s*'([a-z0-9-]+)'\s*:\s*'([a-z0-9-]+)'\s*,\s*$", re.MULTILINE)
 CONTROLS = {
@@ -167,7 +167,7 @@ def source_fingerprints():
     engine = ROOT / "epubflux-engine/src"
     tools = ROOT / "tools"
     production = [path for target in ("commonMain", "desktopMain") for path in (engine / target).rglob("*.kt")]
-    probe = [engine / "desktopTest/kotlin/dev/composeepub/demo/css/CssParsingProbeTest.kt",
+    probe = [engine / "desktopTest/kotlin/dev/epubflux/css/CssParsingProbeTest.kt",
              tools / "css_probe.py", tools / "css_compatibility.py"]
     return {"composeSourceSha256": source_digest(production), "probeSourceSha256": source_digest(probe)}
 

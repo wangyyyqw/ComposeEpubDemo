@@ -1,4 +1,4 @@
-import ComposeEpubDemo
+import EpubFlux
 import SwiftUI
 
 @main

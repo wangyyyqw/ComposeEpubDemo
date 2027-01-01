@@ -1,11 +1,11 @@
-package dev.composeepub.demo.capture.interactive
+package dev.epubflux.capture.interactive
 
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import dev.composeepub.demo.capture.AndroidLayoutCapture
+import dev.epubflux.capture.AndroidLayoutCapture
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File

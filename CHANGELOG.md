@@ -5,7 +5,9 @@
 EPUB 排版与渲染引擎更名为 **EpubFlux**，开发快照为 `0.2.0-rc.5-SNAPSHOT`。布局指纹沿用 v225。
 
 - 引擎模块和依赖从 `epub-engine` 改为 `epubflux-engine`，公开类型从 `EpubEngine` 改为 `EpubFlux`。平台工厂改为 `androidEpubFlux`、`desktopEpubFlux` 和 `iosEpubFlux`。
-- **源码及二进制不兼容。** `epub-compose` 保留原名，接收引擎的接口改用新类型。请按[升级说明](docs/快速接入.md#从旧候选版升级)更新引用并重新编译中间库和宿主。
+- 两个库使用 Maven 组 `dev.epubflux`，公开入口位于 `dev.epubflux.engine` 和 `dev.epubflux.compose`。SDK 压缩包名为 `EpubFlux-0.2.0-rc.5.zip`。
+- 示例阅读器的 Android 和 iOS 应用标识改为 `dev.epubflux`，桌面应用与 Xcode 工程名统一为 `EpubFlux`。新版使用独立的 `EpubFlux/library` 目录，不迁移原书库。
+- **源码及二进制不兼容。** `epub-compose` 保留模块名，接收引擎的接口改用新类型。请按[升级说明](docs/快速接入.md#从旧候选版升级)更新引用并重新编译中间库和宿主。
 
 ## 0.2.0-rc.4（GitHub 预发布版）
 

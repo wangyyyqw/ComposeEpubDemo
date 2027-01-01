@@ -142,14 +142,22 @@ class EpubAdaptTest(unittest.TestCase):
             epub_adapt.extract_epub(epub, extracted)
             self.assertTrue((extracted / 'OPS/Text/Chapter 1.xhtml').is_file())
 
+    def test_pull_book_uses_the_new_application_and_library(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ', EPUB_ADAPT_CACHE=tmp):
+            with patch.object(epub_adapt, 'adb', side_effect=['', b'book']) as adb:
+                epub_adapt.pull_book('serial', {'id': 'b'}, Path(tmp))
+                adb.assert_called_with('serial', ['exec-out', 'run-as', 'dev.epubflux', 'cat',
+                                                  'files/EpubFlux/library/b/source.epub'], binary=True, timeout=300)
+                self.assertEqual(b'book', (Path(tmp) / 'book.epub').read_bytes())
+
     def test_image_dimensions_and_foreground_package(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'sample.png'
             epub_adapt.png_write(path, 7, 5, [bytes((1, 2, 3)) * 7 for _ in range(5)])
             self.assertEqual((7, 5), epub_adapt.image_dimensions(path))
-        activity = '  topResumedActivity=ActivityRecord{123 u0 dev.composeepub.demo/.MainActivity t1}'
+        activity = '  topResumedActivity=ActivityRecord{123 u0 dev.epubflux/.MainActivity t1}'
         with patch.object(epub_adapt, 'adb', return_value=activity):
-            self.assertEqual('dev.composeepub.demo', epub_adapt.foreground_package('serial'))
+            self.assertEqual('dev.epubflux', epub_adapt.foreground_package('serial'))
         window = '  mCurrentFocus=Window{1 u0 com.example.reader/com.example.reader.MainActivity}'
         with patch.object(epub_adapt, 'adb', return_value=window):
             self.assertEqual('com.example.reader', epub_adapt.foreground_package('serial'))

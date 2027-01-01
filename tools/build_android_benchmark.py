@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 import subprocess
 from zipfile import ZipFile, ZipInfo
@@ -51,22 +52,26 @@ def extract_revision(project, revision):
     with ZipFile(io.BytesIO(contents)) as archive:
         archive.extractall(project)
     (project / "gradlew").chmod(0o755)
-    return engine
+    return engine, re.search(rb'group = "([^"]+)"', build_script)[1].decode()
 
 
 def prepare(project, revision):
-    engine = extract_revision(project, revision)
-    instrument(project, engine)
+    engine, group = extract_revision(project, revision)
     module = project / "composeApp"
     src = module / "src/androidMain"
+    # 旧提交的应用包与库的 Maven 组不同，按目标提交生成入口和测量代码。
+    package = re.search(r'namespace = "([^"]+)"', (module / "build.gradle.kts").read_text())[1]
+    instrument(project, engine, package)
     probes = list((ROOT / "tools/android_benchmark").glob("*.kt"))
     for path in probes:
-        code = path.read_text()
+        code = path.read_text().replace("package dev.epubflux", f"package {package}")
+        code = code.replace("import dev.epubflux.ui.", f"import {package}.ui.")
+        code = code.replace("import dev.epubflux.", f"import {group}.")
         if engine == "epub-engine":
             code = code.replace("EpubFlux", "EpubEngine")
         (src / "kotlin" / path.name).write_text(code)
     manifest = src / "AndroidManifest.xml"
-    text = manifest.read_text().replace("demo.MainActivity", "demo.BenchmarkActivity")
+    text = manifest.read_text().replace(f"{package}.MainActivity", f"{package}.BenchmarkActivity")
     manifest.write_text(text.replace("@string/app_name", "EPUB 性能采集"))
     assets = src / "assets/benchmark"
     assets.mkdir(parents=True)

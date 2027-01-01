@@ -4,9 +4,9 @@ EpubFlux 为 Android、桌面 JVM 和 iOS arm64 真机及模拟器提供 EPUB �
 
 本候选版仅供本地验收。使用旧版的项目请先阅读[从旧候选版升级](../docs/快速接入.md#从旧候选版升级)或[从首版迁移](../docs/快速接入.md#从首版迁移)。
 
-1. 将整个解压目录放到宿主项目的 `libs/compose-epub-0.2.0-rc.5/`。
-2. 按[仓库配置](../docs/快速接入.md#添加到现有工程)将 `dev.composeepub` 限定到本包的文件仓库，保留 `google()` 和 `mavenCentral()`。
-3. 在 `commonMain.dependencies` 中添加 `implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5")`。如需嵌入现成的阅读界面，改用 `implementation("dev.composeepub:epub-compose:0.2.0-rc.5")`，它会自动引入引擎。
+1. 将整个解压目录放到宿主项目的 `libs/EpubFlux-0.2.0-rc.5/`。
+2. 按[仓库配置](../docs/快速接入.md#添加到现有工程)将 `dev.epubflux` 限定到本包的文件仓库，保留 `google()` 和 `mavenCentral()`。
+3. 在 `commonMain.dependencies` 中添加 `implementation("dev.epubflux:epubflux-engine:0.2.0-rc.5")`。如需嵌入现成的阅读界面，改用 `implementation("dev.epubflux:epub-compose:0.2.0-rc.5")`，它会自动引入引擎。
 
 [快速接入](../docs/快速接入.md)介绍引擎接入和示例运行方式。[API 使用指南](../docs/API使用指南.md)介绍目录、搜索、位置恢复、自绘、字体与图片。[多看扩展兼容性](../docs/多看扩展兼容性.md)列出已适配的写法和限制。
 

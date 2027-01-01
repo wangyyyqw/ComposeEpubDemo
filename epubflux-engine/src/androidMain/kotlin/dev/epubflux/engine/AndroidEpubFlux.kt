@@ -1,0 +1,21 @@
+package dev.epubflux.engine
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
+import dev.epubflux.ui.androidReaderFontPlatform
+import dev.epubflux.ui.decodeReaderImageAtWidth
+import dev.epubflux.ui.planReaderImageDecode
+import okio.Path
+import okio.Path.Companion.toPath
+
+/** 只保留应用上下文。默认将图片缓存放在应用缓存目录。 */
+fun androidEpubFlux(
+    context: Context,
+    imageCache: Path = context.cacheDir.absolutePath.toPath() / "epub-images",
+): EpubFlux = EpubFlux(
+    androidReaderFontPlatform(context.applicationContext), imageCache,
+    decodeImage = { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() },
+    sampleImage = ::decodeReaderImageAtWidth,
+    planImageDecode = ::planReaderImageDecode,
+)

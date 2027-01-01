@@ -1,6 +1,6 @@
 @file:OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 
-package dev.composeepub.demo.capture
+package dev.epubflux.capture
 
 import android.annotation.TargetApi
 import android.content.Context

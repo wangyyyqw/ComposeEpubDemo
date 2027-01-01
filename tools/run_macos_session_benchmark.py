@@ -12,7 +12,7 @@ import statistics
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = "dev.composeepub.demo.performance.MacosSessionBenchmarkTest"
+TEST = "dev.epubflux.performance.MacosSessionBenchmarkTest"
 
 
 def source_identity():

@@ -35,9 +35,10 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = 'dev.composeepub.demo'
-INDEX = 'files/library/index.xml'
-PREFS = 'files/library/reader-preferences.xml'
+APP = 'dev.epubflux'
+LIBRARY = 'files/EpubFlux/library'
+INDEX = f'{LIBRARY}/index.xml'
+PREFS = f'{LIBRARY}/reader-preferences.xml'
 
 
 def adb(serial, args, binary=False, timeout=120):
@@ -463,10 +464,11 @@ def find_node():
 
 def pull_book(serial, book, out):
     """拉取 source.epub；远端大小与 mtime 未变时复用本地缓存，避免反复经 adb 传大文件。"""
+    source = f"{LIBRARY}/{book['id']}/source.epub"
     cache_root = Path(os.environ.get('EPUB_ADAPT_CACHE', str(Path.home() / '.cache' / 'epub-adapt'))) / 'books'
     cache_root.mkdir(parents=True, exist_ok=True)
     try:
-        remote = adb(serial, ['shell', "run-as %s stat -c '%%s %%y' files/library/%s/source.epub" % (APP, book['id'])])
+        remote = adb(serial, ['shell', f"run-as {APP} stat -c '%s %y' {source}"])
     except RuntimeError:
         remote = ''
     size_text = remote.strip().split(' ', 1)[0] if remote.strip() else ''
@@ -476,14 +478,14 @@ def pull_book(serial, book, out):
         if cached.is_file() and cached.stat().st_size == int(size_text):
             shutil.copyfile(cached, out / 'book.epub')
             return True
-        data = adb(serial, ['exec-out', 'run-as', APP, 'cat', 'files/library/%s/source.epub' % book['id']],
+        data = adb(serial, ['exec-out', 'run-as', APP, 'cat', source],
                    binary=True, timeout=300)
         temp = cache_root / (key + '.tmp')
         temp.write_bytes(data)
         os.replace(temp, cached)
         shutil.copyfile(cached, out / 'book.epub')
         return False
-    data = adb(serial, ['exec-out', 'run-as', APP, 'cat', 'files/library/%s/source.epub' % book['id']],
+    data = adb(serial, ['exec-out', 'run-as', APP, 'cat', source],
                binary=True, timeout=300)
     (out / 'book.epub').write_bytes(data)
     return False
@@ -723,7 +725,7 @@ def probe(args):
         engine_path.unlink()
     fonts_dir = getattr(args, 'fonts_dir', None) or os.environ.get('EPUB_READER_FONTS_DIR')
     command = [str(gradlew), ':composeApp:desktopTest', '--offline', '--rerun',
-               '--tests', 'dev.composeepub.demo.layout.EpubAdaptProbeTest']
+               '--tests', 'dev.epubflux.layout.EpubAdaptProbeTest']
     if fonts_dir:
         command.append('-PreaderFontsDir=%s' % fonts_dir)
     print('运行引擎探针（当前章分页与绘制顺序）…')

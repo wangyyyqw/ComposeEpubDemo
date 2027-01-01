@@ -1,5 +1,5 @@
 import androidx.compose.ui.graphics.ImageBitmap
-import dev.composeepub.engine.desktopEpubFlux
+import dev.epubflux.engine.desktopEpubFlux
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files

@@ -1,4 +1,4 @@
-package dev.composeepub.demo.capture
+package dev.epubflux.capture
 
 import android.os.Build
 import androidx.compose.ui.text.AnnotatedString
@@ -9,18 +9,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
-import dev.composeepub.demo.css.styleChapter
-import dev.composeepub.demo.epub.EpubChapter
-import dev.composeepub.demo.epub.EpubElement
-import dev.composeepub.demo.epub.EpubNode
-import dev.composeepub.demo.epub.EpubStyleSheet
-import dev.composeepub.demo.epub.EpubText
-import dev.composeepub.demo.layout.NaturalFontExtents
-import dev.composeepub.demo.layout.ReaderLine
-import dev.composeepub.demo.layout.ReaderPage
-import dev.composeepub.demo.layout.paginateChapter
-import dev.composeepub.demo.layout.platformNaturalFontExtents
-import dev.composeepub.demo.layout.uniformNaturalFontStyle
+import dev.epubflux.css.styleChapter
+import dev.epubflux.epub.EpubChapter
+import dev.epubflux.epub.EpubElement
+import dev.epubflux.epub.EpubNode
+import dev.epubflux.epub.EpubStyleSheet
+import dev.epubflux.epub.EpubText
+import dev.epubflux.layout.NaturalFontExtents
+import dev.epubflux.layout.ReaderLine
+import dev.epubflux.layout.ReaderPage
+import dev.epubflux.layout.paginateChapter
+import dev.epubflux.layout.platformNaturalFontExtents
+import dev.epubflux.layout.uniformNaturalFontStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 

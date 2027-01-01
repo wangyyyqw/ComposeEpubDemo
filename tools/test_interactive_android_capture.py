@@ -191,13 +191,13 @@ class RunnerAndIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             manifest = Path(temporary) / "AndroidManifest.xml"
             manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-<application><activity android:name="dev.composeepub.demo.MainActivity" android:exported="true">
+<application><activity android:name="dev.epubflux.MainActivity" android:exported="true">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
-</activity></application><instrumentation android:name="old.Runner" android:targetPackage="dev.composeepub.demo.capture"/></manifest>''')
+</activity></application><instrumentation android:name="old.Runner" android:targetPackage="dev.epubflux.capture"/></manifest>''')
             package = capture.APP
             capture.wire_manifest(manifest, package)
             root = ET.parse(manifest).getroot()
-            self.assertEqual(root.find("queries/package").get(capture.ANDROID + "name"), "dev.composeepub.demo")
+            self.assertEqual(root.find("queries/package").get(capture.ANDROID + "name"), "dev.epubflux")
             runner = root.findall("instrumentation")
             self.assertEqual(len(runner), 1)
             self.assertEqual(runner[0].get(capture.ANDROID + "name"), capture.RUNNER)
@@ -230,7 +230,7 @@ class FormalPackageEvidenceTests(unittest.TestCase):
             root = Path(temporary)
             self.assertEqual(capture.validate_formal_snapshot(root), "not-recorded")
             for status in ("unsupported", "error"):
-                (root / "installed-formal-apk.json").write_bytes(capture.json_bytes(dict(requestedPackageName="dev.composeepub.demo", status=status)))
+                (root / "installed-formal-apk.json").write_bytes(capture.json_bytes(dict(requestedPackageName="dev.epubflux", status=status)))
                 self.assertEqual(capture.validate_formal_snapshot(root), status)
 
     def test_formal_snapshot_requires_actual_bytes_and_certificate(self):
@@ -238,7 +238,7 @@ class FormalPackageEvidenceTests(unittest.TestCase):
             root = Path(temporary)
             snapshot = root / "installed-formal-base.apk"
             snapshot.write_bytes(b"actual-installed-formal-apk-bytes")
-            record = dict(requestedPackageName="dev.composeepub.demo", status="available",
+            record = dict(requestedPackageName="dev.epubflux", status="available",
                           baseApkSha256=capture.file_sha(snapshot), signingCertificateSha256=["c" * 64])
             (root / "installed-formal-apk.json").write_bytes(capture.json_bytes(record))
             self.assertEqual(capture.validate_formal_snapshot(root), "available")

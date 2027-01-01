@@ -1,8 +1,8 @@
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import dev.composeepub.compose.EpubReader
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubReadingRequest
+import dev.epubflux.compose.EpubReader
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubReadingRequest
 import okio.Path
 
 @Composable

@@ -160,7 +160,7 @@ class DesktopCaptureSourcesTest(unittest.TestCase):
             root = Path(directory).resolve()
             desktop = root / "epubflux-engine/src/desktopMain/kotlin/DesktopBookFonts.kt"
             common = root / "epub-compose/src/commonMain/kotlin/ReaderPaper.kt"
-            capture = root / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture/Capture.kt"
+            capture = root / "composeApp/src/desktopTest/kotlin/dev/epubflux/capture/Capture.kt"
             script = root / "tools/capture_compose.py"
             for path in (desktop, common, capture, script,
                          *(root / "tools" / name for name in ("capture_presets.py", "capture_validation.py", "compare_layout.py"))):

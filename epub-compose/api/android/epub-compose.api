@@ -1,4 +1,4 @@
-public final class dev/composeepub/compose/EpubPageTurnController {
+public final class dev/epubflux/compose/EpubPageTurnController {
 	public static final field $stable I
 	public final fun dragBy (F)V
 	public final fun endDrag (Z)V
@@ -12,18 +12,18 @@ public final class dev/composeepub/compose/EpubPageTurnController {
 	public final fun startDrag ()V
 }
 
-public final class dev/composeepub/compose/EpubPageTurnControllerKt {
-	public static final fun EpubReader (Ldev/composeepub/compose/EpubPageTurnController;Landroidx/compose/ui/Modifier;Ldev/composeepub/compose/EpubReaderOptions;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
-	public static final fun rememberEpubPageTurn (Ldev/composeepub/compose/EpubReaderState;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/compose/EpubPageTurnController;
+public final class dev/epubflux/compose/EpubPageTurnControllerKt {
+	public static final fun EpubReader (Ldev/epubflux/compose/EpubPageTurnController;Landroidx/compose/ui/Modifier;Ldev/epubflux/compose/EpubReaderOptions;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+	public static final fun rememberEpubPageTurn (Ldev/epubflux/compose/EpubReaderState;Landroidx/compose/runtime/Composer;I)Ldev/epubflux/compose/EpubPageTurnController;
 }
 
-public final class dev/composeepub/compose/EpubReaderKt {
-	public static final fun EpubReader (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/foundation/layout/WindowInsets;Landroidx/compose/ui/Modifier;Ldev/composeepub/demo/ui/ReaderPreferences;Ldev/composeepub/demo/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
-	public static final fun EpubReader (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/ui/Modifier;Ldev/composeepub/demo/ui/ReaderPreferences;Ldev/composeepub/demo/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
-	public static final fun rememberReaderPageTurn (Ldev/composeepub/demo/ui/ReaderSession;Landroidx/compose/runtime/Composer;I)Ldev/composeepub/demo/ui/PageTurn;
+public final class dev/epubflux/compose/EpubReaderKt {
+	public static final fun EpubReader (Ldev/epubflux/ui/ReaderSession;Landroidx/compose/foundation/layout/WindowInsets;Landroidx/compose/ui/Modifier;Ldev/epubflux/ui/ReaderPreferences;Ldev/epubflux/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
+	public static final fun EpubReader (Ldev/epubflux/ui/ReaderSession;Landroidx/compose/ui/Modifier;Ldev/epubflux/ui/ReaderPreferences;Ldev/epubflux/ui/PageTurn;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+	public static final fun rememberReaderPageTurn (Ldev/epubflux/ui/ReaderSession;Landroidx/compose/runtime/Composer;I)Ldev/epubflux/ui/PageTurn;
 }
 
-public final class dev/composeepub/compose/EpubReaderOptions {
+public final class dev/epubflux/compose/EpubReaderOptions {
 	public static final field $stable I
 	public fun <init> ()V
 	public fun <init> (FFFZ)V
@@ -34,118 +34,118 @@ public final class dev/composeepub/compose/EpubReaderOptions {
 	public final fun getParagraphSpacing ()F
 }
 
-public final class dev/composeepub/compose/EpubReaderState {
+public final class dev/epubflux/compose/EpubReaderState {
 	public static final field $stable I
-	public final fun getBook ()Ldev/composeepub/engine/EpubReadingSession;
+	public final fun getBook ()Ldev/epubflux/engine/EpubReadingSession;
 }
 
-public final class dev/composeepub/compose/EpubReaderStateKt {
-	public static final fun EpubReader (Ldev/composeepub/compose/EpubReaderState;Landroidx/compose/ui/Modifier;Ldev/composeepub/compose/EpubReaderOptions;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
-	public static final fun rememberEpubReaderState (Ldev/composeepub/engine/EpubFlux;Ldev/composeepub/engine/EpubReadingRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
-	public static final fun rememberEpubReaderStateWithLocation (Ldev/composeepub/engine/EpubFlux;Ldev/composeepub/engine/EpubResumeRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
+public final class dev/epubflux/compose/EpubReaderStateKt {
+	public static final fun EpubReader (Ldev/epubflux/compose/EpubReaderState;Landroidx/compose/ui/Modifier;Ldev/epubflux/compose/EpubReaderOptions;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+	public static final fun rememberEpubReaderState (Ldev/epubflux/engine/EpubFlux;Ldev/epubflux/engine/EpubReadingRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
+	public static final fun rememberEpubReaderStateWithLocation (Ldev/epubflux/engine/EpubFlux;Ldev/epubflux/engine/EpubResumeRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
 }
 
-public final class dev/composeepub/compose/EpubReadingKt {
-	public static final fun EpubReader (Ldev/composeepub/engine/EpubFlux;Ldev/composeepub/engine/EpubReadingRequest;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V
+public final class dev/epubflux/compose/EpubReadingKt {
+	public static final fun EpubReader (Ldev/epubflux/engine/EpubFlux;Ldev/epubflux/engine/EpubReadingRequest;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V
 }
 
-public final class dev/composeepub/compose/RememberEpubSessionKt {
-	public static final fun rememberEpubSession (Ldev/composeepub/engine/EpubFlux;Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
+public final class dev/epubflux/compose/RememberEpubSessionKt {
+	public static final fun rememberEpubSession (Ldev/epubflux/engine/EpubFlux;Lokio/Path;Ldev/epubflux/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
 }
 
-public final class dev/composeepub/demo/ui/ComposableSingletons$ReaderFootnotePopupKt {
-	public static final field INSTANCE Ldev/composeepub/demo/ui/ComposableSingletons$ReaderFootnotePopupKt;
+public final class dev/epubflux/ui/ComposableSingletons$ReaderFootnotePopupKt {
+	public static final field INSTANCE Ldev/epubflux/ui/ComposableSingletons$ReaderFootnotePopupKt;
 	public fun <init> ()V
-	public final fun getLambda$-986040987$epub_compose_release ()Lkotlin/jvm/functions/Function3;
+	public final fun getLambda$697975307$epub_compose_release ()Lkotlin/jvm/functions/Function3;
 }
 
-public final class dev/composeepub/demo/ui/PageTurn {
+public final class dev/epubflux/ui/PageTurn {
 	public static final field $stable I
-	public fun <init> (Ldev/composeepub/demo/ui/ReaderSession;Lkotlinx/coroutines/CoroutineScope;)V
+	public fun <init> (Ldev/epubflux/ui/ReaderSession;Lkotlinx/coroutines/CoroutineScope;)V
 	public final fun dragBy (F)V
 	public final fun endDrag (Z)V
 	public final fun getError ()Z
 	public final fun getOffset ()F
-	public final fun getTarget ()Ldev/composeepub/demo/ui/PageTarget;
+	public final fun getTarget ()Ldev/epubflux/ui/PageTarget;
 	public final fun getWaiting ()Z
 	public final fun navigate (I)Z
 	public final fun reset ()V
 	public final fun startDrag ()V
 }
 
-public final class dev/composeepub/demo/ui/ReaderAppearance {
+public final class dev/epubflux/ui/ReaderAppearance {
 	public static final field $stable I
 	public fun <init> ()V
-	public fun <init> (Ldev/composeepub/demo/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
-	public synthetic fun <init> (Ldev/composeepub/demo/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Ldev/composeepub/demo/ui/ReaderColorMode;
+	public fun <init> (Ldev/epubflux/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ldev/epubflux/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/epubflux/ui/ReaderColorMode;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Ljava/util/List;
-	public final fun copy (Ldev/composeepub/demo/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/composeepub/demo/ui/ReaderAppearance;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/ReaderAppearance;Ldev/composeepub/demo/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderAppearance;
-	public final fun deleteCustom (Ljava/lang/String;Z)Ldev/composeepub/demo/ui/ReaderAppearance;
+	public final fun copy (Ldev/epubflux/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/epubflux/ui/ReaderAppearance;
+	public static synthetic fun copy$default (Ldev/epubflux/ui/ReaderAppearance;Ldev/epubflux/ui/ReaderColorMode;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/epubflux/ui/ReaderAppearance;
+	public final fun deleteCustom (Ljava/lang/String;Z)Ldev/epubflux/ui/ReaderAppearance;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun find (Ljava/lang/String;)Ldev/composeepub/demo/ui/ReaderColorTheme;
+	public final fun find (Ljava/lang/String;)Ldev/epubflux/ui/ReaderColorTheme;
 	public final fun getCustomThemes ()Ljava/util/List;
 	public final fun getDayThemeId ()Ljava/lang/String;
-	public final fun getMode ()Ldev/composeepub/demo/ui/ReaderColorMode;
+	public final fun getMode ()Ldev/epubflux/ui/ReaderColorMode;
 	public final fun getNightThemeId ()Ljava/lang/String;
 	public final fun getThemeId ()Ljava/lang/String;
 	public fun hashCode ()I
-	public final fun resolve (Z)Ldev/composeepub/demo/ui/ReaderColorTheme;
-	public final fun saveCustom (Ldev/composeepub/demo/ui/ReaderColorTheme;Z)Ldev/composeepub/demo/ui/ReaderAppearance;
-	public final fun select (Ljava/lang/String;Z)Ldev/composeepub/demo/ui/ReaderAppearance;
+	public final fun resolve (Z)Ldev/epubflux/ui/ReaderColorTheme;
+	public final fun saveCustom (Ldev/epubflux/ui/ReaderColorTheme;Z)Ldev/epubflux/ui/ReaderAppearance;
+	public final fun select (Ljava/lang/String;Z)Ldev/epubflux/ui/ReaderAppearance;
 	public fun toString ()Ljava/lang/String;
-	public final fun toggleNight (Z)Ldev/composeepub/demo/ui/ReaderAppearance;
+	public final fun toggleNight (Z)Ldev/epubflux/ui/ReaderAppearance;
 }
 
-public final class dev/composeepub/demo/ui/ReaderAppearanceKt {
+public final class dev/epubflux/ui/ReaderAppearanceKt {
 	public static final fun newReaderThemeId ()Ljava/lang/String;
-	public static final fun readerPalette (Ldev/composeepub/demo/ui/ReaderPreferences;Z)Ldev/composeepub/demo/layout/ReaderPaintPalette;
+	public static final fun readerPalette (Ldev/epubflux/ui/ReaderPreferences;Z)Ldev/epubflux/layout/ReaderPaintPalette;
 }
 
-public final class dev/composeepub/demo/ui/ReaderColorMode : java/lang/Enum {
-	public static final field Dark Ldev/composeepub/demo/ui/ReaderColorMode;
-	public static final field Light Ldev/composeepub/demo/ui/ReaderColorMode;
-	public static final field System Ldev/composeepub/demo/ui/ReaderColorMode;
+public final class dev/epubflux/ui/ReaderColorMode : java/lang/Enum {
+	public static final field Dark Ldev/epubflux/ui/ReaderColorMode;
+	public static final field Light Ldev/epubflux/ui/ReaderColorMode;
+	public static final field System Ldev/epubflux/ui/ReaderColorMode;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/demo/ui/ReaderColorMode;
-	public static fun values ()[Ldev/composeepub/demo/ui/ReaderColorMode;
+	public static fun valueOf (Ljava/lang/String;)Ldev/epubflux/ui/ReaderColorMode;
+	public static fun values ()[Ldev/epubflux/ui/ReaderColorMode;
 }
 
-public final class dev/composeepub/demo/ui/ReaderColorTheme {
+public final class dev/epubflux/ui/ReaderColorTheme {
 	public static final field $stable I
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3-pVg5ArA ()I
 	public final fun component4-pVg5ArA ()I
-	public final fun copy-uqS13hg (Ljava/lang/String;Ljava/lang/String;II)Ldev/composeepub/demo/ui/ReaderColorTheme;
-	public static synthetic fun copy-uqS13hg$default (Ldev/composeepub/demo/ui/ReaderColorTheme;Ljava/lang/String;Ljava/lang/String;IIILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderColorTheme;
+	public final fun copy-uqS13hg (Ljava/lang/String;Ljava/lang/String;II)Ldev/epubflux/ui/ReaderColorTheme;
+	public static synthetic fun copy-uqS13hg$default (Ldev/epubflux/ui/ReaderColorTheme;Ljava/lang/String;Ljava/lang/String;IIILjava/lang/Object;)Ldev/epubflux/ui/ReaderColorTheme;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBackground-pVg5ArA ()I
 	public final fun getId ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
-	public final fun getPalette ()Ldev/composeepub/demo/layout/ReaderPaintPalette;
+	public final fun getPalette ()Ldev/epubflux/layout/ReaderPaintPalette;
 	public final fun getText-pVg5ArA ()I
 	public fun hashCode ()I
 	public final fun isDark ()Z
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class dev/composeepub/demo/ui/ReaderColorThemes {
+public final class dev/epubflux/ui/ReaderColorThemes {
 	public static final field $stable I
-	public static final field INSTANCE Ldev/composeepub/demo/ui/ReaderColorThemes;
+	public static final field INSTANCE Ldev/epubflux/ui/ReaderColorThemes;
 	public final fun getAll ()Ljava/util/List;
 	public final fun getDay ()Ljava/util/List;
 	public final fun getNight ()Ljava/util/List;
 }
 
-public final class dev/composeepub/demo/ui/ReaderContentMargins {
+public final class dev/epubflux/ui/ReaderContentMargins {
 	public static final field $stable I
-	public static final field Companion Ldev/composeepub/demo/ui/ReaderContentMargins$Companion;
+	public static final field Companion Ldev/epubflux/ui/ReaderContentMargins$Companion;
 	public fun <init> ()V
 	public fun <init> (FFFF)V
 	public synthetic fun <init> (FFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -153,8 +153,8 @@ public final class dev/composeepub/demo/ui/ReaderContentMargins {
 	public final fun component2 ()F
 	public final fun component3 ()F
 	public final fun component4 ()F
-	public final fun copy (FFFF)Ldev/composeepub/demo/ui/ReaderContentMargins;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/ReaderContentMargins;FFFFILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderContentMargins;
+	public final fun copy (FFFF)Ldev/epubflux/ui/ReaderContentMargins;
+	public static synthetic fun copy$default (Ldev/epubflux/ui/ReaderContentMargins;FFFFILjava/lang/Object;)Ldev/epubflux/ui/ReaderContentMargins;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBottom ()F
 	public final fun getLeft ()F
@@ -164,56 +164,56 @@ public final class dev/composeepub/demo/ui/ReaderContentMargins {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class dev/composeepub/demo/ui/ReaderContentMargins$Companion {
+public final class dev/epubflux/ui/ReaderContentMargins$Companion {
 	public final fun getHorizontalRange ()Lkotlin/ranges/ClosedFloatingPointRange;
 	public final fun getVerticalRange ()Lkotlin/ranges/ClosedFloatingPointRange;
 }
 
-public final class dev/composeepub/demo/ui/ReaderCornerInfo {
+public final class dev/epubflux/ui/ReaderCornerInfo {
 	public static final field $stable I
 	public fun <init> ()V
-	public fun <init> (Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;)V
-	public synthetic fun <init> (Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Ldev/composeepub/demo/ui/ReaderCornerContent;
-	public final fun component2 ()Ldev/composeepub/demo/ui/ReaderCornerContent;
-	public final fun component3 ()Ldev/composeepub/demo/ui/ReaderCornerContent;
-	public final fun component4 ()Ldev/composeepub/demo/ui/ReaderCornerContent;
-	public final fun contentAt (Ldev/composeepub/demo/ui/ReaderCornerSlot;)Ldev/composeepub/demo/ui/ReaderCornerContent;
-	public final fun copy (Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;)Ldev/composeepub/demo/ui/ReaderCornerInfo;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/ReaderCornerInfo;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;Ldev/composeepub/demo/ui/ReaderCornerContent;ILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderCornerInfo;
+	public fun <init> (Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;)V
+	public synthetic fun <init> (Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/epubflux/ui/ReaderCornerContent;
+	public final fun component2 ()Ldev/epubflux/ui/ReaderCornerContent;
+	public final fun component3 ()Ldev/epubflux/ui/ReaderCornerContent;
+	public final fun component4 ()Ldev/epubflux/ui/ReaderCornerContent;
+	public final fun contentAt (Ldev/epubflux/ui/ReaderCornerSlot;)Ldev/epubflux/ui/ReaderCornerContent;
+	public final fun copy (Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;)Ldev/epubflux/ui/ReaderCornerInfo;
+	public static synthetic fun copy$default (Ldev/epubflux/ui/ReaderCornerInfo;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;Ldev/epubflux/ui/ReaderCornerContent;ILjava/lang/Object;)Ldev/epubflux/ui/ReaderCornerInfo;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getBottomLeft ()Ldev/composeepub/demo/ui/ReaderCornerContent;
-	public final fun getBottomRight ()Ldev/composeepub/demo/ui/ReaderCornerContent;
+	public final fun getBottomLeft ()Ldev/epubflux/ui/ReaderCornerContent;
+	public final fun getBottomRight ()Ldev/epubflux/ui/ReaderCornerContent;
 	public final fun getHasFooter ()Z
 	public final fun getHasHeader ()Z
-	public final fun getTopLeft ()Ldev/composeepub/demo/ui/ReaderCornerContent;
-	public final fun getTopRight ()Ldev/composeepub/demo/ui/ReaderCornerContent;
+	public final fun getTopLeft ()Ldev/epubflux/ui/ReaderCornerContent;
+	public final fun getTopRight ()Ldev/epubflux/ui/ReaderCornerContent;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-	public final fun withContent (Ldev/composeepub/demo/ui/ReaderCornerSlot;Ldev/composeepub/demo/ui/ReaderCornerContent;)Ldev/composeepub/demo/ui/ReaderCornerInfo;
+	public final fun withContent (Ldev/epubflux/ui/ReaderCornerSlot;Ldev/epubflux/ui/ReaderCornerContent;)Ldev/epubflux/ui/ReaderCornerInfo;
 }
 
-public final class dev/composeepub/demo/ui/ReaderCornerSlot : java/lang/Enum {
-	public static final field BottomLeft Ldev/composeepub/demo/ui/ReaderCornerSlot;
-	public static final field BottomRight Ldev/composeepub/demo/ui/ReaderCornerSlot;
-	public static final field TopLeft Ldev/composeepub/demo/ui/ReaderCornerSlot;
-	public static final field TopRight Ldev/composeepub/demo/ui/ReaderCornerSlot;
+public final class dev/epubflux/ui/ReaderCornerSlot : java/lang/Enum {
+	public static final field BottomLeft Ldev/epubflux/ui/ReaderCornerSlot;
+	public static final field BottomRight Ldev/epubflux/ui/ReaderCornerSlot;
+	public static final field TopLeft Ldev/epubflux/ui/ReaderCornerSlot;
+	public static final field TopRight Ldev/epubflux/ui/ReaderCornerSlot;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getLabel ()Ljava/lang/String;
 	public final fun getXmlAttribute ()Ljava/lang/String;
-	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/demo/ui/ReaderCornerSlot;
-	public static fun values ()[Ldev/composeepub/demo/ui/ReaderCornerSlot;
+	public static fun valueOf (Ljava/lang/String;)Ldev/epubflux/ui/ReaderCornerSlot;
+	public static fun values ()[Ldev/epubflux/ui/ReaderCornerSlot;
 }
 
-public final class dev/composeepub/demo/ui/ReaderDeviceControls_androidKt {
+public final class dev/epubflux/ui/ReaderDeviceControls_androidKt {
 	public static final fun ReaderSystemBars (ZZLandroidx/compose/runtime/Composer;I)V
 	public static final fun getSupportsReaderDeviceControls ()Z
 	public static final fun readerStableInsets (Landroidx/compose/runtime/Composer;I)Landroidx/compose/foundation/layout/WindowInsets;
 }
 
-public final class dev/composeepub/demo/ui/ReaderMenuIcons {
+public final class dev/epubflux/ui/ReaderMenuIcons {
 	public static final field $stable I
-	public static final field INSTANCE Ldev/composeepub/demo/ui/ReaderMenuIcons;
+	public static final field INSTANCE Ldev/epubflux/ui/ReaderMenuIcons;
 	public final fun getBack ()Landroidx/compose/ui/graphics/vector/ImageVector;
 	public final fun getBookmark ()Landroidx/compose/ui/graphics/vector/ImageVector;
 	public final fun getBookmarkAdded ()Landroidx/compose/ui/graphics/vector/ImageVector;
@@ -229,124 +229,124 @@ public final class dev/composeepub/demo/ui/ReaderMenuIcons {
 	public final fun getTypography ()Landroidx/compose/ui/graphics/vector/ImageVector;
 }
 
-public final class dev/composeepub/demo/ui/ReaderNoticeKt {
+public final class dev/epubflux/ui/ReaderNoticeKt {
 	public static final fun ReaderNotice (Ljava/lang/String;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 }
 
-public final class dev/composeepub/demo/ui/ReaderPaperKt {
+public final class dev/epubflux/ui/ReaderPaperKt {
 	public static final fun consumeReaderTouches (Landroidx/compose/ui/Modifier;)Landroidx/compose/ui/Modifier;
 }
 
-public final class dev/composeepub/demo/ui/ReaderPaperStatusKt {
+public final class dev/epubflux/ui/ReaderPaperStatusKt {
 	public static final fun isValidReadingPercent (Ljava/lang/Double;)Z
 	public static final fun readerProgressLabel (Ljava/lang/Double;)Ljava/lang/String;
 }
 
-public final class dev/composeepub/demo/ui/ReaderPreferences {
+public final class dev/epubflux/ui/ReaderPreferences {
 	public static final field $stable I
-	public static final field Companion Ldev/composeepub/demo/ui/ReaderPreferences$Companion;
+	public static final field Companion Ldev/epubflux/ui/ReaderPreferences$Companion;
 	public static final field DefaultParagraphSpacing F
 	public fun <init> ()V
-	public fun <init> (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;Z)V
-	public synthetic fun <init> (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (FFLdev/epubflux/ui/ReaderContentMargins;FLdev/epubflux/ui/ReaderAppearance;ZLdev/epubflux/ui/ReaderTapZones;ZZLdev/epubflux/ui/ReaderCornerInfo;ZLdev/epubflux/ui/ReadingLayoutMode;Z)V
+	public synthetic fun <init> (FFLdev/epubflux/ui/ReaderContentMargins;FLdev/epubflux/ui/ReaderAppearance;ZLdev/epubflux/ui/ReaderTapZones;ZZLdev/epubflux/ui/ReaderCornerInfo;ZLdev/epubflux/ui/ReadingLayoutMode;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()F
-	public final fun component10 ()Ldev/composeepub/demo/ui/ReaderCornerInfo;
+	public final fun component10 ()Ldev/epubflux/ui/ReaderCornerInfo;
 	public final fun component11 ()Z
-	public final fun component12 ()Ldev/composeepub/demo/ui/ReadingLayoutMode;
+	public final fun component12 ()Ldev/epubflux/ui/ReadingLayoutMode;
 	public final fun component13 ()Z
 	public final fun component2 ()F
-	public final fun component3 ()Ldev/composeepub/demo/ui/ReaderContentMargins;
+	public final fun component3 ()Ldev/epubflux/ui/ReaderContentMargins;
 	public final fun component4 ()F
-	public final fun component5 ()Ldev/composeepub/demo/ui/ReaderAppearance;
+	public final fun component5 ()Ldev/epubflux/ui/ReaderAppearance;
 	public final fun component6 ()Z
-	public final fun component7 ()Ldev/composeepub/demo/ui/ReaderTapZones;
+	public final fun component7 ()Ldev/epubflux/ui/ReaderTapZones;
 	public final fun component8 ()Z
 	public final fun component9 ()Z
-	public final fun copy (FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;Z)Ldev/composeepub/demo/ui/ReaderPreferences;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/ReaderPreferences;FFLdev/composeepub/demo/ui/ReaderContentMargins;FLdev/composeepub/demo/ui/ReaderAppearance;ZLdev/composeepub/demo/ui/ReaderTapZones;ZZLdev/composeepub/demo/ui/ReaderCornerInfo;ZLdev/composeepub/demo/ui/ReadingLayoutMode;ZILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderPreferences;
+	public final fun copy (FFLdev/epubflux/ui/ReaderContentMargins;FLdev/epubflux/ui/ReaderAppearance;ZLdev/epubflux/ui/ReaderTapZones;ZZLdev/epubflux/ui/ReaderCornerInfo;ZLdev/epubflux/ui/ReadingLayoutMode;Z)Ldev/epubflux/ui/ReaderPreferences;
+	public static synthetic fun copy$default (Ldev/epubflux/ui/ReaderPreferences;FFLdev/epubflux/ui/ReaderContentMargins;FLdev/epubflux/ui/ReaderAppearance;ZLdev/epubflux/ui/ReaderTapZones;ZZLdev/epubflux/ui/ReaderCornerInfo;ZLdev/epubflux/ui/ReadingLayoutMode;ZILjava/lang/Object;)Ldev/epubflux/ui/ReaderPreferences;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAppearance ()Ldev/composeepub/demo/ui/ReaderAppearance;
-	public final fun getCornerInfo ()Ldev/composeepub/demo/ui/ReaderCornerInfo;
+	public final fun getAppearance ()Ldev/epubflux/ui/ReaderAppearance;
+	public final fun getCornerInfo ()Ldev/epubflux/ui/ReaderCornerInfo;
 	public final fun getFontSizePx ()F
 	public final fun getFullScreenTapNext ()Z
 	public final fun getInkMode ()Z
 	public final fun getKeepScreenOn ()Z
 	public final fun getLineHeightMultiplier ()F
-	public final fun getMargins ()Ldev/composeepub/demo/ui/ReaderContentMargins;
+	public final fun getMargins ()Ldev/epubflux/ui/ReaderContentMargins;
 	public final fun getParagraphSpacingPx ()F
-	public final fun getReadingLayoutMode ()Ldev/composeepub/demo/ui/ReadingLayoutMode;
+	public final fun getReadingLayoutMode ()Ldev/epubflux/ui/ReadingLayoutMode;
 	public final fun getShowDeviceStatus ()Z
-	public final fun getTapZones ()Ldev/composeepub/demo/ui/ReaderTapZones;
+	public final fun getTapZones ()Ldev/epubflux/ui/ReaderTapZones;
 	public final fun getVolumeKeyPaging ()Z
 	public fun hashCode ()I
 	public final fun isFullScreenTapNext ()Z
-	public final fun resetAllSettings ()Ldev/composeepub/demo/ui/ReaderPreferences;
-	public final fun resetTypography ()Ldev/composeepub/demo/ui/ReaderPreferences;
+	public final fun resetAllSettings ()Ldev/epubflux/ui/ReaderPreferences;
+	public final fun resetTypography ()Ldev/epubflux/ui/ReaderPreferences;
 	public fun toString ()Ljava/lang/String;
-	public final fun withFullScreenTapNext (Z)Ldev/composeepub/demo/ui/ReaderPreferences;
-	public final fun withReaderAppearance (Ldev/composeepub/demo/ui/ReaderAppearance;)Ldev/composeepub/demo/ui/ReaderPreferences;
-	public final fun withTapZones (Ldev/composeepub/demo/ui/ReaderTapZones;)Ldev/composeepub/demo/ui/ReaderPreferences;
+	public final fun withFullScreenTapNext (Z)Ldev/epubflux/ui/ReaderPreferences;
+	public final fun withReaderAppearance (Ldev/epubflux/ui/ReaderAppearance;)Ldev/epubflux/ui/ReaderPreferences;
+	public final fun withTapZones (Ldev/epubflux/ui/ReaderTapZones;)Ldev/epubflux/ui/ReaderPreferences;
 }
 
-public final class dev/composeepub/demo/ui/ReaderPreferences$Companion {
+public final class dev/epubflux/ui/ReaderPreferences$Companion {
 	public final fun getFontSizeRange ()Lkotlin/ranges/ClosedFloatingPointRange;
 	public final fun getLineHeightRange ()Lkotlin/ranges/ClosedFloatingPointRange;
 	public final fun getParagraphSpacingRange ()Lkotlin/ranges/ClosedFloatingPointRange;
 }
 
-public final class dev/composeepub/demo/ui/ReaderTapAction : java/lang/Enum {
-	public static final field Menu Ldev/composeepub/demo/ui/ReaderTapAction;
-	public static final field NextPage Ldev/composeepub/demo/ui/ReaderTapAction;
-	public static final field None Ldev/composeepub/demo/ui/ReaderTapAction;
-	public static final field PreviousPage Ldev/composeepub/demo/ui/ReaderTapAction;
+public final class dev/epubflux/ui/ReaderTapAction : java/lang/Enum {
+	public static final field Menu Ldev/epubflux/ui/ReaderTapAction;
+	public static final field NextPage Ldev/epubflux/ui/ReaderTapAction;
+	public static final field None Ldev/epubflux/ui/ReaderTapAction;
+	public static final field PreviousPage Ldev/epubflux/ui/ReaderTapAction;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getLabel ()Ljava/lang/String;
 	public final fun getXmlValue ()Ljava/lang/String;
-	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/demo/ui/ReaderTapAction;
-	public static fun values ()[Ldev/composeepub/demo/ui/ReaderTapAction;
+	public static fun valueOf (Ljava/lang/String;)Ldev/epubflux/ui/ReaderTapAction;
+	public static fun values ()[Ldev/epubflux/ui/ReaderTapAction;
 }
 
-public final class dev/composeepub/demo/ui/ReaderTapZone : java/lang/Enum {
-	public static final field BottomCenter Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field BottomLeft Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field BottomRight Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field Center Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field CenterLeft Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field CenterRight Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field TopCenter Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field TopLeft Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static final field TopRight Ldev/composeepub/demo/ui/ReaderTapZone;
+public final class dev/epubflux/ui/ReaderTapZone : java/lang/Enum {
+	public static final field BottomCenter Ldev/epubflux/ui/ReaderTapZone;
+	public static final field BottomLeft Ldev/epubflux/ui/ReaderTapZone;
+	public static final field BottomRight Ldev/epubflux/ui/ReaderTapZone;
+	public static final field Center Ldev/epubflux/ui/ReaderTapZone;
+	public static final field CenterLeft Ldev/epubflux/ui/ReaderTapZone;
+	public static final field CenterRight Ldev/epubflux/ui/ReaderTapZone;
+	public static final field TopCenter Ldev/epubflux/ui/ReaderTapZone;
+	public static final field TopLeft Ldev/epubflux/ui/ReaderTapZone;
+	public static final field TopRight Ldev/epubflux/ui/ReaderTapZone;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getLabel ()Ljava/lang/String;
-	public static fun valueOf (Ljava/lang/String;)Ldev/composeepub/demo/ui/ReaderTapZone;
-	public static fun values ()[Ldev/composeepub/demo/ui/ReaderTapZone;
+	public static fun valueOf (Ljava/lang/String;)Ldev/epubflux/ui/ReaderTapZone;
+	public static fun values ()[Ldev/epubflux/ui/ReaderTapZone;
 }
 
-public final class dev/composeepub/demo/ui/ReaderTapZones {
+public final class dev/epubflux/ui/ReaderTapZones {
 	public static final field $stable I
-	public static final field Companion Ldev/composeepub/demo/ui/ReaderTapZones$Companion;
+	public static final field Companion Ldev/epubflux/ui/ReaderTapZones$Companion;
 	public fun <init> (Ljava/util/List;)V
-	public final fun actionAt (FF)Ldev/composeepub/demo/ui/ReaderTapAction;
-	public final fun actionAt (I)Ldev/composeepub/demo/ui/ReaderTapAction;
+	public final fun actionAt (FF)Ldev/epubflux/ui/ReaderTapAction;
+	public final fun actionAt (I)Ldev/epubflux/ui/ReaderTapAction;
 	public final fun component1 ()Ljava/util/List;
-	public final fun copy (Ljava/util/List;)Ldev/composeepub/demo/ui/ReaderTapZones;
-	public static synthetic fun copy$default (Ldev/composeepub/demo/ui/ReaderTapZones;Ljava/util/List;ILjava/lang/Object;)Ldev/composeepub/demo/ui/ReaderTapZones;
-	public final fun cycleAction (I)Ldev/composeepub/demo/ui/ReaderTapZones;
+	public final fun copy (Ljava/util/List;)Ldev/epubflux/ui/ReaderTapZones;
+	public static synthetic fun copy$default (Ldev/epubflux/ui/ReaderTapZones;Ljava/util/List;ILjava/lang/Object;)Ldev/epubflux/ui/ReaderTapZones;
+	public final fun cycleAction (I)Ldev/epubflux/ui/ReaderTapZones;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getActions ()Ljava/util/List;
 	public fun hashCode ()I
 	public final fun isFullScreenNext ()Z
 	public fun toString ()Ljava/lang/String;
-	public final fun withAction (ILdev/composeepub/demo/ui/ReaderTapAction;)Ldev/composeepub/demo/ui/ReaderTapZones;
+	public final fun withAction (ILdev/epubflux/ui/ReaderTapAction;)Ldev/epubflux/ui/ReaderTapZones;
 }
 
-public final class dev/composeepub/demo/ui/ReaderTapZones$Companion {
-	public final fun getDefaults ()Ldev/composeepub/demo/ui/ReaderTapZones;
-	public final fun getFullScreenNext ()Ldev/composeepub/demo/ui/ReaderTapZones;
-	public final fun legacyFallback (Z)Ldev/composeepub/demo/ui/ReaderTapZones;
+public final class dev/epubflux/ui/ReaderTapZones$Companion {
+	public final fun getDefaults ()Ldev/epubflux/ui/ReaderTapZones;
+	public final fun getFullScreenNext ()Ldev/epubflux/ui/ReaderTapZones;
+	public final fun legacyFallback (Z)Ldev/epubflux/ui/ReaderTapZones;
 }
 
-public abstract interface class dev/composeepub/demo/ui/ReaderVolumeKeyHost {
+public abstract interface class dev/epubflux/ui/ReaderVolumeKeyHost {
 	public abstract fun getReaderVolumePageHandler ()Lkotlin/jvm/functions/Function1;
 	public abstract fun setReaderVolumePageHandler (Lkotlin/jvm/functions/Function1;)V
 }

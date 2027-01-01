@@ -45,18 +45,18 @@ python3 tools/build_style_epub.py --out "$out/样式回归.epub"
 <details>
 <summary>已取得 0.2.0-rc.5 候选包时，使用包内 Maven 仓库</summary>
 
-先[校验并解压](docs/快速接入.md#先运行示例)到 `libs/compose-epub-0.2.0-rc.5/`。从旧版升级请先核对[改名与重新编译要求](docs/快速接入.md#从旧候选版升级)。
+先[校验并解压](docs/快速接入.md#先运行示例)到 `libs/EpubFlux-0.2.0-rc.5/`。从旧版升级请先核对[改名与重新编译要求](docs/快速接入.md#从旧候选版升级)。
 
 ```kotlin
 // settings.gradle.kts 的 dependencyResolutionManagement.repositories
 exclusiveContent {
-    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.5/repository") } }
-    filter { includeGroup("dev.composeepub") }
+    forRepository { maven { url = uri("libs/EpubFlux-0.2.0-rc.5/repository") } }
+    filter { includeGroup("dev.epubflux") }
 }
 
 // build.gradle.kts 的 commonMain.dependencies，二选一
-implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5")
-// implementation("dev.composeepub:epub-compose:0.2.0-rc.5")
+implementation("dev.epubflux:epubflux-engine:0.2.0-rc.5")
+// implementation("dev.epubflux:epub-compose:0.2.0-rc.5")
 ```
 
 </details>
@@ -70,9 +70,9 @@ implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5")
 includeBuild("../EpubFlux")
 
 // build.gradle.kts 的 commonMain.dependencies
-implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5-SNAPSHOT")
+implementation("dev.epubflux:epubflux-engine:0.2.0-rc.5-SNAPSHOT")
 // 如需直接嵌入阅读组件，用下一行替换上一行，组件已包含引擎依赖
-// implementation("dev.composeepub:epub-compose:0.2.0-rc.5-SNAPSHOT")
+// implementation("dev.epubflux:epub-compose:0.2.0-rc.5-SNAPSHOT")
 ```
 
 桌面端还需提供 Skia 运行时，配置见[示例工程](sdk/examples/build.gradle.kts)。使用阅读组件时请启用 Compose Multiplatform 和 Kotlin Compose 编译插件。
@@ -82,9 +82,9 @@ implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5-SNAPSHOT")
 在平台端用 [`androidEpubFlux`、`desktopEpubFlux` 或 `iosEpubFlux`](docs/快速接入.md#创建引擎和选择文件) 创建并复用引擎。将本地文件路径传给共享代码，确保会话期间文件可读。下例以 360 × 480 CSS 像素的正文区域排版，读取当前页并尝试向后翻一页。
 
 ```kotlin
-import dev.composeepub.engine.EpubFlux
-import dev.composeepub.engine.EpubReadingRequest
-import dev.composeepub.engine.read
+import dev.epubflux.engine.EpubFlux
+import dev.epubflux.engine.EpubReadingRequest
+import dev.epubflux.engine.read
 import okio.Path
 
 suspend fun readPages(engine: EpubFlux, file: Path, savedCfi: String? = null) {
@@ -104,7 +104,7 @@ suspend fun readPages(engine: EpubFlux, file: Path, savedCfi: String? = null) {
 ## 适配与验证
 
 - [阅读组件](sdk/examples/compose-reader/src/commonMain/kotlin/Reader.kt)封装了翻页、连续滚动和脚注交互。运行 `./gradlew --offline -p sdk/examples run --args='"/绝对路径/书籍.epub"'` 可直接查看排版效果。
-- [示例阅读器](composeApp)提供文件导入、书架、偏好、书签和进度存储，方便在不同平台复现问题。参见[字体准备与运行方式](CONTRIBUTING.md#示例阅读器的字体与打包)。
+- [示例阅读器](composeApp)提供文件导入、书架、偏好、书签和进度存储，方便在不同平台复现问题。新版使用独立的空书库，不自动迁移旧数据。参见[书库路径、字体准备与运行方式](CONTRIBUTING.md#示例阅读器的字体与打包)。
 - [独立宿主测试](integration/consumer)会自行生成 EPUB。运行 `./gradlew --offline -p integration/consumer --include-build "$PWD" desktopTest` 验证引擎接入，追加 `-PwithReader` 可一起验证阅读组件。
 
 [贡献指南](CONTRIBUTING.md) · [版本记录](CHANGELOG.md) · [Apache License 2.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [Unicode 数据许可](epubflux-engine/src/commonMain/resources/licenses/Unicode-3.0.txt) · [英文断词数据许可](epubflux-engine/src/commonMain/resources/hyphenation/LICENSE.txt)

@@ -17,7 +17,7 @@ from capture_compose import ROOT, source_digest
 from css_probe import encode
 
 
-TEST = "dev.composeepub.demo.css.CssRuntimeProbeTest"
+TEST = "dev.epubflux.css.CssRuntimeProbeTest"
 SCHEMAS = {
     "publication": ("opf", "chapterCount"), "chapter": ("path", "spineIndex"),
     "sheet": ("path", "state", "parent", "media", "textSha256"),
@@ -191,7 +191,7 @@ def summarize(records):
 def fingerprints():
     engine = ROOT / "epubflux-engine/src"
     sources = [file for target in ("commonMain", "desktopMain") for file in (engine / target).rglob("*.kt")]
-    probe = [engine / "desktopTest/kotlin/dev/composeepub/demo/css/CssRuntimeProbeTest.kt", Path(__file__).resolve()]
+    probe = [engine / "desktopTest/kotlin/dev/epubflux/css/CssRuntimeProbeTest.kt", Path(__file__).resolve()]
     return {"composeSourceSha256": source_digest(sources), "probeSha256": source_digest(probe)}
 
 

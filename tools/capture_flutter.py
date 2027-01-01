@@ -134,7 +134,7 @@ def main():
             raise ValueError("--out 须为两个工程外尚不存在的目录，建议位于临时目录")
         if any(index < 0 for index in args.chapter or []):
             raise ValueError("--chapter 须为非负整数")
-        with tempfile.TemporaryDirectory(prefix="compose-epub-flutter-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="epubflux-flutter-") as scratch:
             run_capture(args, flutter_root, out, Path(scratch))
         print(f"已生成 {out / 'layout.json'}、页面 PNG 和 pubspec.lock")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

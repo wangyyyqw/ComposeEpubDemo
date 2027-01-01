@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "sdk/version.txt").read_text().strip()
-ARCHIVE = ROOT / "build/distributions" / f"compose-epub-{VERSION}.zip"
+ARCHIVE = ROOT / "build/distributions" / f"EpubFlux-{VERSION}.zip"
 
 
 class SdkVersionTest(unittest.TestCase):
@@ -20,10 +20,10 @@ class SdkVersionTest(unittest.TestCase):
         for guide in ("README.md", "sdk/README.md", "docs/快速接入.md"):
             text = (ROOT / guide).read_text(encoding="utf-8")
             for library in ("epubflux-engine", "epub-compose"):
-                versions = re.findall(fr'dev\.composeepub:{library}:([^"]+)"', text)
+                versions = re.findall(fr'dev\.epubflux:{library}:([^"]+)"', text)
                 expected = [VERSION, VERSION + "-SNAPSHOT"] if guide == "README.md" else [VERSION]
                 self.assertEqual(expected, versions, guide)
-            self.assertIn(f"libs/compose-epub-{VERSION}/", text)
+            self.assertIn(f"libs/EpubFlux-{VERSION}/", text)
         self.assertIn(f"本文适用于 `{VERSION}`", (ROOT / "docs/API使用指南.md").read_text(encoding="utf-8"))
         self.assertIn(f"## {VERSION}（", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
 
@@ -73,7 +73,7 @@ class SdkDeliveryTest(unittest.TestCase):
             self.assertEqual(original, sdk.read(name))
             for suffix in ("", "-android", "-desktop", "-iosarm64", "-iossimulatorarm64"):
                 module = "epubflux-engine" + suffix
-                path = f"repository/dev/composeepub/{module}/{VERSION}/{module}-{VERSION}-sources.jar"
+                path = f"repository/dev/epubflux/{module}/{VERSION}/{module}-{VERSION}-sources.jar"
                 with self.subTest(module=module), ZipFile(BytesIO(sdk.read(path))) as sources:
                     self.assertEqual(original, sources.read(name))
 
@@ -87,7 +87,7 @@ class SdkDeliveryTest(unittest.TestCase):
         self.package("version.txt 与发布版本")
         self.assertFalse(self.output.exists())
         module = "epubflux-engine-desktop"
-        self.replace_entry(f"repository/dev/composeepub/{module}/{VERSION}/{module}-{VERSION}.jar", b"bad")
+        self.replace_entry(f"repository/dev/epubflux/{module}/{VERSION}/{module}-{VERSION}.jar", b"bad")
         self.package("摘要不匹配")
         self.assertFalse(self.output.exists())
 

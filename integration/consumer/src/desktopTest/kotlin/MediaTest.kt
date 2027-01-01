@@ -1,5 +1,5 @@
 import androidx.compose.ui.geometry.Offset
-import dev.composeepub.engine.*
+import dev.epubflux.engine.*
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO

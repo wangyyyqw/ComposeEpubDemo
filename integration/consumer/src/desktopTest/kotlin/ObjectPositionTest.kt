@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import dev.composeepub.engine.*
+import dev.epubflux.engine.*
 import kotlin.test.*
 import kotlinx.coroutines.runBlocking
 

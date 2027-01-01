@@ -1,9 +1,9 @@
-import dev.composeepub.engine.EpubLocation
-import dev.composeepub.engine.EpubPageHint
-import dev.composeepub.engine.EpubPosition
-import dev.composeepub.engine.EpubResumeRequest
-import dev.composeepub.engine.desktopEpubFlux
-import dev.composeepub.engine.readWithLocation
+import dev.epubflux.engine.EpubLocation
+import dev.epubflux.engine.EpubPageHint
+import dev.epubflux.engine.EpubPosition
+import dev.epubflux.engine.EpubResumeRequest
+import dev.epubflux.engine.desktopEpubFlux
+import dev.epubflux.engine.readWithLocation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

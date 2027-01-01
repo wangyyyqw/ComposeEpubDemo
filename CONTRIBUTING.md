@@ -12,12 +12,12 @@ EpubFlux 的核心是 [EPUB 排版与渲染引擎](epubflux-engine)。[Compose �
 
 | 修改范围 | 源码入口 | 建议验证 |
 | --- | --- | --- |
-| 解析、排版和会话 | [引擎 API](epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine) · [内部实现](epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo) | `./gradlew --offline :epubflux-engine:desktopTest` 和纯引擎宿主 |
-| 阅读组件和翻页交互 | [阅读组件 API](epub-compose/src/commonMain/kotlin/dev/composeepub/compose) | 含 `-PwithReader` 的宿主测试 |
+| 解析、排版和会话 | [引擎 API](epubflux-engine/src/commonMain/kotlin/dev/epubflux/engine) · [内部实现](epubflux-engine/src/commonMain/kotlin/dev/epubflux) | `./gradlew --offline :epubflux-engine:desktopTest` 和纯引擎宿主 |
+| 阅读组件和翻页交互 | [阅读组件 API](epub-compose/src/commonMain/kotlin/dev/epubflux/compose) | 含 `-PwithReader` 的宿主测试 |
 | 样式适配 | [场景源文件](tools/epub_styles) | 按[样式回归说明](docs/EPUB样式回归.md#新增场景)补充场景，重新生成测试书并复查对应章节 |
 | 书架、偏好和平台接入 | [示例阅读器](composeApp/src) | 按改动选择下方桌面或移动端验证 |
 
-对外示例优先使用 `dev.composeepub.engine` 和 `dev.composeepub.compose`。部分旧接口还引用历史包名，改动公开接口时请检查签名和宿主源码兼容性。
+对外示例优先使用 `dev.epubflux.engine` 和 `dev.epubflux.compose`。改动公开接口时请检查签名和宿主源码兼容性。
 
 提交合并请求时，说明问题、改动范围、验证命令和结果。涉及可见变化时可附同一设置下的对照图。生成的 EPUB、截图、构建产物和日志留在本地。
 
@@ -34,7 +34,7 @@ EpubFlux 的核心是 [EPUB 排版与渲染引擎](epubflux-engine)。[Compose �
 ```kotlin
 exclusiveContent {
     forRepository { mavenLocal() }
-    filter { includeGroup("dev.composeepub") }
+    filter { includeGroup("dev.epubflux") }
 }
 ```
 
@@ -49,7 +49,7 @@ exclusiveContent {
 
 第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、左右覆盖翻页、按钮与拖动、切换连续滚动和退出释放。
 
-验证 `0.2.0-rc.5` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.composeepub`。
+验证 `0.2.0-rc.5` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.epubflux`。
 
 ## 检查版本兼容性
 
@@ -60,6 +60,16 @@ exclusiveContent {
 使用 Maven 本地仓库时，确认宿主解析到本次构建的快照。验证候选版时，改用解压包的独占仓库配置。
 
 ## 示例阅读器的字体与打包
+
+Android 和 iOS 的应用标识为 `dev.epubflux`。三端使用独立的新书库，首次运行从空书架开始，不复制或删除旧数据。原应用仍可打开时，可在书籍信息中选择「导出原书 EPUB」，再用新版导入。导出仅包含原书，不含进度、书签或偏好。
+
+| 平台 | 默认书库路径 |
+| --- | --- |
+| Android | 应用私有目录下的 `files/EpubFlux/library` |
+| iOS | 应用沙盒内的 `Library/Application Support/EpubFlux/library` |
+| macOS | `~/Library/Application Support/EpubFlux/library` |
+| Windows | `%LOCALAPPDATA%\EpubFlux\library` |
+| Linux | `$XDG_DATA_HOME/EpubFlux/library`，未设置时为 `~/.local/share/EpubFlux/library` |
 
 Android 和 macOS 的示例阅读器需要 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`，这些文件未随仓库分发。将三个文件放在仓外同一目录，用 `EPUB_READER_FONTS_DIR` 或优先级更高的 `-PreaderFontsDir=/绝对路径/字体目录` 指定。构建时按[字体清单](composeApp/reader-fonts.tsv)校验文件长度和 SHA-256。
 
@@ -77,11 +87,11 @@ git -C ../Spectacular archive 9da4dc26870cc849df83b3e770aa829e7a96ba65:apps/read
 | 平台 | 运行与打包 |
 | --- | --- |
 | Android | `./gradlew --offline :composeApp:assembleDebug`，APK 位于 `composeApp/build/outputs/apk/debug/`。 |
-| iOS | 在 Xcode 打开 `iosApp/ComposeEpubDemo.xcodeproj`，选择 `ComposeEpubDemo` 方案和 arm64 模拟器。真机需配置签名团队。若脚本提示缓存缺失，可设置 `COMPOSE_GRADLE_ONLINE=1` 后重跑 `xcodebuild`。 |
+| iOS | 在 Xcode 打开 `iosApp/EpubFlux.xcodeproj`，选择 `EpubFlux` 方案和 arm64 模拟器。真机需配置签名团队。若脚本提示缓存缺失，可设置 `COMPOSE_GRADLE_ONLINE=1` 后重跑 `xcodebuild`。 |
 | macOS | `./gradlew --offline :composeApp:run` 启动，`./gradlew --offline :composeApp:packageDmg` 生成 DMG。 |
 | Windows | `gradlew.bat --offline :composeApp:run` 启动。安装 WiX Toolset 3 后可用 `gradlew.bat --offline :composeApp:packageMsi` 生成 MSI。 |
 
-桌面安装包位于 `composeApp/build/compose/binaries/main/`。macOS 可先运行 `./gradlew --offline :composeApp:createDistributable` 生成本地 `.app`。若使用 Homebrew OpenJDK 17 遇到 Compose 发行方检查，可加 `-Pcompose.desktop.packaging.checkJdkVendor=false`，随后实际启动检查。使用 `_JAVA_OPTIONS='-Duser.home=/绝对路径/隔离目录'` 启动 `.app/Contents/MacOS/ComposeEpubDemo` 可将书库隔离到指定目录。
+桌面安装包位于 `composeApp/build/compose/binaries/main/`。macOS 可先运行 `./gradlew --offline :composeApp:createDistributable` 生成本地 `.app`。若使用 Homebrew OpenJDK 17 遇到 Compose 发行方检查，可加 `-Pcompose.desktop.packaging.checkJdkVendor=false`，随后实际启动检查。使用 `_JAVA_OPTIONS='-Duser.home=/绝对路径/隔离目录'` 启动 `.app/Contents/MacOS/EpubFlux` 可将书库隔离到指定目录。
 
 ## 回归与对照采集
 
@@ -115,7 +125,7 @@ EPUB 样本、字体、安装包、截图、布局 JSON 和日志存放在本地
 
 ```sh
 ./gradlew --offline packageEpubSdk
-(cd build/distributions && shasum -a 256 -c "compose-epub-$(cat ../../sdk/version.txt).zip.sha256")
+(cd build/distributions && shasum -a 256 -c "EpubFlux-$(cat ../../sdk/version.txt).zip.sha256")
 ```
 
 任务检查公开签名，在 `build/sdk/<版本>/` 暂存 ZIP，检查包内版本、文档和各平台产物后解压。随包的独立宿主只使用解压仓库中的 EPUB 库，纯引擎和含组件两轮测试都通过后，才将 ZIP 和同名 `.sha256` 交付到 `build/distributions/`。同名文件已存在时只接受相同内容。打包和发布本地快照请分两次调用 Gradle。

@@ -1,4 +1,4 @@
-import dev.composeepub.engine.desktopEpubFlux
+import dev.epubflux.engine.desktopEpubFlux
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream

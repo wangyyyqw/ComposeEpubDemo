@@ -14,7 +14,7 @@ dependencyResolutionManagement {
                 if (sdk == null) mavenLocal()
                 else maven { url = uri(file(sdk).resolve("repository")) }
             }
-            filter { includeGroup("dev.composeepub") }
+            filter { includeGroup("dev.epubflux") }
         }
         google()
         mavenCentral()

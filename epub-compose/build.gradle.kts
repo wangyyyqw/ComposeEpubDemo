@@ -41,7 +41,7 @@ kotlin {
 }
 
 android {
-    namespace = "dev.composeepub.compose"
+    namespace = "dev.epubflux.compose"
     compileSdk = 36
     defaultConfig { minSdk = 24 }
     compileOptions {

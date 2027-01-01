@@ -14,7 +14,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
-import dev.composeepub.engine.*
+import dev.epubflux.engine.*
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.test.Test

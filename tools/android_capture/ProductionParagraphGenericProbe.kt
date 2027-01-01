@@ -1,4 +1,4 @@
-package dev.composeepub.demo.capture
+package dev.epubflux.capture
 
 import android.annotation.TargetApi
 import android.content.Context
@@ -24,13 +24,13 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import dev.composeepub.demo.css.CssReaderStyle
-import dev.composeepub.demo.css.prepareChapterStyles
-import dev.composeepub.demo.epub.EpubBook
-import dev.composeepub.demo.layout.ReaderLine
-import dev.composeepub.demo.layout.paginateChapter
-import dev.composeepub.demo.ui.BookFonts
-import dev.composeepub.demo.ui.androidReaderFontPlatform
+import dev.epubflux.css.CssReaderStyle
+import dev.epubflux.css.prepareChapterStyles
+import dev.epubflux.epub.EpubBook
+import dev.epubflux.layout.ReaderLine
+import dev.epubflux.layout.paginateChapter
+import dev.epubflux.ui.BookFonts
+import dev.epubflux.ui.androidReaderFontPlatform
 import java.io.File
 import java.security.MessageDigest
 import java.util.zip.ZipEntry

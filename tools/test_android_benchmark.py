@@ -11,8 +11,8 @@ from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
 from compare_android_benchmark import ACTIONS, BOOKS, compare, frame_stats, memory_diagnostic_stats, pss_stats, summarize
 
-PAPER = Path("epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt")
-UI_PATH = Path("src/commonMain/kotlin/dev/composeepub/demo/ui")
+PAPER = Path("epub-compose/src/commonMain/kotlin/dev/epubflux/ui/ReaderPaper.kt")
+UI_PATH = Path("src/commonMain/kotlin/dev/epubflux/ui")
 UI = "epubflux-engine" / UI_PATH
 
 
@@ -134,19 +134,26 @@ class BenchmarkTest(unittest.TestCase):
             prepare(benchmark, revision)
             expected = subprocess.check_output(["git", "show", f"{revision}:{version}"], cwd=ROOT)
             self.assertEqual(expected, (benchmark / version).read_bytes())
+            src = benchmark / "composeApp/src/androidMain"
+            activity = (src / "kotlin/BenchmarkActivity.kt").read_text()
+            package = activity.split("package ", 1)[1].splitlines()[0]
+            self.assertIn(f'{package}.BenchmarkActivity"', (src / "AndroidManifest.xml").read_text())
+            self.assertIn(f"import {package}.ui.*", activity)
 
     def test_baseline_probe_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             prepare(project, "fda87ac2c42b4154d481747705dcaea114965754")
             self.assertFalse((project / "sdk/version.txt").exists())
-            paper = (project / PAPER).read_text()
+            paper = next((project / "epub-compose/src/commonMain").rglob("ReaderPaper.kt")).read_text()
             self.assertIn("layerObserver", paper)
             self.assertEqual(1, paper.count('"paperPrepare"'))
             self.assertEqual(1, paper.count('"paperRecord"'))
             activity = (project / "composeApp/src/androidMain/kotlin/BenchmarkActivity.kt").read_text()
-            self.assertIn("import dev.composeepub.engine.EpubEngine", activity)
-            ui = project / "epub-engine" / UI_PATH
+            engine = project / "epub-engine/src/commonMain/kotlin"
+            api = next(engine.rglob("EpubEngine.kt")).read_text().split("package ", 1)[1].splitlines()[0]
+            self.assertIn(f"import {api}.EpubEngine", activity)
+            ui = next(engine.rglob("ReaderSession.kt")).parent
             code = (ui / "ReaderSession.kt").read_text()
             self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = reusable?.coordinates"))
             self.assertIn("if (!firstPageMeasured && added.isNotEmpty())", code)
@@ -182,8 +189,8 @@ class BenchmarkTest(unittest.TestCase):
             self.assertLess(code.index(cache_hit), code.index("val styled = request.typography"))
             self.assertIn("fun benchmarkBytes()", (ui / "BookFonts.kt").read_text())
             self.assertIn("withBenchmarkTextMeasurement { measurer.measure(", (layout / "ParagraphLayout.kt").read_text())
-            self.assertIn("ThreadLocal<BenchmarkFirstPage?>()", (project / "epubflux-engine/src/androidMain/kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.android.kt").read_text())
-            path = "kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.kt"
+            self.assertIn("ThreadLocal<BenchmarkFirstPage?>()", (project / "epubflux-engine/src/androidMain/kotlin/dev/epubflux/layout/BenchmarkTextMeasurement.android.kt").read_text())
+            path = "kotlin/dev/epubflux/layout/BenchmarkTextMeasurement.kt"
             self.assertTrue((project / "epubflux-engine/src/commonMain" / path).is_file())
             self.assertFalse((project / "epubflux-engine/src/androidMain" / path).exists())
 

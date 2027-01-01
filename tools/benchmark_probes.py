@@ -25,9 +25,10 @@ def insert(source, marker, value):
     return replace_once(source, marker, value + marker)
 
 
-def instrument(project: Path, engine="epubflux-engine"):
+def instrument(project: Path, engine="epubflux-engine", package="dev.epubflux"):
     source_sets = project / engine / "src"
-    root = source_sets / "commonMain/kotlin/dev/composeepub/demo"
+    package_dir = Path(*package.split("."))
+    root = source_sets / "commonMain/kotlin" / package_dir
     session = root / "ui/ReaderSession.kt"
     code = session.read_text()
     code = insert(code, "    internal val cacheUsage:", '''
@@ -105,7 +106,7 @@ internal class BenchmarkFirstPage(private val index: Int) {
     fonts.write_text(insert(fonts.read_text(), "    private val loaded = mutableMapOf<FontSourceKey, FontSource>()",
                             "    fun benchmarkBytes(): Long = loaded.values.sumOf { it.bytes }\n"))
     instrument_text_measurements(source_sets, root)
-    paper = project / "epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt"
+    paper = project / "epub-compose/src/commonMain/kotlin" / package_dir / "ui/ReaderPaper.kt"
     paper.write_text(instrument_paper_layers(paper.read_text()))
 
 
@@ -219,9 +220,10 @@ def instrument_text_measurements(source_sets, root):
         if not found:
             raise ValueError(f"缺少同步文字测量调用 {name}")
         path.write_text(source)
-    helper = '''package dev.composeepub.demo.layout
-
-import dev.composeepub.demo.ui.BenchmarkFirstPage
+    package_dir = root.relative_to(source_sets / "commonMain/kotlin")
+    package = ".".join(package_dir.parts)
+    header = f"package {package}.layout\n\nimport {package}.ui.BenchmarkFirstPage\n"
+    helper = header + '''
 
 internal expect fun activeBenchmarkTextTiming(): BenchmarkFirstPage?
 internal expect suspend fun <T> withBenchmarkTextTiming(timing: BenchmarkFirstPage, block: suspend () -> T): T
@@ -242,9 +244,9 @@ internal inline fun <T> withBenchmarkTextMeasurement(block: () -> T): T =
 '''
     (root / "layout/BenchmarkTextMeasurement.kt").write_text(helper)
     for target in ("androidMain", "desktopMain", "iosMain"):
-        path = source_sets / target / f"kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.{target.removesuffix('Main')}.kt"
+        path = source_sets / target / "kotlin" / package_dir
+        path = path / f"layout/BenchmarkTextMeasurement.{target.removesuffix('Main')}.kt"
         path.parent.mkdir(parents=True, exist_ok=True)
-        header = "package dev.composeepub.demo.layout\n\nimport dev.composeepub.demo.ui.BenchmarkFirstPage\n"
         if target == "androidMain":
             actual = '''import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
@@ -263,8 +265,8 @@ internal actual suspend fun <T> withBenchmarkTextTiming(timing: BenchmarkFirstPa
 '''
         path.write_text(header + actual)
     session = root / "ui/ReaderSession.kt"
-    session.write_text(insert(session.read_text(), "import dev.composeepub.demo.layout.ReaderPage\n",
-                              "import dev.composeepub.demo.layout.withBenchmarkTextTiming\n"))
+    session.write_text(insert(session.read_text(), f"import {package}.layout.ReaderPage\n",
+                              f"import {package}.layout.withBenchmarkTextTiming\n"))
 
 
 def wrap_direct_measurements(source):

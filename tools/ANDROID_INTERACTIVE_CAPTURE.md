@@ -6,7 +6,7 @@
 
 在系统文件选择器导入平铺六文件 ZIP；通过原生按钮运行；用系统创建文档选择器导出原始布局、PNG、原探针结果及独立安装证据；桌面执行 `collect` 复验。界面只有平台标准控件，按钮同时有中文可见文字和 `contentDescription`，按钮排在可增长状态文本前，状态为无障碍 live region；不依赖截图或坐标。没有新增依赖、权限申请或手机 shell 路径。
 
-按最新指定使用独立包名 `dev.composeepub.demo.interactivecapture`，应用显示名为 `EPUB 隔离交互采集`。它与示例阅读器 `dev.composeepub.demo`、既有采集包 `dev.composeepub.demo.capture` 都不同。脚本只构建，不执行安装；主代理安装前仍需确认固定的新包名没有未知既有安装，避免把同名旧工具当成新装。只清理该独立包自己 `cache/epub-capture` 下的输入或上轮输出，不卸载任何包。
+按最新指定使用独立包名 `dev.epubflux.interactivecapture`，应用显示名为 `EPUB 隔离交互采集`。它与示例阅读器 `dev.epubflux`、既有采集包 `dev.epubflux.capture` 都不同。脚本只构建，不执行安装；主代理安装前仍需确认固定的新包名没有未知既有安装，避免把同名旧工具当成新装。只清理该独立包自己 `cache/epub-capture` 下的输入或上轮输出，不卸载任何包。
 
 **系统 Instrumentation 与托管原入口必须区分。** 官方 Android 16 的 ActivityManagerService（固定提交 `99b01a65cc4c104933788b3143285ab6bae65827`）14525–14534 行表明：当系统 `Build.IS_DEBUGGABLE` 为 false，且调用者既不是 root/shell/system，也没有已激活的 Instrumentation 时，`startInstrumentation` 抛出 `SecurityException`。这里检查的是系统构建，目标应用的 `debuggable=true`、同 UID 和同签名都不足以绕过。另有目标与仪器签名核对。普通量产手机无法在这些约束下保证启动真正系统仪器。
 
@@ -21,7 +21,7 @@
 1. `2. 尝试系统 Instrumentation`：真正调用 `Context.startInstrumentation`，记录返回值或原异常到 `system-start-attempt.json`。既有实跑记录为系统抛出 `SecurityException`，不能记为系统仪器通过。若其他系统接受，可能杀掉并重新启动该包进程；运行结束后重新打开隔离工具查看和导出。
 2. `2. 运行原采集器（托管兼容模式）`：工作线程直接调用原 `AndroidLayoutCapture.onStart()`，仅注入本隔离包 Context、回收原 `finish`。`onStart`、测量、字体适配、glyph、位置和会话探针代码均不重写。证据标记 `hosted-original-instrumentation-onStart`；这不是系统挂载的 Instrumentation。`collect` 默认拒绝，必须显式加 `--allow-hosted-runner` 才接受此类数据。
 
-原 runner 为 final；**构建脚本只在生成的临时工程副本**把类声明 `class AndroidLayoutCapture : Instrumentation()` 改为 `open class ...`，不改原仓或 S71 暂存文件。编译副本仍名 `AndroidLayoutCapture.kt`，类仍为 `dev.composeepub.demo.capture.AndroidLayoutCapture`。`runnerBridge` 记录原 SHA、编译 SHA 和确切变换。新仪器类是 `dev.composeepub.demo.capture.interactive.InteractiveLayoutCapture`；manifest 的 `targetPackage` 是独立 applicationId `dev.composeepub.demo.interactivecapture`，类所在 package 与 applicationId 不相等是有意设计。
+原 runner 为 final；**构建脚本只在生成的临时工程副本**把类声明 `class AndroidLayoutCapture : Instrumentation()` 改为 `open class ...`，不改原仓或 S71 暂存文件。编译副本仍名 `AndroidLayoutCapture.kt`，类仍为 `dev.epubflux.capture.AndroidLayoutCapture`。`runnerBridge` 记录原 SHA、编译 SHA 和确切变换。新仪器类是 `dev.epubflux.capture.interactive.InteractiveLayoutCapture`；manifest 的 `targetPackage` 是独立 applicationId `dev.epubflux.interactivecapture`，类所在 package 与 applicationId 不相等是有意设计。
 
 ## 既有实跑记录与本次合并边界
 
@@ -92,7 +92,7 @@ python3 -B "$project/tools/verify_paragraph_generic_probe.py" \
 
 交互工具自身：运行时实际读取 `applicationInfo.sourceDir` 的 APK 字节计算 SHA-256，并通过 PackageManager 读取当前签名证书；证据位于 `interactive-result.json.installedPackage`。桌面与本次 `artifact.json` 的真实构建 APK SHA/证书对比，包名和 splits 也检查。上传前的 APK 哈希本身不代表安装后核验；这里的安装身份仍是应用内读取后由桌面比对，不冒充外部特权安装证明。
 
-正式包：manifest 显式加入且只新增 `<queries><package android:name="dev.composeepub.demo"/></queries>`。原采集器结束之后（成功/失败均保留原结果），`InstalledFormalApk.capture` 仅查询固定正式包的 ApplicationInfo.sourceDir 和 signingInfo，流式复制实际 base APK，同时计算 SHA-256/证书 SHA。单独输出 `installed-formal-apk.json`；可读时带回 `installed-formal-base.apk`（最多 256 MiB），供主代理与预期正式 APK 逐字节核对。找不到、不可读取或超限均记 `unsupported`，保留实际原因/异常，不阻断原采集；桌面也接受这些如实不可用状态。若连本工具私有证据文件都无法写入，记录系统日志而保留原采集结果，桌面显示 `not-recorded`。未读取正式包私有数据或其他应用，也不安装/覆盖/卸载正式包。正式 base 的读取结果不能外推为 splits、运行中进程或完整安装集合已复验。
+正式包：manifest 显式加入且只新增 `<queries><package android:name="dev.epubflux"/></queries>`。原采集器结束之后（成功/失败均保留原结果），`InstalledFormalApk.capture` 仅查询固定正式包的 ApplicationInfo.sourceDir 和 signingInfo，流式复制实际 base APK，同时计算 SHA-256/证书 SHA。单独输出 `installed-formal-apk.json`；可读时带回 `installed-formal-base.apk`（最多 256 MiB），供主代理与预期正式 APK 逐字节核对。找不到、不可读取或超限均记 `unsupported`，保留实际原因/异常，不阻断原采集；桌面也接受这些如实不可用状态。若连本工具私有证据文件都无法写入，记录系统日志而保留原采集结果，桌面显示 `not-recorded`。未读取正式包私有数据或其他应用，也不安装/覆盖/卸载正式包。正式 base 的读取结果不能外推为 splits、运行中进程或完整安装集合已复验。
 
 ## 文件清单与真实调用点
 

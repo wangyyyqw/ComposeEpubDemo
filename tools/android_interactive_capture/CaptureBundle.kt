@@ -1,4 +1,4 @@
-package dev.composeepub.demo.capture.interactive
+package dev.epubflux.capture.interactive
 
 import android.content.Context
 import android.system.ErrnoException

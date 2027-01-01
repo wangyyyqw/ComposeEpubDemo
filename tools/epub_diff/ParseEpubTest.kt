@@ -1,6 +1,6 @@
-package dev.composeepub.demo.epub
+package dev.epubflux.epub
 
-import dev.composeepub.demo.position.ChapterCfiIndex
+import dev.epubflux.position.ChapterCfiIndex
 import java.io.File
 import java.util.Base64
 import kotlin.test.Test
