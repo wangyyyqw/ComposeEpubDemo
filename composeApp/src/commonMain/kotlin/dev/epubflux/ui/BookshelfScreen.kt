@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,8 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -137,12 +134,15 @@ internal fun BookshelfScreen(
         if (state.loading != null || state.selection.active) actions.onCancel()
         else if (expandedStackExists) rememberedStackNavigation = stackNavigation.back()
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        BookshelfHeader(state, actions.onImport)
-        ShelfSearch(state.query, state.ready && state.loading == null, onQueryChange)
-        ShelfToolbar(state, actions.onPreferencesChange, { settings = true }, { managingTags = true }, { managingTxtRules = true }, selection.onToggleMode)
-        ShelfGroupControls(state, groups)
-        ShelfOperation(state, actions)
+    Column(Modifier.fillMaxSize()) {
+        ShelfSearch(state, onQueryChange, actions.onImport)
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                ShelfGroupControls(state, groups, { settings = true }, { managingTags = true }, { managingTxtRules = true })
+            }
+            ShelfViewControls(state, actions, selection.onToggleMode)
+        }
+        Column(Modifier.padding(horizontal = 16.dp)) { ShelfOperation(state, actions) }
         Box(Modifier.weight(1f)) {
             ShelfBooks(state, visible, stacks, stackNavigation.expandedTagId, actions, { moving = it }, { details = it },
                 onOpenStack = { rememberedStackNavigation = stackNavigation.enter(it) },
@@ -161,7 +161,8 @@ internal fun BookshelfScreen(
     moving?.let { ShelfBookGroupDialog(state, it, groups) { moving = null } }
     details?.let { original ->
         val book = state.books.firstOrNull { it.id == original.id } ?: original
-        BookDetailDialog(book, state, tags, state.covers[book.id], { details = null }, actions.onUpdateMetadata, actions.onExport,
+        BookDetailDialog(book, state, tags, state.covers[book.id], { details = null }, actions,
+            onGroup = { details = null; moving = it },
             onPreviewTxtRules = { details = null; previewingTxtRules = book }) { updated ->
             details = updated
         }
@@ -197,46 +198,6 @@ private fun TxtImportPreviewDialog(preview: TxtImportPreview, onConfirm: () -> U
             }
         },
     )
-}
-
-@Composable
-private fun ShelfSearch(query: String, enabled: Boolean, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = onChange,
-        enabled = enabled,
-        singleLine = true,
-        label = { Text("搜索书名或作者") },
-        modifier = Modifier.fillMaxWidth(),
-        trailingIcon = {
-            if (query.isNotEmpty()) TextButton(onClick = { onChange("") }, enabled = enabled) { Text("清除") }
-        },
-    )
-}
-
-@Composable
-private fun ShelfToolbar(
-    state: BookshelfState,
-    onChange: ((ShelfPreferences) -> ShelfPreferences) -> Unit,
-    onSettings: () -> Unit,
-    onTags: () -> Unit,
-    onTxtRules: () -> Unit,
-    onSelect: () -> Unit,
-) {
-    val enabled = state.ready && state.loading == null
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onSettings, enabled = enabled) { Text("书架设置") }
-            TextButton(onClick = onTags, enabled = enabled) { Text("标签管理") }
-            TextButton(onClick = onTxtRules, enabled = enabled) { Text("TXT 规则") }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onSelect, enabled = enabled && state.books.isNotEmpty()) { Text(if (state.selection.active) "退出多选" else "多选") }
-            TextButton(onClick = { onChange { it.copy(grid = !it.grid) } }, enabled = enabled) {
-                Text(if (state.preferences.grid) "列表视图" else "宫格视图")
-            }
-        }
-    }
 }
 
 @Composable
@@ -276,36 +237,26 @@ private fun ShelfBooks(
     when {
         expandedStack != null -> Column(Modifier.fillMaxSize()) {
             ShelfStackPageHeader(expandedStack, state.loading == null, onBackFromStack)
-            if (state.preferences.grid) LazyVerticalGrid(
-                columns = GridCells.Adaptive(144.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) { items(expandedStack.books, key = { it.id }) { BookCard(it, state, actions, onGroup, onDetails) } }
+            if (state.preferences.grid) ShelfGrid {
+                items(expandedStack.books, key = { it.id }) { BookCard(it, state, actions, onDetails) }
+            }
             else LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 20.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) { items(expandedStack.books, key = { it.id }) { BookRow(it, state, actions, onGroup, onDetails) } }
         }
-        state.ready && state.books.isEmpty() && state.groups.isEmpty() -> EmptyBookshelf(Modifier.fillMaxSize())
+        state.ready && state.books.isEmpty() && state.groups.isEmpty() -> EmptyBookshelf(actions.onImport, state.loading == null)
         visible.isEmpty() && state.ready -> NoMatchingBooks(state.query, onClear)
-        state.preferences.grid -> LazyVerticalGrid(
-            columns = GridCells.Adaptive(144.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        state.preferences.grid -> ShelfGrid {
             items(stacks, key = { it.tag?.let { tag -> "tag:${tag.id}" } ?: "book:${it.books.single().id}" }) { stack ->
-                if (stack.tag == null) BookCard(stack.books.single(), state, actions, onGroup, onDetails)
+                if (stack.tag == null) BookCard(stack.books.single(), state, actions, onDetails)
                 else ShelfStackCard(stack, state, onOpenStack)
             }
         }
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 20.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(stacks, key = { it.tag?.let { tag -> "tag:${tag.id}" } ?: "book:${it.books.single().id}" }) { stack ->
@@ -328,56 +279,11 @@ private fun NoMatchingBooks(query: String, onClear: () -> Unit) {
 }
 
 @Composable
-private fun BookshelfHeader(state: BookshelfState, onImport: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("书架", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-            Text("${state.books.size} 本书", style = MaterialTheme.typography.bodySmall)
-        }
-        Button(onClick = onImport, enabled = state.ready && state.loading == null) { Text("导入 EPUB / TXT") }
-    }
-}
-
-@Composable
-private fun EmptyBookshelf(modifier: Modifier) {
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+private fun EmptyBookshelf(onImport: () -> Unit, enabled: Boolean) {
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("书架还没有书", style = MaterialTheme.typography.titleMedium)
-            ReaderNotice("导入 EPUB 或 TXT 后保存在此设备，退出后可继续阅读。")
-        }
-    }
-}
-
-@Composable
-private fun BookCard(
-    book: BookEntry,
-    state: BookshelfState,
-    actions: BookshelfActions,
-    onGroup: (BookEntry) -> Unit,
-    onDetails: (BookEntry) -> Unit,
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = ReaderPaperColor),
-        modifier = Modifier.combinedClickable(
-            onClick = { actions.onOpen(book) },
-            onLongClick = { if (!state.selection.active) onDetails(book) },
-            onLongClickLabel = "查看书籍概览",
-            enabled = state.loading == null,
-        ).semantics(mergeDescendants = true) {
-            if (!state.preferences.showTitles) contentDescription = "${book.title}，${book.author.ifBlank { "作者未知" }}"
-        },
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BookCover(state.covers[book.id], Modifier.fillMaxWidth().aspectRatio(0.70f))
-            if (state.preferences.showTitles) BookDetails(book)
-            if (state.selection.active) BookSelection(book, state, actions) else Row {
-                PinButton(book, state, actions, Modifier.weight(1f))
-                BookGroupButton(book, state, Modifier.weight(1f), onGroup)
-            }
+            Button(onClick = onImport, enabled = enabled) { Text("导入 EPUB 或 TXT") }
         }
     }
 }
@@ -390,7 +296,7 @@ private fun BookRow(
     onGroup: (BookEntry) -> Unit,
     onDetails: (BookEntry) -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = ReaderPaperColor), modifier = Modifier.combinedClickable(
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.combinedClickable(
         onClick = { actions.onOpen(book) },
         onLongClick = { if (!state.selection.active) onDetails(book) },
         onLongClickLabel = "查看书籍概览",
@@ -415,8 +321,8 @@ private fun BookDetailDialog(
     tags: ShelfTagActions,
     cover: ImageBitmap?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
-    onExport: (BookEntry) -> Unit,
+    actions: BookshelfActions,
+    onGroup: (BookEntry) -> Unit,
     onPreviewTxtRules: () -> Unit,
     onBookUpdated: (BookEntry) -> Unit,
 ) {
@@ -444,7 +350,7 @@ private fun BookDetailDialog(
                         } else {
                             saving = true
                             error = null
-                            onSave(book.id, draft.title, draft.author) { updated, failure ->
+                            actions.onUpdateMetadata(book.id, draft.title, draft.author) { updated, failure ->
                                 saving = false
                                 if (updated != null) {
                                     onBookUpdated(updated)
@@ -493,12 +399,16 @@ private fun BookDetailDialog(
                 } else {
                     Text(book.title, style = MaterialTheme.typography.titleMedium)
                     Text(book.author.ifBlank { "佚名" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row {
+                        PinButton(book, state, actions)
+                        BookGroupButton(book, state, Modifier, onGroup)
+                    }
                     ShelfBookExportControls(
                         book = book,
                         enabled = enabled,
                         exporting = state.bookExportingId == book.id,
                         message = state.bookExportMessage?.takeIf { it.bookId == book.id }?.text,
-                        onExport = { onExport(book) },
+                        onExport = { actions.onExport(book) },
                     )
                 }
                 if (!editing) {

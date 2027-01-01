@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,20 +63,23 @@ internal fun shelfStacksForVisibleBooks(
 @Composable
 internal fun ShelfStackCard(stack: ShelfStack, state: BookshelfState, onOpen: (String) -> Unit) {
     val tag = checkNotNull(stack.tag)
-    Card(
-        colors = CardDefaults.cardColors(containerColor = ReaderPaperColor),
-        modifier = Modifier.fillMaxWidth().clickable(
-            enabled = state.loading == null,
-            role = Role.Button,
-            onClickLabel = "展开标签${tag.name}中的${stack.books.size}本书",
-            onClick = { onOpen(tag.id) },
-        ).semantics { contentDescription = "标签${tag.name}，${stack.books.size}本书" },
+    Column(
+        Modifier.fillMaxWidth().clickable(enabled = state.loading == null, role = Role.Button,
+            onClickLabel = "展开标签${tag.name}中的${stack.books.size}本书", onClick = { onOpen(tag.id) }),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ShelfStackCovers(stack.books, state.covers)
-            Text(tag.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            Text("${stack.books.size} 本书", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ShelfCoverFrame {
+            Column(Modifier.fillMaxSize().padding(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                stack.books.take(4).chunked(2).forEach { pair ->
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        pair.forEach { book ->
+                            Box(Modifier.weight(1f)) { ShelfCover(book, state.covers[book.id]) }
+                        }
+                        if (pair.size == 1) Box(Modifier.weight(1f))
+                    }
+                }
+            }
         }
+        ShelfCaption("${tag.name} · ${stack.books.size}")
     }
 }
 
@@ -83,7 +87,7 @@ internal fun ShelfStackCard(stack: ShelfStack, state: BookshelfState, onOpen: (S
 internal fun ShelfStackRow(stack: ShelfStack, state: BookshelfState, onOpen: (String) -> Unit) {
     val tag = checkNotNull(stack.tag)
     Card(
-        colors = CardDefaults.cardColors(containerColor = ReaderPaperColor),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth().clickable(
             enabled = state.loading == null,
             role = Role.Button,

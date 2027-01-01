@@ -1,6 +1,7 @@
 package dev.epubflux.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -54,10 +55,14 @@ internal fun ShelfSelectionControls(state: BookshelfState, actions: ShelfSelecti
     val enabled = state.loading == null
     val selected = enabled && state.selection.ids.isNotEmpty()
     Row(Modifier.fillMaxWidth().semantics { contentDescription = "已选择 ${state.selection.ids.size} 本书" }) {
-        TextButton(onClick = actions.onSelectAll, enabled = enabled && visible.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+        TextButton(onClick = actions.onSelectAll, enabled = enabled && visible.isNotEmpty(),
+            contentPadding = PaddingValues(horizontal = 2.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
             Text(if (all) "取消全选" else "全选")
         }
-        TextButton(onClick = { creating = true }, enabled = selected, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("新建分组") }
+        TextButton(onClick = { creating = true }, enabled = selected,
+            contentPadding = PaddingValues(horizontal = 2.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Text("新建分组")
+        }
         TextButton(onClick = { moving = true }, enabled = selected, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("移组") }
         TextButton(onClick = { removing = true }, enabled = selected, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("移除") }
     }

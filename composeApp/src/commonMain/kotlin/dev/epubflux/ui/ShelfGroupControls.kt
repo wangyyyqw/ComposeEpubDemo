@@ -1,17 +1,24 @@
 package dev.epubflux.ui
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -27,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.epubflux.library.BookEntry
 import dev.epubflux.library.ShelfGroup
@@ -44,19 +53,44 @@ internal class ShelfGroupActions(
 private data class GroupNameRequest(val group: ShelfGroup? = null, val bookIds: Set<String> = emptySet())
 
 @Composable
-internal fun ShelfGroupControls(state: BookshelfState, actions: ShelfGroupActions) {
-    if (!state.ready) return
+internal fun ShelfGroupControls(
+    state: BookshelfState,
+    actions: ShelfGroupActions,
+    onSettings: () -> Unit,
+    onTags: () -> Unit,
+    onTxtRules: () -> Unit,
+) {
     var managing by remember { mutableStateOf(false) }
-    val enabled = state.loading == null
-    val names = state.groups.associate { it.id to it.name }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            shelfGroupIds(state.books, state.groups, state.preferences.groupOrder).forEach { id ->
-                FilterChip(selected = state.activeGroupId == id, onClick = { actions.onSelect(id) }, enabled = enabled,
-                    label = { Text(names[id] ?: "默认") })
+    var expanded by remember { mutableStateOf(false) }
+    val names = remember(state.groups) { state.groups.associate { it.id to it.name } }
+    val current = names[state.activeGroupId] ?: "默认"
+    val enabled = state.ready && state.loading == null
+    Box {
+        Row(
+            Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clickable(enabled, "切换分组或管理书架", Role.Button) { expanded = true },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(current, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.primary, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyMedium)
+            Icon(ShelfChevron, null, Modifier.padding(start = 3.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            fun choose(action: () -> Unit) {
+                expanded = false
+                action()
+            }
+            DropdownMenuItem(text = { Text("书架设置") }, onClick = { choose(onSettings) })
+            DropdownMenuItem(text = { Text("管理分组") }, onClick = { choose { managing = true } })
+            DropdownMenuItem(text = { Text("标签管理") }, onClick = { choose(onTags) })
+            DropdownMenuItem(text = { Text("TXT 规则") }, onClick = { choose(onTxtRules) })
+            if (state.groups.isNotEmpty()) {
+                HorizontalDivider()
+                shelfGroupIds(state.books, state.groups, state.preferences.groupOrder).forEach { id ->
+                    DropdownMenuItem(text = { Text(names[id] ?: "默认") }, enabled = id != state.activeGroupId,
+                        onClick = { choose { actions.onSelect(id) } })
+                }
             }
         }
-        TextButton(onClick = { managing = true }, enabled = enabled) { Text("管理分组") }
     }
     if (managing) GroupManagerDialog(state, actions) { managing = false }
 }

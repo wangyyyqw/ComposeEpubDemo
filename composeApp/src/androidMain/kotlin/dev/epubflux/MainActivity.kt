@@ -21,7 +21,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import dev.epubflux.library.epubFluxLibraryDirectory
 import dev.epubflux.ui.ReaderApp
-import dev.epubflux.ui.ReaderBackground
+import dev.epubflux.ui.ShelfColors
 import dev.epubflux.ui.decodeReaderImageAtWidth
 import dev.epubflux.ui.planReaderImageDecode
 import okio.Path.Companion.toPath
@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity(), dev.epubflux.ui.ReaderVolumeKeyHost {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val background = ReaderBackground.toArgb()
+        val background = ShelfColors.background.toArgb()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(background, background),
             navigationBarStyle = SystemBarStyle.light(background, 0xFF423E36.toInt()),

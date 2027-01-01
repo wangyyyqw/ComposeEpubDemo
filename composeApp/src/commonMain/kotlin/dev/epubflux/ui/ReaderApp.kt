@@ -99,6 +99,17 @@ private val ReaderColors = lightColorScheme(
     onSurfaceVariant = Color(0xFF585A50),
 )
 
+internal val ShelfColors = lightColorScheme(
+    primary = Color(0xFF096B81),
+    background = Color(0xFFF3F5F9),
+    surface = Color(0xFFFCFDFE),
+    surfaceContainer = Color(0xFFFCFDFE),
+    surfaceContainerHigh = Color(0xFFFCFDFE),
+    surfaceVariant = Color(0xFFE6EBF0),
+    onSurface = Color(0xFF1C2129),
+    onSurfaceVariant = Color(0xFF596372),
+)
+
 /** 平台提供本地文件与图片解码。图片解码及已接收文件的清理由后台线程调用。 */
 @Composable
 fun ReaderApp(
@@ -136,9 +147,9 @@ fun ReaderApp(
     val fontPlatform = rememberReaderFontPlatform(useBundledFonts = true)
     val session = picker.session
     LaunchedEffect(picker) { picker.loadLibrary() }
-    MaterialTheme(colorScheme = ReaderColors) {
+    MaterialTheme(colorScheme = if (session == null) ShelfColors else ReaderColors) {
         Box(
-            Modifier.fillMaxSize().background(ReaderBackground)
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                 .then(if (session == null) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
