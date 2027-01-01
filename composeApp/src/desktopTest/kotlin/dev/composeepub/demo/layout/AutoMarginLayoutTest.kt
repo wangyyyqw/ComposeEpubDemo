@@ -66,14 +66,21 @@ class AutoMarginLayoutTest {
             val page = layout(body, css, width).first
             val cells = page.tableFlowLines.single().cells
             val lines = page.tableLines
-            val size = lines.first().textLayout.layoutInput.style.fontSize.value
+            // 表格沿用书内基准，窄屏只调整列宽，不缩小单元格文字。
+            val size = 18f * .9f * .95f
+            assertEquals(size, lines.first().textLayout.layoutInput.style.fontSize.value, .01f)
+            assertEquals(size * .8f, lines.last().textLayout.layoutInput.style.fontSize.value, .01f)
+            val label = cells[1].rect
+            val description = cells[2].rect
+            assertEquals(label.right, description.left, .01f)
+            assertEquals(if (width == 320) 278f else 450f, label.width + description.width, .01f)
             if (width == 320) {
-                assertTrue(cells[1].rect.width < cells[2].rect.width)
-                assertEquals(17.1f * .8f, size, .01f)
+                assertTrue(label.width < description.width)
                 assertEquals(5, lines.size)
             } else {
-                assertEquals(157.5f, cells[1].rect.width, .01f)
-                assertEquals(17.1f, size, .01f)
+                // 自动列还会按自然宽度分配余量，min-width 只规定内容下限。
+                assertTrue(label.width >= 120f + 2 * 15f)
+                assertEquals(4, lines.size)
             }
         }
     }
@@ -87,11 +94,12 @@ class AutoMarginLayoutTest {
             val page = layout(body, css, width).first
             val panel = page.backgrounds.single().rect
             val cell = page.tableFlowLines.single().cells.single().rect
-            val expected = minOf(width.toFloat(), 450f + 52f)
+            val inset = 20f + 1f
+            val expected = minOf(width.toFloat(), 450f + 2 * inset)
             assertEquals(expected, panel.width, .01f)
             assertEquals(width / 2f, panel.center.x, .01f)
-            assertEquals(26f, cell.left - panel.left, .01f)
-            assertEquals(26f, panel.right - cell.right, .01f)
+            assertEquals(inset, cell.left - panel.left, .01f)
+            assertEquals(inset, panel.right - cell.right, .01f)
             assertTrue(page.backgrounds.single().backgroundBox?.radius != null)
         }
     }
