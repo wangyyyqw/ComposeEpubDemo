@@ -138,7 +138,7 @@ class BenchmarkTest(unittest.TestCase):
     def test_baseline_probe_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
-            prepare(project, "005503d")
+            prepare(project, "fda87ac2c42b4154d481747705dcaea114965754")
             self.assertFalse((project / "sdk/version.txt").exists())
             paper = (project / PAPER).read_text()
             self.assertIn("layerObserver", paper)

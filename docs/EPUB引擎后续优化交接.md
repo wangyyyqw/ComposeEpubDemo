@@ -1,6 +1,6 @@
 # EPUB 引擎后续优化交接（第 2–5 阶段）
 
-适用仓库 [EpubFlux](https://github.com/wangyyyqw/EpubFlux)。`005503d` 是原计划编制时的代码基线（2026-12-19）；此后实现和验证状态按各任务条目持续归档。08–30 共 23 项已有不同程度实现，未勾选项仍缺条目中列明的验收证据。文中的实现路径是建议，勾选前请附上回归和性能证据。
+适用仓库 [EpubFlux](https://github.com/wangyyyqw/EpubFlux)。2026-12-19 编制计划时的基线在公开历史中对应 `fda87ac2`。历史报告及文件名沿用改写前的标识 `005503d`。08–30 共 23 项已有不同程度实现，未勾选项仍缺条目中列明的验收证据。文中的实现路径是建议，勾选前请附上回归和性能证据。
 
 **待办建议：补齐反向跨章等待的对照数据。** 在脚注样书的第 5 章和第 2 章之间交替跳转，每次章首出现后立即向上一章翻页。分别记录目标已就绪的比例、未命中时的等待、整次翻页耗时。先用同一份样本定位等待发生在哪一步，再改调度。当前已有 Release 真机未命中等待基线，但没有“提前预排”和“手势后请求”的同探针对照；若暂时没有真机，用 `ReaderSessionTest` 中的“显式后退取消尚未交付的正向预排且只提交上一章末页”复现时序。
 
@@ -299,9 +299,10 @@ python3 tools/compare_layout.py "$OUT/layout-before/$STEM/layout.json" \
 
 ### 3. Android 真机对照
 
-用同一份采集工具从已提交的两个版本构建。首轮 `BASE=005503d`，后续阶段改成上一阶段已验收的提交。`CANDIDATE` 为待验收提交，`OUT` 为仓外目录。脚本通过 `git archive` 提取代码，未提交的修改不会进入 APK。
+用同一份采集工具从已提交的两个版本构建。首轮使用下方基线，后续阶段将 `BASE` 改为上一阶段已验收的提交。`CANDIDATE` 为待验收提交，`OUT` 为仓外目录。脚本通过 `git archive` 提取代码，未提交的修改不会进入 APK。
 
 ```sh
+BASE=fda87ac2c42b4154d481747705dcaea114965754
 python3 tools/build_android_benchmark.py --revision "$BASE" --out "$OUT/android-before"
 python3 tools/build_android_benchmark.py --revision "$CANDIDATE" --out "$OUT/android-after"
 ```
