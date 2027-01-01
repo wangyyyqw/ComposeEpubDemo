@@ -43,18 +43,18 @@ python3 tools/build_style_epub.py --out "$out/样式回归.epub"
 
 ### 已有候选包
 
-仅适用于已取得 `0.2.0-rc.2` 的项目。先[校验并解压](docs/快速接入.md#先运行示例)到 `libs/compose-epub-0.2.0-rc.2/`。候选包与主分支有差异，使用该包时请对照随包文档。从首版升级请看[迁移说明](docs/快速接入.md#从首版迁移)。
+仅适用于已取得 `0.2.0-rc.3` 的项目。先[校验并解压](docs/快速接入.md#先运行示例)到 `libs/compose-epub-0.2.0-rc.3/`。从旧候选包升级请先核对[二进制兼容性与重新编译要求](docs/快速接入.md#从旧候选版升级)。首版用户另请阅读[迁移说明](docs/快速接入.md#从首版迁移)。
 
 ```kotlin
 // settings.gradle.kts 的 dependencyResolutionManagement.repositories
 exclusiveContent {
-    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.2/repository") } }
+    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.3/repository") } }
     filter { includeGroup("dev.composeepub") }
 }
 
 // build.gradle.kts 的 commonMain.dependencies，二选一
-implementation("dev.composeepub:epub-compose:0.2.0-rc.2")
-// implementation("dev.composeepub:epub-engine:0.2.0-rc.2")
+implementation("dev.composeepub:epub-compose:0.2.0-rc.3")
+// implementation("dev.composeepub:epub-engine:0.2.0-rc.3")
 ```
 
 ### 使用当前源码
@@ -66,8 +66,8 @@ implementation("dev.composeepub:epub-compose:0.2.0-rc.2")
 includeBuild("../ComposeEpubDemo")
 
 // build.gradle.kts 的 commonMain.dependencies，二选一
-implementation("dev.composeepub:epub-compose:0.2.0-rc.2-SNAPSHOT")
-// implementation("dev.composeepub:epub-engine:0.2.0-rc.2-SNAPSHOT")
+implementation("dev.composeepub:epub-compose:0.2.0-rc.3-SNAPSHOT")
+// implementation("dev.composeepub:epub-engine:0.2.0-rc.3-SNAPSHOT")
 ```
 
 ### 显示阅读区域

@@ -1,8 +1,11 @@
 # Compose EPUB 版本记录
 
-## 尚未发布
+## 0.2.0-rc.3（候选版，未公开发布）
 
-当前源码使用 `0.2.0-rc.2-SNAPSHOT`，布局指纹为 v225。开发快照与已生成的候选包有差异，候选包请配合随包文档使用。
+开发快照为 `0.2.0-rc.3-SNAPSHOT`，布局指纹为 v225。升级时请切换到新文件仓库，保留旧候选包的原始坐标。
+
+- **二进制不兼容。** 历史包中 `CssStyle` 的构造和 `copy` 签名已变化，`ReaderPage` 的 JVM 内部构造签名也有变化。使用这些入口的中间库和宿主必须重新编译，详见[从旧候选版升级](docs/快速接入.md#从旧候选版升级)。
+- 引擎新增 `ReaderPage.isStandaloneImage`、`isStandaloneBackground`、`isCssFullPageImage`、`hidesReaderStatus` 和 `ReaderSession.readsFromRight`。阅读组件的 ABI 基线保持不变。
 
 - 桌面示例可以从源码直接试读 EPUB 或导出翻页过程，无需完整 Demo 的字体。
 - 支持按阅读字距、首行缩进和原文范围重排文字，改进独立封面、浮动内容和窄屏诗列的排版。
