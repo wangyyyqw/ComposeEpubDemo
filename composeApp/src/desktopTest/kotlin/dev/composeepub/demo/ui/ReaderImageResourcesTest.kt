@@ -62,6 +62,36 @@ import kotlin.test.assertTrue
 /** 使用本机 HTTP 服务与真实平台传输、Skia 解码、磁盘缓存，不请求公网资源。 */
 class ReaderImageResourcesTest {
     @Test
+    fun 自动封面区分色块相同但构图相反的窄版() = withFixture { fixture ->
+        fun cover(width: Int, reversed: Boolean): ByteArray {
+            val image = BufferedImage(width, 200, BufferedImage.TYPE_INT_RGB)
+            for (y in 0 until image.height) for (x in 0 until width) {
+                image.setRGB(x, y, if ((y < 100) != reversed) 0x183455 else 0xffeedc)
+            }
+            return ByteArrayOutputStream().also { check(ImageIO.write(image, "png", it)) }.toByteArray()
+        }
+        for (reversed in listOf(false, true)) {
+            val entries = mapOf(
+                "OPS/book.opf" to """
+                    <package><manifest>
+                      <item id="c" href="a.xhtml" media-type="application/xhtml+xml"/>
+                      <item id="art" href="a.png" media-type="image/png" properties="cover-image"/>
+                    </manifest><spine><itemref idref="c"/></spine></package>
+                """.trimIndent().encodeToByteArray(),
+                "OPS/a.xhtml" to """<html><body><img src="a.png"/></body></html>""".encodeToByteArray(),
+                "OPS/a.png" to cover(148, false),
+                "OPS/a~slim.png" to cover(100, reversed),
+            )
+            fixture.withSession(entries) { reader, measurer ->
+                reader.setViewport(IntSize(100, 200), measurer)
+                awaitSessionPage(reader)
+                val expected = if (reversed) "OPS/a.png" else "OPS/a~slim.png"
+                assertEquals(expected, reader.currentPage!!.images.single().resourcePath)
+            }
+        }
+    }
+
+    @Test
     fun `正式会话消费已准备远程图且失败回退保留原文位置`() = withFixture { fixture ->
         fixture.http.respond("/image", fixture.png)
         fixture.withSession(imageBook(fixture.http.url("/image"), fixture.png)) { reader, measurer ->

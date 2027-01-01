@@ -1,7 +1,10 @@
 package dev.composeepub.demo.ui
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.StyledChapter
@@ -26,6 +29,7 @@ import dev.composeepub.engine.EpubImageSources
 import dev.composeepub.engine.EpubRemoteImageRequest
 import dev.composeepub.engine.EpubRemoteMode
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
@@ -233,12 +237,18 @@ internal class ReaderImageResources(
             val facts = metadata[key]
             if (facts?.entryExists == true) bitmaps[facts.sourceKey] = bitmap
         }
-        if (selected != null && selected !in bitmaps) {
-            image(EpubImageReference.Archive(selected), readArchive, target?.width)?.let { bitmaps[selected] = it }
-        }
+        val accepted = if (variant != null && selected != null) {
+            val bitmap = bitmaps[selected] ?: image(EpubImageReference.Archive(selected), readArchive, target.width)
+            val original = bitmaps[variant.originalPath]
+            // 自动推断的窄版须与封面相符，作者显式指定的全屏页仍按声明选择。
+            val rejected = variant.preferSlim && !chapter.spineProperties.fullScreen &&
+                original != null && bitmap != null && !sameCoverArtwork(original, bitmap)
+            if (!rejected && bitmap != null) bitmaps[selected] = bitmap
+            variant.takeUnless { rejected }
+        } else variant
         context.ensureActive()
         scope.coroutineContext.ensureActive()
-        return ReaderPreparedImages(bitmaps, metadata, variant)
+        return ReaderPreparedImages(bitmaps, metadata, accepted)
     }
 
     private fun fullPageTarget(
@@ -985,4 +995,23 @@ private class ReaderImageDiskCache(
             count--
         }
     }
+}
+
+/** 用等比例位置的缩略图比较空间色差，避免将整张封面读回内存。允许轻微重采样和压缩偏色。 */
+private fun sameCoverArtwork(original: ImageBitmap, candidate: ImageBitmap): Boolean {
+    if (original === candidate) return true
+    val side = 12
+    fun sample(image: ImageBitmap): IntArray {
+        val small = ImageBitmap(side, side)
+        Canvas(small).drawImageRect(image, IntOffset.Zero, IntSize(image.width, image.height),
+            IntOffset.Zero, IntSize(side, side), Paint())
+        return IntArray(side * side).also { small.readPixels(it) }
+    }
+    val a = sample(original)
+    val b = sample(candidate)
+    fun channel(value: Int, shift: Int) = value ushr shift and 255
+    val difference = a.indices.sumOf { i ->
+        (0..24 step 8).maxOf { shift -> abs(channel(a[i], shift) - channel(b[i], shift)) }
+    }
+    return difference <= 32 * a.size
 }
