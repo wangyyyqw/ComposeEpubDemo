@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EpubFlux · EPUB 排版与渲染引擎</title>
+  <meta name="description" content="用 EpubFlux 为 Android、iOS 和桌面阅读器接入 EPUB 解析、CSS 排版、分页绘制与原文定位。查看真实书籍的复杂版式和 Kotlin 接入示例。">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body id="top">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C9 4 5 4 2 4v15c3 0 7 0 10 2 3-2 7-2 10-2V4c-3 0-7 0-10 2v15"/></symbol>
+  </svg>
+  <header class="wrap">
+    <a class="brand" href="#top"><img src="mark.svg" width="36" height="36" alt="">EpubFlux</a>
+    <nav aria-label="主导航">
+      <a href="#gallery">排版实拍</a><a href="#engine">引擎能力</a><a href="#start">快速接入</a>
+    </nav>
+    <a class="github" href="https://github.com/wangyyyqw/EpubFlux">
+      <svg viewBox="0 0 24 24" aria-hidden="true" style="fill:currentColor;stroke:none"><path d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.6-1.4-1.4-1.7-1.4-1.7-1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1 1.9 2.8 1.4 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.3-3.2-.2-.3-.6-1.5.1-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.2-1.5 3.2-1.2 3.2-1.2.7 1.7.3 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.1c0 .3.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></svg>
+      GitHub <svg><use href="#out"/></svg>
+    </a>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div class="intro">
+        <a class="version" href="https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5">v0.2.0-rc.5 <span>候选版</span><svg><use href="#arrow"/></svg></a>
+        <h1 id="title"><em>EPUB</em> 排版与渲染引擎</h1>
+        <p>用一套 Kotlin Multiplatform API，为 Android、iOS 和桌面阅读器接入 EPUB。</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-0.2.0-rc.5.zip"><svg><use href="#download"/></svg>下载 SDK</a>
+          <a class="button" href="#start"><svg><use href="#book"/></svg>快速接入</a>
+        </div>
+      </div>
+      <div id="gallery" role="group" aria-label="复杂排版真机实拍">
+        <svg class="lines" viewBox="0 0 1500 540" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="spread">
+          <button class="phone" data-caption="《格林童话》" data-description="大幅木刻插画浮在左侧，段首的「在」占两行。文字先沿插画右侧的窄栏排列，越过图底后恢复整行宽度。">
+            <img src="images/grimm.png" alt="格林童话的浮动插画、窄栏绕排和首字下沉">
+            <span>浮动绕排</span>
+          </button>
+          <button class="phone" data-caption="《红楼梦脂评汇校本》" data-description="回目上下用细线分隔。正文中的黑底批注标记、褐色书法字和灰色小字夹批，在同一行里交替出现。">
+            <img src="images/honglou.png" alt="红楼梦第一回的装饰回目、异色夹批与多种字号">
+            <span>异色夹批</span>
+          </button>
+          <button class="phone" data-caption="《看不见的城市》" data-description="通栏章首画下是居中的小标题。第二幅插图与下沉的首字并排，正文绕过插图后铺满版心。">
+            <img fetchpriority="high" src="images/cities.png" alt="城市与记忆之一，通栏版画、标题、下沉首字和环绕插图">
+            <span>多图混排</span>
+          </button>
+          <button class="phone" data-caption="《阅微草堂笔记》" data-description="原文、译文采用不同字体。红色纹饰和双线标出小节，黑色图像注号嵌在字间。切换截图可查看第一个注号对应的脚注。" data-note="images/footnote.png">
+            <img src="images/yuewei.png" alt="阅微草堂笔记的图像注号、装饰分隔线与原文译文对排">
+            <span>图文脚注</span>
+          </button>
+          <button class="phone" data-caption="《EPub指南——从入门到放弃》" data-description="上下两张表分别采用省线表和三线表。两级表头同时跨行和跨列，表头、首列与数值区使用不同的底色和边框。">
+            <img src="images/tables.png" alt="两张表格对照，显示合并单元格、分级表头和不同边框">
+            <span>跨行跨列表格</span>
+          </button>
+        </div>
+        <button class="enlarge">
+          <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M10 7v6m-3-3h6"/></svg>
+          放大查看真机截图
+        </button>
+        <p class="device">魅族 20 · Android 16 · EpubFlux 0.2.0-rc.5</p>
+      </div>
+    </section>
+    <section class="details wrap" id="engine">
+      <p class="kicker">引擎能力</p>
+      <h2>从 EPUB 文件到可绘制的书页</h2>
+      <div class="features">
+        <article>
+          <svg viewBox="0 0 104 72" aria-hidden="true"><rect x="2" y="3" width="92" height="66" rx="3"/><path d="M13 50h70M13 58h48M55 14h28m-28 9h28m-28 9h28m-28 9h28"/><path class="accent" d="M13 12h34v30H13zM13 36l10-11 7 7 6-5 11 11"/><circle cx="37" cy="20" r="3"/></svg>
+          <h3>解析书内样式</h3>
+          <p>读取 XHTML、CSS 和内嵌字体，处理浮动插图、表格与行内注释。书页随版心宽度和字号重新排版。</p>
+          <a href="https://github.com/wangyyyqw/EpubFlux/blob/main/docs/EPUB样式回归.md">查看样式用例 <svg><use href="#out"/></svg></a>
+        </article>
+        <article>
+          <svg viewBox="0 0 104 72" aria-hidden="true"><rect x="44" y="3" width="49" height="66" rx="3"/><path d="M57 16h25m-25 9h25m-25 9h25m-25 9h25m-25 9h15"/><rect class="accent" x="2" y="3" width="50" height="66" rx="3"/><path class="accent" d="M12 16h29m-29 9h29m-29 9h29m-29 9h20M25 58H11m6-6-6 6 6 6"/></svg>
+          <h3>控制绘制与翻页</h3>
+          <p>直接绘制整页，或取出行框、图片和装饰自行绘制。用相邻页预览实现翻页动画，也可以接入连续滚动。</p>
+          <a href="https://github.com/wangyyyqw/EpubFlux/blob/main/docs/API使用指南.md#宿主自行绘制翻页过程">查看绘制示例 <svg><use href="#out"/></svg></a>
+        </article>
+        <article>
+          <svg viewBox="0 0 104 72" aria-hidden="true"><rect x="2" y="3" width="92" height="66" rx="3"/><path d="M13 16h47M13 26h70M13 36h70M13 46h70M13 56h46"/><path class="accent" d="M67 3h16v16l-8-5-8 5zM22 30h51v12H22z"/><path d="M26 36h43"/></svg>
+          <h3>按原文定位</h3>
+          <p>把触摸坐标映射回书中原文，用于选区、高亮与脚注。保存 EPUB CFI，换字号或调整窗口后从原文位置继续读。</p>
+          <a href="https://github.com/wangyyyqw/EpubFlux/blob/main/docs/API使用指南.md#保存和恢复完整阅读位置">查看进度恢复 <svg><use href="#out"/></svg></a>
+        </article>
+      </div>
+      <p class="scope">主要适配可重排 EPUB。复杂固定版式支持有限，音视频播放由应用处理。</p>
+    </section>
+    <section id="start">
+      <div class="wrap setup">
+        <div>
+          <p class="kicker">快速接入</p>
+          <h2>排出第一页</h2>
+          <p>解压 SDK，将其中的 <code>repository/</code> 配为本地 Maven 仓库，再向 <code>commonMain</code> 添加引擎依赖。</p>
+          <p>在协程里传入 EPUB 路径，按正文区的宽高调用 <code>layout</code>。示例读取首页文字，绘制时可在会话内调用 <code>page.draw(drawScope)</code>。</p>
+          <div class="links">
+            <a href="https://github.com/wangyyyqw/EpubFlux/blob/main/docs/快速接入.md">接入指南 <svg><use href="#out"/></svg></a>
+            <a href="https://github.com/wangyyyqw/EpubFlux/blob/main/docs/API使用指南.md">API 文档 <svg><use href="#out"/></svg></a>
+            <a href="https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-0.2.0-rc.5.zip.sha256">SDK 校验文件 <svg><use href="#download"/></svg></a>
+          </div>
+        </div>
+        <div class="sample">
+          <div class="code-head"><span>Kotlin</span><button id="copy" aria-live="polite"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span>复制代码</span></button></div>
+          <pre tabindex="0"><code id="snippet"><b>import</b> dev.epubflux.engine.EpubFlux
+<b>import</b> dev.epubflux.engine.EpubReadingRequest
+<b>import</b> dev.epubflux.engine.read
+<b>import</b> okio.Path
+
+<b>suspend fun</b> <i>readPage</i>(engine: EpubFlux, file: Path) {
+    engine.read(EpubReadingRequest(file)) { book -&gt;
+        <b>val</b> page = book.layout(<u>360</u>, <u>480</u>, fontSize = <u>18f</u>)
+        println(page.sourceText)
+    }
+}</code></pre>
+        </div>
+      </div>
+    </section>
+    <section class="reader wrap" id="reader">
+      <button class="phone" data-caption="示例阅读器的书架" data-description="导入本地 EPUB 后，可以按书名或作者搜索，并在封面和列表视图间切换。">
+        <img loading="lazy" src="images/bookshelf.png" alt="放大查看示例阅读器的三列封面书架">
+      </button>
+      <div>
+        <p class="kicker">示例阅读器</p>
+        <h2>用自己的 EPUB 试读</h2>
+        <p>安装 Android 示例阅读器，导入本地书籍，检查复杂版式、翻页和脚注交互。阅读器和 Compose 阅读组件均为可选项，已有界面的项目可以单独接入引擎。</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk"><svg><use href="#download"/></svg>下载 Android APK</a>
+          <a href="https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk.sha256">SHA-256 <svg><use href="#download"/></svg></a>
+        </div>
+        <small>0.2.0-rc.5 调试版 · Android API 24+ · 不附带书籍</small>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="mark.svg" width="30" height="30" alt="">EpubFlux</a>
+    <span>截图仅用于展示排版，书中文字与插图版权归原权利人所有。</span>
+    <a href="https://github.com/wangyyyqw/EpubFlux/blob/main/LICENSE">Apache-2.0 <svg><use href="#out"/></svg></a>
+  </footer>
+  <dialog aria-labelledby="caption">
+    <button class="close" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+    <div class="viewer">
+      <a id="original" target="_blank" rel="noopener" aria-label="在新标签页打开原图"><img id="full" alt=""></a>
+      <div class="info" aria-live="polite">
+        <p class="kicker" id="counter"></p>
+        <h2 id="caption"></h2>
+        <p id="description"></p>
+        <button id="note" hidden>查看脚注弹窗</button>
+        <div class="controls">
+          <button aria-label="上一张"><svg><use href="#arrow"/></svg></button>
+          <button aria-label="下一张"><svg><use href="#arrow"/></svg></button>
+          <a id="source" target="_blank" rel="noopener">查看原图 <svg><use href="#out"/></svg></a>
+        </div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
