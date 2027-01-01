@@ -29,3 +29,14 @@ keystore.properties
 *.epub
 *.log
 out/
+
+# 仅在本地保留的开发记录
+/docs/EPUB引擎后续优化交接.md
+/docs/EPUB引擎排版问题清单.md
+/docs/EPUB引擎架构演进与样式兼容性优化方案.md
+/docs/EPUB样式兼容性清单.md
+/docs/Spectacular排版差异审计.md
+/docs/公共API与第三方接入审计.md
+/docs/实施与验收台账.md
+/docs/引擎能力与公共API审计.md
+/docs/项目审计与修复计划.md

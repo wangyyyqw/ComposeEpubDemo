@@ -1,6 +1,6 @@
 # 参与 EpubFlux 和 Compose 阅读组件开发
 
-先按[首页](README.md#从源码试读)运行轻量示例。修复引擎或组件时可直接[验证独立宿主](README.md#验证与复现)，无需准备完整 Demo 的字体和外部书库。
+先按[首页](README.md#从源码试读)运行轻量示例。修复引擎或组件时可直接[验证独立宿主](README.md#适配与验证)，无需准备完整 Demo 的字体和外部书库。
 
 ## 反馈问题
 
@@ -40,7 +40,7 @@ exclusiveContent {
 
 ## 验证第三方接入
 
-[integration/consumer](integration/consumer) 是独立 Gradle 工程。日常用[组合构建](README.md#验证与复现)直接验证源码。检查本地 Maven 快照时，完成本地发布后运行以下命令。测试会自行生成两章 EPUB，无需另备样书。
+[integration/consumer](integration/consumer) 是独立 Gradle 工程。日常用[组合构建](README.md#适配与验证)直接验证源码。检查本地 Maven 快照时，完成本地发布后运行以下命令。测试会自行生成两章 EPUB，无需另备样书。
 
 ```sh
 ./gradlew --offline -p integration/consumer desktopTest
@@ -55,11 +55,15 @@ exclusiveContent {
 
 在已配置 Android SDK 与 Xcode 的 macOS 上运行 `./gradlew --offline checkPublicApi`。首次缺少 Kotlin 校验工具时去掉 `--offline`。检查覆盖两个库的桌面、Android 和 iOS 签名，只读取已审核的版本基线。普通模块 `check` 也会执行对应校验。源码示例和类型别名另用上面的独立工程验证。
 
-提交公开接口变更前，按[兼容性检查与基线更新说明](docs/引擎能力与公共API审计.md#版本兼容性检查)审核签名差异。使用 Maven 本地仓库时，确认宿主解析到本次构建的快照。验证候选版时，改用解压包的独占仓库配置。
+签名有变化时，先用对应模块的 `dumpLegacyAbi` 任务生成候选签名，对比模块下的 `build/kotlin/abi-legacy/` 和 `api/`。确认兼容性或提供迁移说明后，再对变更模块运行 `updateLegacyAbi`，审核基线差异并重跑 `checkPublicApi`。
+
+使用 Maven 本地仓库时，确认宿主解析到本次构建的快照。验证候选版时，改用解压包的独占仓库配置。
 
 ## 完整示例的字体与打包
 
-Android 和 macOS 的完整 Demo 需要[固定字体输入](README.md#android-与-macos-示例应用的离线字体输入)。已有获准使用的 Spectacular 本地仓库时，可从固定提交提取文件。以下示例假设两个仓库位于同一父目录，从 EpubFlux 仓库根目录执行。
+Android 和 macOS 的示例阅读器需要 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`，这些文件未随仓库分发。将三个文件放在仓外同一目录，用 `EPUB_READER_FONTS_DIR` 或优先级更高的 `-PreaderFontsDir=/绝对路径/字体目录` 指定。构建时按[字体清单](composeApp/reader-fonts.tsv)校验文件长度和 SHA-256。
+
+已有获准使用的 Spectacular 本地仓库时，可从固定提交提取文件。以下示例假设两个仓库位于同一父目录，从 EpubFlux 仓库根目录执行。
 
 ```sh
 export EPUB_READER_FONTS_DIR="$(mktemp -d)"
@@ -69,6 +73,13 @@ git -C ../Spectacular archive 9da4dc26870cc849df83b3e770aa829e7a96ba65:apps/read
 ```
 
 任务将两份字体、许可与清单打包到 APK 的 `assets/reader-fonts/` 或 macOS 的 classpath `reader-fonts/`。macOS 运行、测试和打包共用这些输入。Windows 使用系统字体。对照采集所需的思源字体另行配置。
+
+| 平台 | 运行与打包 |
+| --- | --- |
+| Android | `./gradlew --offline :composeApp:assembleDebug`，APK 位于 `composeApp/build/outputs/apk/debug/`。 |
+| iOS | 在 Xcode 打开 `iosApp/ComposeEpubDemo.xcodeproj`，选择 `ComposeEpubDemo` 方案和 arm64 模拟器。真机需配置签名团队。若脚本提示缓存缺失，可设置 `COMPOSE_GRADLE_ONLINE=1` 后重跑 `xcodebuild`。 |
+| macOS | `./gradlew --offline :composeApp:run` 启动，`./gradlew --offline :composeApp:packageDmg` 生成 DMG。 |
+| Windows | `gradlew.bat --offline :composeApp:run` 启动。安装 WiX Toolset 3 后可用 `gradlew.bat --offline :composeApp:packageMsi` 生成 MSI。 |
 
 桌面安装包位于 `composeApp/build/compose/binaries/main/`。macOS 可先运行 `./gradlew --offline :composeApp:createDistributable` 生成本地 `.app`。若使用 Homebrew OpenJDK 17 遇到 Compose 发行方检查，可加 `-Pcompose.desktop.packaging.checkJdkVendor=false`，随后实际启动检查。使用 `_JAVA_OPTIONS='-Duser.home=/绝对路径/隔离目录'` 启动 `.app/Contents/MacOS/ComposeEpubDemo` 可将书库隔离到指定目录。
 
@@ -110,7 +121,3 @@ EPUB 样本、字体、安装包、截图、布局 JSON 和日志存放在本地
 任务检查公开签名，在 `build/sdk/<版本>/` 暂存 ZIP，检查包内版本、文档和各平台产物后解压。随包的独立宿主只使用解压仓库中的 EPUB 库，纯引擎和含组件两轮测试都通过后，才将 ZIP 和同名 `.sha256` 交付到 `build/distributions/`。同名文件已存在时只接受相同内容。打包和发布本地快照请分两次调用 Gradle。
 
 打包后可用 `python3 -m unittest discover -s tools -p test_epub_sdk.py` 复验。测试在临时目录中替换候选包的版本、库文件和宿主用例，确认失败不交付、同名不同内容不覆盖。没有本地候选包时只检查接入坐标与随包工程配置。
-
-## 历史记录
-
-[实施与验收台账](docs/实施与验收台账.md)、[排版问题清单](docs/EPUB引擎排版问题清单.md)和[第三方接入审计](docs/公共API与第三方接入审计.md)记录了各阶段的验证条件和已知差异。复现时请先核对记录对应的提交和平台。
