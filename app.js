@@ -9,7 +9,6 @@ const shots = Array.from(document.querySelectorAll(".phone"))
 const spread = document.querySelector(".spread")
 const dialog = document.querySelector("dialog")
 const full = document.querySelector("#full")
-const note = document.querySelector("#note")
 const [previous, next] = document.querySelectorAll(".controls button")
 let current = 0
 
@@ -29,18 +28,10 @@ function display(index) {
   document.querySelector("#description").textContent = shot.dataset.description
   const label = shot.querySelector("span")?.textContent || "书架"
   document.querySelector("#counter").textContent = `${current + 1} / ${shots.length}　${label}`
-  note.hidden = !shot.dataset.note
-  note.textContent = "查看脚注弹窗"
   if (!dialog.open) dialog.showModal()
 }
 
 shots.forEach((shot, index) => shot.onclick = () => display(index))
-note.onclick = () => {
-  const shot = shots[current]
-  if (full.getAttribute("src") === shot.dataset.note) return display(current)
-  showImage(shot.dataset.note, "点击第一处注号后，原文上方弹出脚注释义")
-  note.textContent = "返回原文截图"
-}
 previous.onclick = () => display(current - 1)
 next.onclick = () => display(current + 1)
 dialog.querySelector(".close").onclick = () => dialog.close()

@@ -90,8 +90,8 @@ article>svg {width:100px;height:70px;stroke-width:1.45}
 .accent {stroke:var(--red);fill:#f9e8dc}
 h3 {font-size:26px;margin:18px 0 14px}
 article p {min-height:5.1em;margin-bottom:20px}
-article a,.links a,#note {color:var(--red)}
-article a:hover,.links a:hover,#note:hover,.reader a:not(.button):hover {text-decoration:underline;text-underline-offset:4px}
+article a,.links a {color:var(--red)}
+article a:hover,.links a:hover,.reader a:not(.button):hover {text-decoration:underline;text-underline-offset:4px}
 .scope {font-size:14px;border-top:1px solid var(--rule);padding-top:22px}
 #start {background:#f1eee5}
 .setup {display:grid;grid-template-columns:4fr 6fr;gap:6%;align-items:center;padding:84px 0}
@@ -123,9 +123,8 @@ dialog::backdrop {background:#161510ed}
 #full {height:min(84dvh,1050px);max-width:48vw;object-fit:contain;border-radius:7px}
 .info {width:min(320px,33vw)}
 .info h2 {font-size:clamp(26px,2vw,34px);margin-left:-.5em}
-#counter,#note {color:#ffab90}
+#counter {color:#ffab90}
 #description {margin:16px 0;color:#e8e4dc}
-#note {padding:6px 0}
 .close,.controls button {display:grid;place-items:center;width:44px;height:44px;border:1px solid #ffffff70;border-radius:50%}
 .close {position:fixed;top:18px;right:18px}
 .controls {gap:15px;margin-top:26px}
