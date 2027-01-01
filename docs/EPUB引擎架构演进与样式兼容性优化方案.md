@@ -319,7 +319,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 
 ## 9. 现有命令与本次核查
 
-以下命令在 ComposeEpubDemo 根目录运行。优先使用本地依赖。macOS 宿主测试需要 `EPUB_READER_FONTS_DIR` 指向符合 [字体清单](../composeApp/reader-fonts.tsv) 的两份 Moyu 字体和许可。四份思源对照字体用于另行采集，不能代替宿主输入。
+以下命令在 EpubFlux 仓库根目录运行。优先使用本地依赖。macOS 宿主测试需要 `EPUB_READER_FONTS_DIR` 指向符合 [字体清单](../composeApp/reader-fonts.tsv) 的两份 Moyu 字体和许可。四份思源对照字体用于另行采集，不能代替宿主输入。
 
 ### 9.1 已执行的快速回归
 

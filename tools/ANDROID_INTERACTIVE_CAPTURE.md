@@ -38,7 +38,7 @@
 以下为主代理后续命令，本轮未执行。示例以 overlay 已合入且 S72 生产源码已定稿为前提。`--capture-tools` 支持部分覆盖目录，其余原工具仍读 `--project/tools`；若主 runner 在本轮基线后又有变化，应只迁移下述一行接线，不能覆盖后续生产配套更新。
 
 ```sh
-# 从 ComposeEpubDemo 根目录执行。
+# 从 EpubFlux 仓库根目录执行。
 project="$PWD"
 stage="${TMPDIR%/}/epub-capture-s72-run-01"
 builder="$project/tools/build_interactive_android_capture.py"

@@ -63,7 +63,7 @@ implementation("dev.composeepub:epub-compose:0.2.0-rc.5")
 
 ```kotlin
 // settings.gradle.kts 顶层
-includeBuild("../ComposeEpubDemo")
+includeBuild("../EpubFlux")
 
 // build.gradle.kts 的 commonMain.dependencies，二选一
 implementation("dev.composeepub:epub-compose:0.2.0-rc.5-SNAPSHOT")

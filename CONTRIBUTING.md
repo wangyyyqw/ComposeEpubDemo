@@ -59,7 +59,7 @@ exclusiveContent {
 
 ## 完整示例的字体与打包
 
-Android 和 macOS 的完整 Demo 需要[固定字体输入](README.md#android-与-macos-示例应用的离线字体输入)。已有获准使用的 Spectacular 本地仓库时，可从固定提交提取文件。以下示例假设两个仓库位于同一父目录，从 ComposeEpubDemo 根目录执行。
+Android 和 macOS 的完整 Demo 需要[固定字体输入](README.md#android-与-macos-示例应用的离线字体输入)。已有获准使用的 Spectacular 本地仓库时，可从固定提交提取文件。以下示例假设两个仓库位于同一父目录，从 EpubFlux 仓库根目录执行。
 
 ```sh
 export EPUB_READER_FONTS_DIR="$(mktemp -d)"

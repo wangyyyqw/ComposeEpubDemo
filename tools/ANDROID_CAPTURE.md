@@ -2,7 +2,7 @@
 
 先用 `basic.epub` 验证正式入口和逐项比较。用 `mixed.epub` 检查多页章节、补充平面字符、中西混排、RTL、硬换行及行内图。复采直接复用已有样本，不重新打包 EPUB。`build_mixed_epub.py` 只用于明确需要另建样本的场合。
 
-下列命令在 ComposeEpubDemo 工程内执行。样本、字体和证据使用工程外路径。Flutter 基线为 `9da4dc26870cc849df83b3e770aa829e7a96ba65`。采集器从显式传入的 Flutter 仓库导出该提交，在临时目录用 `EpubFormatOpener.openFile`、`loadChapter`、`loadAnchorChapter` 和 `PagePainter` 运行。
+下列命令在 EpubFlux 仓库根目录执行。样本、字体和证据使用工程外路径。Flutter 基线为 `9da4dc26870cc849df83b3e770aa829e7a96ba65`。采集器从显式传入的 Flutter 仓库导出该提交，在临时目录用 `EpubFormatOpener.openFile`、`loadChapter`、`loadAnchorChapter` 和 `PagePainter` 运行。
 
 ```sh
 # 从仓库根目录运行，按本机目录调整以下路径。
