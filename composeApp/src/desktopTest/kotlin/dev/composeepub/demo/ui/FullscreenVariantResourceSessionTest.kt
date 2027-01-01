@@ -64,6 +64,39 @@ import org.jetbrains.skia.Surface
 
 class FullscreenVariantResourceSessionTest {
     @Test
+    fun 自动封面不因窄版文件名而换成另一张画面() {
+        val entries = coverEntries()
+        entries["OPS/cover.png"] = png(140, 192, 0xff183455.toInt())
+        entries["OPS/cover~slim.png"] = png(108, 240, 0xffffeedc.toInt())
+        fixture(entries) { book, resources ->
+            val prepared = prepare(book, resources)
+            val page = pages(book, prepared).single()
+            val image = page.images.single()
+            assertEquals("OPS/cover.png", image.resourcePath)
+            assertEquals(setOf("OPS/cover.png"), prepared.bitmaps.keys)
+            assertTrue(page.fullPageArtwork)
+            assertTrue(assertNotNull(image.fullPagePaint).floating)
+            assertEquals(0xff183455.toInt(), paint(page).getRGB(50, 100))
+        }
+    }
+
+    @Test
+    fun 同画面窄版和作者显式指定的全屏窄版仍可铺满() {
+        for (flags in listOf("", "duokan-page-fullscreen")) {
+            val entries = coverEntries(flags = flags)
+            entries["OPS/cover.png"] = png(140, 192, 0xff183455.toInt())
+            val slimColor = if (flags.isEmpty()) 0xff193656 else 0xffffeedc
+            entries["OPS/cover~slim.png"] = png(108, 240, slimColor.toInt())
+            fixture(entries) { book, resources ->
+                val page = pages(book, prepare(book, resources)).single()
+                assertEquals("OPS/cover~slim.png", page.images.single().resourcePath)
+                assertTrue(assertNotNull(page.images.single().fullPagePaint).fill)
+                assertEquals(slimColor.toInt(), paint(page).getRGB(0, 0))
+            }
+        }
+    }
+
+    @Test
     fun 书架封面和同目录多格式窄图都不改变普通页() {
         val entries = coverEntries()
         entries["OPS/cover~slim.JPG"] = jpeg(5, 9)
