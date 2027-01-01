@@ -6,7 +6,7 @@
 
 引擎基于 Kotlin Multiplatform，使用 Compose UI 排版，支持 Android API 24+、桌面 JVM 17 和 iOS arm64 真机及模拟器。
 
-[运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
+[下载 SDK 0.2.0-rc.5](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5) · [运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
 
 ## 引擎能做什么
 
@@ -40,12 +40,12 @@ python3 tools/build_style_epub.py --out "$out/样式回归.epub"
 
 ## 接入现有工程
 
-当前提供源码和本地构建方式，尚未发布到公共 Maven 仓库。以下示例使用 Kotlin 2.2.21 和 Compose Multiplatform 1.9.3。
+可以使用 GitHub 预发布版随附的本地 Maven 仓库，也可以直接接入源码。以下示例使用 Kotlin 2.2.21 和 Compose Multiplatform 1.9.3。
 
 <details>
-<summary>已取得 0.2.0-rc.5 候选包时，使用包内 Maven 仓库</summary>
+<summary>使用 0.2.0-rc.5 SDK 中的 Maven 仓库</summary>
 
-先[校验并解压](docs/快速接入.md#先运行示例)到 `libs/EpubFlux-0.2.0-rc.5/`。从旧版升级请先核对[改名与重新编译要求](docs/快速接入.md#从旧候选版升级)。
+下载 [SDK 压缩包](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-0.2.0-rc.5.zip)和 [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-0.2.0-rc.5.zip.sha256)，[校验并解压](docs/快速接入.md#先运行示例)到 `libs/EpubFlux-0.2.0-rc.5/`。从旧版升级请先核对[改名与重新编译要求](docs/快速接入.md#从旧候选版升级)。
 
 ```kotlin
 // settings.gradle.kts 的 dependencyResolutionManagement.repositories

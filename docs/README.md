@@ -4,7 +4,7 @@
 
 ## 接入引擎
 
-- [从源码试读](../README.md#从源码试读) · [在现有工程中使用源码](../README.md#使用当前源码) · [使用本地候选包](快速接入.md)
+- [从源码试读](../README.md#从源码试读) · [在现有工程中使用源码](../README.md#使用当前源码) · [下载并接入预发布版 SDK](快速接入.md)
 - [创建平台引擎与选择文件](快速接入.md#创建引擎和选择文件) · [检查 EPUB 可读性](API使用指南.md#检查-epub-可读性) · [读取书架信息](API使用指南.md#只读取书架信息)
 - [分页与绘制示例](../sdk/examples/engine/src/commonMain/kotlin/Read.kt) · [独立宿主测试](../integration/consumer/src)
 

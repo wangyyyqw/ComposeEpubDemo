@@ -2,7 +2,7 @@
 
 EpubFlux 为 Android、桌面 JVM 和 iOS arm64 真机及模拟器提供 EPUB 解析、CSS 排版、分页绘制和原文定位。引擎可独立接入，配套的 Compose 阅读组件用于快速验证排版和交互。
 
-本候选版仅供本地验收。使用旧版的项目请先阅读[从旧候选版升级](../docs/快速接入.md#从旧候选版升级)或[从首版迁移](../docs/快速接入.md#从首版迁移)。
+此 SDK 为 [0.2.0-rc.5 预发布版](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5)。使用旧版的项目请先阅读[从旧候选版升级](../docs/快速接入.md#从旧候选版升级)或[从首版迁移](../docs/快速接入.md#从首版迁移)。
 
 1. 将整个解压目录放到宿主项目的 `libs/EpubFlux-0.2.0-rc.5/`。
 2. 按[仓库配置](../docs/快速接入.md#添加到现有工程)将 `dev.epubflux` 限定到本包的文件仓库，保留 `google()` 和 `mavenCentral()`。
