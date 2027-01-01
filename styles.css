@@ -65,6 +65,19 @@ p {color:var(--muted);text-wrap:pretty}
 }
 .enlarge {font-size:14px;padding:8px 16px;color:var(--red)}
 .device,small {font-size:13px;color:#716c62}
+.examples {border-top:1px solid var(--rule);padding:60px 0 42px}
+.examples-head,.browse {display:flex;align-items:center;gap:10px}
+.examples-head {justify-content:space-between;align-items:end}
+.browse button {display:grid;place-items:center;border-radius:50%;width:44px;height:44px;border:1px solid #c9c5ba}
+.browse button:first-child {transform:rotate(180deg)}
+.browse button:disabled {color:#bbb7ad;cursor:default}
+#pages {
+  display:flex;gap:24px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;
+  padding:34px 6px 18px;scroll-padding:6px;scrollbar-width:thin;scrollbar-color:#c3b7a9 transparent;
+}
+#pages .phone {width:calc((100% - 96px) / 5);scroll-snap-align:start}
+#pages img {border-radius:5px;box-shadow:0 1px 3px #48301d24,0 7px 15px #48301d12}
+#pages span {display:block;font:600 16px/1.5 var(--serif);margin-top:15px}
 .details {border-top:1px solid var(--rule);padding:84px 0}
 .kicker {display:flex;align-items:center;gap:10px;color:var(--red);font-weight:650;font-size:14px;letter-spacing:.09em;margin-bottom:14px}
 .kicker::before {content:"";width:26px;height:2px;background:currentColor}
@@ -119,6 +132,7 @@ dialog::backdrop {background:#161510ed}
 .controls button:first-child {transform:rotate(180deg)}
 dialog button:hover {background:#ffffff12;color:white}
 @media (max-width:960px) {
+  #pages .phone {width:calc((100% - 48px) / 3)}
   .setup {grid-template-columns:100%;gap:36px}
   .features {gap:24px;grid-template-columns:100%;margin:34px 0}
   article,article + article {border:0;padding:0;display:grid;grid-template-columns:120px 1fr}
@@ -130,6 +144,13 @@ dialog button:hover {background:#ffffff12;color:white}
   .wrap {width:92%}
 }
 @media (max-width:760px) {
+  .examples {padding:38px 0 24px}
+  .examples h2 {font-size:clamp(23px,6.6vw,32px)}
+  .browse {gap:6px}
+  .browse button {width:38px;height:38px}
+  #pages {gap:16px;padding-top:24px}
+  #pages .phone {width:calc((100% - 16px) / 2)}
+  #pages span {font-size:14px}
   header {height:66px}
   nav {position:static;transform:none;margin-left:auto;margin-right:18px}
   nav a:not(:first-child),.github svg:last-child {display:none}
@@ -173,6 +194,6 @@ dialog button:hover {background:#ffffff12;color:white}
   .reader .actions {gap:8px}
 }
 @media (prefers-reduced-motion:reduce) {
-  :root {scroll-behavior:auto}
+  :root,#pages {scroll-behavior:auto}
   button,a {transition:none}
 }

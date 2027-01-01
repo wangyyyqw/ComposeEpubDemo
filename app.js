@@ -24,7 +24,7 @@ function display(index) {
   current = (index + shots.length) % shots.length
   const shot = shots[current]
   const image = shot.querySelector("img")
-  showImage(image.src, image.alt)
+  showImage(shot.dataset.original || image.src, image.alt)
   document.querySelector("#caption").textContent = shot.dataset.caption
   document.querySelector("#description").textContent = shot.dataset.description
   const label = shot.querySelector("span")?.textContent || "书架"
@@ -68,6 +68,19 @@ document.querySelector(".enlarge").onclick = () => {
   const nearest = [...spread.children].reduce((a, b) => distance(a) < distance(b) ? a : b)
   nearest.click()
 }
+
+const pages = document.querySelector("#pages")
+const [back, forward] = document.querySelectorAll(".browse button")
+
+function updateBrowse() {
+  back.disabled = pages.scrollLeft <= 1
+  forward.disabled = pages.scrollLeft + pages.clientWidth >= pages.scrollWidth - 1
+}
+
+back.onclick = () => pages.scrollBy({ left: -pages.clientWidth })
+forward.onclick = () => pages.scrollBy({ left: pages.clientWidth })
+pages.addEventListener("scroll", updateBrowse)
+new ResizeObserver(updateBrowse).observe(pages)
 
 const copy = document.querySelector("#copy")
 copy.onclick = async () => {
