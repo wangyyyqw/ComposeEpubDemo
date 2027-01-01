@@ -21,13 +21,19 @@
 
 ## 示例阅读器真机截图
 
-在魅族 20（Android 16）上导入 12 本 EPUB 后，书架按三列展示封面。打开《长安的荔枝》第一章，可以看到章首插图与正文的排版效果。
+以下截图来自魅族 20（Android 16）。点击预览图可查看大图，也可以在[项目主页](https://wangyyyqw.github.io/EpubFlux/#gallery)浏览更多排版样张。
 
-<p align="center">
-  <img src="docs/images/bookshelf.png" alt="EpubFlux 书架，三列封面和书名，上方可搜索、导入和切换视图" width="36%">
-  &nbsp;&nbsp;
-  <img src="docs/images/reading.png" alt="《长安的荔枝》第一章，显示章首插图、正文和阅读进度" width="36%">
-</p>
+| 书架 | 章首插图 | 图文绕排 |
+| :---: | :---: | :---: |
+| [![三列封面书架，顶部可搜索书名或作者](site/images/preview/bookshelf.webp)](site/images/bookshelf.webp) | [![《长安的荔枝》第一章，荔枝插画与章节标题并排](docs/images/preview/reading.webp)](docs/images/reading.webp) | [![《看不见的城市》的通栏版画、浮动插图和绕排正文](site/images/preview/cities.webp)](site/images/cities.webp) |
+
+| 多看头图 | 多看画廊 | 全页背景 |
+| :---: | :---: | :---: |
+| [![《重塑千禧年代》的菱形城市拼图和竖置书名](site/images/preview/skyline.webp)](site/images/skyline.webp) | [![《我，救世组织神秘领袖》人物图鉴中的插画、简介和图片切换控件](site/images/preview/portraits.webp)](site/images/portraits.webp) | [![《普罗之主》简介页的渐变背景、同心圆和旋转书名](site/images/preview/spirals.webp)](site/images/spirals.webp) |
+
+| 行间注音 | 异色夹批 | 合并单元格 |
+| :---: | :---: | :---: |
+| [![《西游记》的朱红首字下沉和地支上方的拼音](site/images/preview/journey.webp)](site/images/journey.webp) | [![《红楼梦脂评汇校本》正文中穿插不同颜色和字号的夹批](site/images/preview/honglou.webp)](site/images/honglou.webp) | [![《EPub指南——从入门到放弃》的两级表头、省线表和三线表](site/images/preview/tables.webp)](site/images/tables.webp) |
 
 [下载 Android 调试版 APK](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk) · [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk.sha256)
 
