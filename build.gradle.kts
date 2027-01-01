@@ -2,6 +2,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import org.gradle.api.publish.maven.tasks.PublishToMavenLocal
 import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
 
@@ -86,6 +87,19 @@ fun ZipFile.verifySdkGuides(version: String) {
 
 fun ByteArray.sha256() = MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
 
+val unicodeLicense = "licenses/Unicode-3.0.txt"
+// https://www.unicode.org/license.txt 的 Unicode License v3 原文。
+val unicodeLicenseSha256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+
+fun ZipFile.verifyEngineSources(path: String) {
+    ZipInputStream(getInputStream(getEntry(path))).use { jar ->
+        check(generateSequence { jar.nextEntry }.any { it.name == unicodeLicense }) {
+            "$path 缺少 $unicodeLicense"
+        }
+        check(jar.readBytes().sha256() == unicodeLicenseSha256) { "$path 中的 Unicode 许可原文不完整" }
+    }
+}
+
 fun ZipFile.verifySdkArtifacts(version: String) {
     val targets = mapOf("" to "jar", "-android" to "aar", "-desktop" to "jar",
         "-iosarm64" to "klib", "-iossimulatorarm64" to "klib")
@@ -100,6 +114,7 @@ fun ZipFile.verifySdkArtifacts(version: String) {
                 val expected = getInputStream(digest).bufferedReader().use { it.readText().trim() }
                 check(getInputStream(artifact).use { it.readBytes().sha256() } == expected) { "$path 摘要不匹配" }
             }
+            if (library == "epub-engine") verifyEngineSources("$prefix-sources.jar")
         }
     }
 }
@@ -111,6 +126,10 @@ fun ZipFile.verifySdk(version: String) {
     for (path in listOf("version.txt", "LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/hyph_en_US.txt",
         "README.md", "CHANGELOG.md", "docs/快速接入.md", "docs/API使用指南.md", "docs/多看扩展兼容性.md")) {
         requireFile(path)
+    }
+    requireFile(unicodeLicense)
+    check(getInputStream(getEntry(unicodeLicense)).use { it.readBytes().sha256() } == unicodeLicenseSha256) {
+        "接入包 $unicodeLicense 与 Unicode 许可原文不一致"
     }
     check(getInputStream(getEntry("version.txt")).bufferedReader().use { it.readText().trim() } == version) {
         "接入包 version.txt 与发布版本 $version 不一致"
@@ -189,6 +208,7 @@ val stageSdk = tasks.register<Zip>("stageEpubSdk") {
         filteringCharset = "UTF-8"
         filter { line: String -> line.replace("](../", "](") }
     }
+    from("epub-engine/src/commonMain/resources") { include(unicodeLicense) }
     from("epub-engine/src/commonMain/resources/hyphenation/LICENSE.txt") {
         into("licenses")
         rename { "hyph_en_US.txt" }

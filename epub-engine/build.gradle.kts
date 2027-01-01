@@ -1,3 +1,4 @@
+import org.gradle.jvm.tasks.Jar
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -41,6 +42,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// 各平台的源码包包含表情属性区间，随源码附上对应的许可。
+tasks.withType<Jar>().configureEach {
+    if (name.endsWith("sourcesJar", ignoreCase = true)) {
+        from("src/commonMain/resources") { include("licenses/Unicode-3.0.txt") }
     }
 }
 

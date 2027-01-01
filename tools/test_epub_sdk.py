@@ -1,6 +1,7 @@
 """校验 SDK 接入版本。打包后另用隔离副本验证交付失败路径。"""
 
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import re
 import shutil
@@ -64,6 +65,22 @@ class SdkDeliveryTest(unittest.TestCase):
         with ZipFile(ARCHIVE) as source, ZipFile(self.stage, "w") as target:
             for item in source.infolist():
                 target.writestr(item, content if item.filename == path else source.read(item))
+
+    def test_接入包和各平台引擎源码附有完整表情数据许可(self):
+        name = "licenses/Unicode-3.0.txt"
+        original = (ROOT / "epub-engine/src/commonMain/resources" / name).read_bytes()
+        with ZipFile(ARCHIVE) as sdk:
+            self.assertEqual(original, sdk.read(name))
+            for suffix in ("", "-android", "-desktop", "-iosarm64", "-iossimulatorarm64"):
+                module = "epub-engine" + suffix
+                path = f"repository/dev/composeepub/{module}/{VERSION}/{module}-{VERSION}-sources.jar"
+                with self.subTest(module=module), ZipFile(BytesIO(sdk.read(path))) as sources:
+                    self.assertEqual(original, sources.read(name))
+
+    def test_表情数据许可被截断时不交付(self):
+        self.replace_entry("licenses/Unicode-3.0.txt", b"UNICODE LICENSE V3\n")
+        self.package("与 Unicode 许可原文不一致")
+        self.assertFalse(self.output.exists())
 
     def test_版本或产物摘要不符不交付(self):
         self.replace_entry("version.txt", b"0.0.0")

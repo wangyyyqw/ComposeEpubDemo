@@ -58,7 +58,8 @@ private fun String.isEmojiCluster(start: Int, end: Int): Boolean {
 }
 
 // Unicode 17.0 的 Emoji_Presentation，合并相邻区间。保留默认文本符号的原生字宽。
-// https://unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt · © 2025 Unicode, Inc. https://unicode.org/license.txt
+// https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt · © 2025 Unicode®, Inc.
+// Unicode License v3 完整声明见 commonMain/resources/licenses/Unicode-3.0.txt。
 private val defaultEmoji = listOf(
     0x231a..0x231b, 0x23e9..0x23ec, 0x23f0..0x23f0, 0x23f3..0x23f3, 0x25fd..0x25fe,
     0x2614..0x2615, 0x2648..0x2653, 0x267f..0x267f, 0x2693..0x2693, 0x26a1..0x26a1,

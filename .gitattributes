@@ -1,2 +1,3 @@
 # Kotlin ABI 校验逐字比较，保留插件为 JVM 签名文件生成的末尾空行。
 epub-*/api/**/*.api text eol=lf whitespace=-blank-at-eof
+epub-engine/src/commonMain/resources/licenses/Unicode-3.0.txt text eol=lf
