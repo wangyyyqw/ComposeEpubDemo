@@ -396,6 +396,41 @@ class ReaderPhaseTwoSchedulingTest {
     }
 
     @Test
+    fun `反向阅读跳到长章章首时上一章末页先于本章末页就绪`() =
+        assertPreviousChapterReady(turnBackFirst = true)
+
+    @Test
+    fun `首次跳到长章章首时先交付下一章首页也能提前回翻`() =
+        assertPreviousChapterReady(turnBackFirst = false)
+
+    private fun assertPreviousChapterReady(turnBackFirst: Boolean) {
+        val previous = (1..16).joinToString("") { "<p style='break-after:page'>前章第${it}页</p>" }
+        val current = (1..240).joinToString("") { "<p style='break-after:page'>长章第${it}页</p>" }
+        val entries = progressBookEntries(listOf(previous, current, "<p>过渡</p>", "<p>折返</p>", "<p>起点</p>"), baseCss())
+        withSchedulingReader(entries, BookFonts { null }, initialCfi = "epubcfi(/6/10[chapter4]!/4/2/1:0)") { reader, _ ->
+            reader.layout(200, 120)
+            if (turnBackFirst) assertTrue(reader.turnPage(false))
+            reader.jumpToChapter(1)
+            val origin = reader.awaitPage()
+            val target = PageTarget(0, null)
+            assertEquals(target, reader.adjacent(-1))
+            awaitScheduling { reader.pageAt(target) != null || !reader.currentChapterPending }
+            val last = assertNotNull(reader.pageAt(target), "上一章交付首页后应继续排到末页")
+            assertTrue(reader.currentChapterPending)
+            if (!turnBackFirst) {
+                assertNotNull(reader.pageAt(PageTarget(1, 4)), "正向阅读应先储备本章四页")
+                assertNotNull(reader.pageAt(PageTarget(2, 0)))
+            }
+            assertSame(origin, reader.currentPage)
+            assertEquals("前章第16页", last.sourceText)
+            assertTrue(reader.turnPage(false))
+            assertSame(last, reader.currentPage)
+            assertEquals(15, reader.currentPageIndex)
+            assertEquals(last.firstCfi, reader.readingCfi)
+        }
+    }
+
+    @Test
     fun `两侧长章轮流取得排版权并完成末页`() {
         val long = (1..200).joinToString("") { "<p style='break-after:page'>第${it}页</p>" }
         withSchedulingReader(progressBookEntries(listOf(long, "<p>中间</p>", long), baseCss()),

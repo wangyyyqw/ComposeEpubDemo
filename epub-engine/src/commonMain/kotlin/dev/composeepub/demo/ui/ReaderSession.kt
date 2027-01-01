@@ -1585,13 +1585,15 @@ class ReaderSession internal constructor(
         val paged = readingLayoutMode == ReadingLayoutMode.Paged && positionReady
         val preferred = index == chapterIndex + readingDirection
         val first = preferred && chapters[index] == ChapterPages.Loading
-        // 本章已有可读余量时，让邻章首页在稳定页边界与本章轮转，避免排完整个长章才开始。
         val buffered = paged && current != null && current.lastPageIndex - pageIndex >= TurnReservePages
-        val needLast = paged && preferred && readingDirection < 0 && pageIndex < TurnReservePages
+        // 反向接近章首时，上一章需与本章轮转到末页。尚未反向翻页时先留足本章余页。
+        val previous = index == chapterIndex - 1
+        val needLast = paged && previous && readingDirection < 0 && pageIndex < TurnReservePages
         return tasks.renderPriority(index, chapterIndex, explicitChapter, navigation?.chapterIndex,
             when {
-                first && buffered -> 2
-                first || needLast -> 1
+                needLast -> 2
+                buffered && (first || previous && pageIndex == 0) -> 2
+                first -> 1
                 else -> 0
             })
     }
