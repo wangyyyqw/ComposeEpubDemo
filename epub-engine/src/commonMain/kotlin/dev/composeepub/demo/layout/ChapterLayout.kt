@@ -572,7 +572,8 @@ private class ChapterFlow(
             image == null && style.display == CssDisplay.Block &&
             style.writingMode == CssWritingMode.HorizontalTb && node.hasOnlyTextFloatInlines(checkCancellation)
         ) measureFitWidth(node, parent) else null
-        val box = BlockBox(node, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
+        val fitted = node.fitFloatColumns(parent.width)
+        val box = BlockBox(fitted, parent, image, node === backgroundRoot, fitWidth, promoted, collapsed)
         val gallery = node.isDuokanGallery() && node.isGalleryRetainedContainer(promoted)
         val multicol = if (gallery) null else when (style.display) {
             CssDisplay.Table, CssDisplay.Flex, CssDisplay.Grid -> null
@@ -626,14 +627,14 @@ private class ChapterFlow(
                 content(node, activeBox.content.copy(centerVerticalText = true))
             } else {
                 val childBox = openingBannerBox(node, activeBox.content)
-                content(node.centeredFlexFallback(), childBox)
+                content(fitted.centeredFlexFallback(), childBox)
             }
         }
         if (table != null && table.rows.size in table.gridBreaks) prepared.breakPage()
     }
 
     private fun pageBand(node: StyledElement, activeBox: BlockBox, bleed: CssBleed): PageBand {
-        val style = node.style
+        val style = activeBox.style
         val visible = style.visibility == CssVisibility.Visible
         return PageBand(
             style.backgroundColor?.takeIf { visible && node !== backgroundRoot }?.let { Color(it.toInt()) },
@@ -976,10 +977,6 @@ private class ChapterFlow(
         val available = minOf(parent.width, maximum + node.style.horizontalExtras(parent.width))
         return node.style.resolveBoxWidth(parent.width, available)
     }
-
-    private fun CssStyle.horizontalExtras(width: Float): Float =
-        margin.left.resolve(width) + margin.right.resolve(width) + padding.left.resolve(width) +
-            padding.right.resolve(width) + border.horizontal
 
     private suspend fun measureFloatBlocks(node: StyledElement, box: FlowBox, limit: Int? = null): List<ReaderPage>? {
         val height = limit ?: viewportHeight

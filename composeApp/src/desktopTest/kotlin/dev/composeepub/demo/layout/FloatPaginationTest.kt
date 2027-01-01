@@ -73,10 +73,10 @@ class FloatPaginationTest {
         }
     }
 
-    @Test
-    fun 放大正文字号后印章落款仍与其他竖排列同处百分宽外框() {
-        val poems = listOf("千生心力坐销磨", "纸上烟云过眼多", "拟筑书仓今老矣", "只应说鬼以东坡",
-            "前因后果验无差", "琐记搜罗鬼一车", "传语洛闽门弟子", "稗官原不入儒家")
+    private val poems = listOf("千生心力坐销磨", "纸上烟云过眼多", "拟筑书仓今老矣", "只应说鬼以东坡",
+        "前因后果验无差", "琐记搜罗鬼一车", "传语洛闽门弟子", "稗官原不入儒家")
+
+    private fun poetryBook(extraCss: String = ""): Map<String, ByteArray> {
         val body = "<div class='border'><h2 class='poetry-title'>诗二首</h2>" +
             poems.joinToString("") { "<p class='poetry-text'>$it</p>" } +
             "<p class='poetry-author'>观弈道人自题<img src='seal.png'/></p></div>"
@@ -86,7 +86,69 @@ class FloatPaginationTest {
             ".poetry-text{float:right;width:1em;margin:.5em .25em 0 0;font-size:1em;line-height:1.3em;text-align:center}" +
             ".poetry-author{float:right;width:1em;margin:2.35em .85em 1em 0;padding-bottom:1em;font-size:.85em;text-align:center}" +
             "img{height:1em}"
-        withEpubBook(progressBookEntries(listOf(body), css)) { book ->
+        return progressBookEntries(listOf(body), css + extraCss)
+    }
+
+    @Test
+    fun 窄屏诗列与印章落款在放大字号后仍同排且可命中() {
+        withEpubBook(poetryBook()) { book ->
+            val chapter = book.loadChapter(0)
+            val index = ChapterCfiIndex(chapter)
+            for (size in listOf(20f, 26f)) {
+                val reader = CssReaderStyle(fontSize = size, lineHeightMultiplier = 1.6f)
+                val styled = styleChapter(chapter, reader, baseFontSize = 16f, baseLineHeight = null)
+                val page = paginateChapter(chapter, styled, 320, 760, measurer, trimTextEdges = false) {
+                    ImageBitmap(18, 18)
+                }.single()
+                val frame = page.backgrounds.single().rect
+                val seal = page.images.single()
+                assertEquals(320f, frame.width, .05f)
+                assertEquals("诗二首" + poems.joinToString("") + "观弈道人自题\uFFFC", page.sourceText)
+                assertEquals(12f * size + 2f, frame.height, .05f)
+                val columns = page.lines.groupBy { it.textLayout.layoutInput.text.text }.values
+                assertEquals(10, columns.size)
+                val boxes = columns.map { it.first().rect }
+                assertTrue(boxes.zipWithNext().all { (a, b) -> b.right <= a.left })
+                assertEquals(1.15f * size, boxes.first().width, .05f)
+                assertEquals(size, boxes[1].width, .05f)
+                assertEquals(.85f * size, seal.contentRect.width, .05f)
+                assertEquals(boxes.last().left, seal.contentRect.left, .05f)
+                assertTrue(page.lines.all {
+                    it.rect.left >= frame.left + 1f && it.rect.right <= frame.right - 1f &&
+                        it.rect.top >= frame.top + 1f + size && it.rect.bottom <= frame.bottom - 1f - size
+                }, "字号 $size 的诗列越框")
+                assertTrue(seal.contentRect.bottom <= frame.bottom - 1f - size)
+                assertEquals(assertNotNull(seal.cfi), page.hitTest(seal.contentRect.center, index)?.cfi)
+            }
+        }
+    }
+
+    @Test
+    fun 窄屏诗框只压缩相对间距且重复分页不改写书内样式() {
+        val extra = ".border{padding-left:10px}.poetry-text{margin-right:4px}"
+        withEpubBook(poetryBook(extra)) { book ->
+            val chapter = book.loadChapter(0)
+            val styled = styleChapter(chapter, CssReaderStyle(fontSize = 26f), baseFontSize = 16f, baseLineHeight = null)
+            fun page(width: Int) = paginateChapter(chapter, styled, width, 760, measurer, trimTextEdges = false) {
+                ImageBitmap(18, 18)
+            }.single()
+            val wide = page(480)
+            val narrow = page(320)
+            val first = narrow.lines.first { it.textLayout.layoutInput.text.text == poems[0] }
+            val second = narrow.lines.first { it.textLayout.layoutInput.text.text == poems[1] }
+            assertEquals(4f, first.rect.left - second.rect.right, .05f)
+            assertEquals(11f, narrow.images.single().contentRect.left, .05f)
+            val restored = page(480)
+            assertEquals(wide.lines.map { it.rect }, restored.lines.map { it.rect })
+            // 用首列诗文的起点检查题签占宽，避开居中字形的亚像素偏移。
+            val start = restored.lines.first { it.textLayout.layoutInput.text.text == poems[0] }.rect.left
+            assertEquals(480f - 27f - 2.35f * 1.15f * 26f - 4f - 26f, start, .05f)
+        }
+    }
+
+    @Test
+    fun 放大正文字号后印章落款仍与其他竖排列同处百分宽外框() {
+        withEpubBook(poetryBook()) { book ->
             val chapter = book.loadChapter(0)
             val reader = CssReaderStyle(fontSize = 20f, lineHeightMultiplier = 1.6f)
             val styled = styleChapter(chapter, reader, baseFontSize = 16f, baseLineHeight = null)

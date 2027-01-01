@@ -37,6 +37,12 @@ internal data class CssPositionProperties(
     val offsets: CssPositionOffsets? = null,
 )
 
+internal data class CssColumnSpacing(
+    val paddingLeft: Float, val paddingRight: Float, val marginLeft: Float, val marginRight: Float,
+) {
+    val total get() = paddingLeft + paddingRight + marginLeft + marginRight
+}
+
 internal data class CssBoxProperties(
     val preferIntrinsicRatio: Boolean = false,
     val objectFit: CssObjectFit? = null,
@@ -44,6 +50,7 @@ internal data class CssBoxProperties(
     val alignSelf: CssAlignItems? = null,
     val preserveOpeningMargin: Boolean = false,
     val grid: CssGrid? = null,
+    val columnSpacing: CssColumnSpacing? = null,
 )
 
 internal data class CssDecorationProperties(

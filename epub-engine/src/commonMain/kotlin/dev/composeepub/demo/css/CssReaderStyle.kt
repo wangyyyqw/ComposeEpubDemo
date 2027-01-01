@@ -295,13 +295,24 @@ internal class CssReaderScope(
         fun padding(index: Int, current: CssLength) =
             em(PADDINGS.physical[index], PADDINGS.logical[axes.logicalAtPhysical(index)]) ?: current
         val inset = css.padding
-        return css.copy(
-            // 放大字格时让百分宽外框占满版心，仍由块布局扣除边框和内距。
-            width = if (columnFrame && size > css.fontSize && css.width?.unit == CssLengthUnit.Percent) null
-                else em(CssProperty.Width, CssProperty.InlineSize) ?: css.width,
+        // 百分宽列框放大后先占满版心，最终可用宽度要到分页时才确定。
+        val expand = columnFrame && size > css.fontSize && css.width?.unit == CssLengthUnit.Percent
+        val box = css.copy(
+            width = if (expand) null else em(CssProperty.Width, CssProperty.InlineSize) ?: css.width,
             height = em(CssProperty.Height, CssProperty.BlockSize) ?: css.height,
             padding = CssInsets(padding(0, inset.top), padding(1, inset.right), padding(2, inset.bottom), padding(3, inset.left)),
         )
+        if (!expand && !framedColumn) return box
+        // 保留正 em 间距的来源。仅凭换算后的像素无法区分同宽的固定边距。
+        fun space(group: InsetGroup, index: Int): Float {
+            val length = em(group.physical[index], group.logical[axes.logicalAtPhysical(index)])
+            return length?.value?.coerceAtLeast(0f) ?: 0f
+        }
+        val spacing = CssColumnSpacing(space(PADDINGS, 3), space(PADDINGS, 1),
+            if (expand) 0f else space(MARGINS, 3), if (expand) 0f else space(MARGINS, 1))
+        val parts = box.components
+        return box.copy(backgroundPosition = box.backgroundPosition.withComponents(
+            parts.copy(box = parts.box.copy(columnSpacing = spacing))))
     }
 
     private fun readerIndent(size: Float): CssLength {

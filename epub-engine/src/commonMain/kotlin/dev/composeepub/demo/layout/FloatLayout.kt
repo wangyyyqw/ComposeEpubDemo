@@ -4,8 +4,10 @@ import dev.composeepub.demo.css.CssClear
 import dev.composeepub.demo.css.CssDirection
 import dev.composeepub.demo.css.CssDisplay
 import dev.composeepub.demo.css.CssFloat
+import dev.composeepub.demo.css.CssLength
 import dev.composeepub.demo.css.CssPosition
 import dev.composeepub.demo.css.CssMixBlendMode
+import dev.composeepub.demo.css.CssStyle
 import dev.composeepub.demo.css.CssTransformKind
 import dev.composeepub.demo.css.CssWhiteSpace
 import dev.composeepub.demo.css.CssWritingMode
@@ -13,6 +15,7 @@ import dev.composeepub.demo.css.StyledElement
 import dev.composeepub.demo.css.StyledElementSource
 import dev.composeepub.demo.css.StyledText
 import dev.composeepub.demo.css.resolveBoxWidth
+import dev.composeepub.demo.css.resolveFlowWidth
 
 internal fun StyledElement.supportsBasicTextFloat(): Boolean {
     val style = this.style
@@ -108,4 +111,41 @@ internal fun List<ReaderPage>.fitsFloatBox(
         ) return false
     }
     return true
+}
+
+internal fun CssStyle.horizontalExtras(width: Float): Float =
+    margin.left.resolve(width) + margin.right.resolve(width) + padding.left.resolve(width) +
+        padding.right.resolve(width) + border.horizontal
+
+// 定高单字列必须在首列落位前一起量宽。只让出横向 em 留白，保持字格、行高和印章尺寸。
+internal fun StyledElement.fitFloatColumns(parentWidth: Float): StyledElement {
+    val spacing = style.components.box.columnSpacing ?: return this
+    if (style.float != CssFloat.None) return this
+    val width = style.resolveFlowWidth(parentWidth)
+    var required = 0f
+    var flexible = spacing.total
+    for (child in children) {
+        if (child !is StyledElement || child.style.display == CssDisplay.None) continue
+        val column = child.style
+        required += column.resolveBoxWidth(width) + column.horizontalExtras(width)
+        flexible += column.components.box.columnSpacing?.total ?: 0f
+    }
+    val deficit = required - width
+    // 字格本身已经放不下时，仍按正常浮动规则换行。
+    if (deficit <= 0f || deficit > flexible) return this
+    val scale = 1f - deficit / flexible
+    return copy(style = scaledColumnStyle(scale), children = children.map {
+        if (it is StyledElement) it.copy(style = it.scaledColumnStyle(scale)) else it
+    })
+}
+
+private fun StyledElement.scaledColumnStyle(scale: Float): CssStyle {
+    val space = style.components.box.columnSpacing ?: return style
+    fun side(value: Float, original: CssLength) = if (value > 0f) CssLength(value * scale) else original
+    val padding = style.padding
+    val margin = style.margin
+    return style.copy(
+        padding = padding.copy(left = side(space.paddingLeft, padding.left), right = side(space.paddingRight, padding.right)),
+        margin = margin.copy(left = side(space.marginLeft, margin.left), right = side(space.marginRight, margin.right)),
+    )
 }
