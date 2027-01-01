@@ -7,7 +7,7 @@
   <meta name="description" content="用 EpubFlux 为 Android、iOS 和桌面阅读器接入 EPUB 解析、CSS 排版、分页绘制与原文定位。查看真实书籍的复杂版式和 Kotlin 接入示例。">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css?v=3">
-  <script defer src="app.js?v=4"></script>
+  <script defer src="app.js?v=5"></script>
 </head>
 <body id="top">
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -42,64 +42,64 @@
         <div id="pages">
           <button class="browse back" aria-label="上一张书页" aria-controls="samples"><svg><use href="#arrow"/></svg></button>
           <div class="spread" id="samples">
-            <button class="phone" data-caption="《格林童话》" data-description="大幅木刻插画浮在左侧，段首的「在」占两行。文字先沿插画右侧的窄栏排列，越过图底后恢复整行宽度。">
-              <img src="images/grimm.png" alt="格林童话的浮动插画、窄栏绕排和首字下沉">
+            <button class="phone" data-caption="《格林童话》" data-description="大幅木刻插画浮在左侧，段首的「在」占两行。文字先沿插画右侧的窄栏排列，越过图底后恢复整行宽度。" data-original="images/grimm.webp">
+              <img src="images/preview/grimm.webp?v=2" alt="格林童话的浮动插画、窄栏绕排和首字下沉">
               <span>浮动绕排</span>
             </button>
-            <button class="phone" data-caption="《龙族》" data-description="大号英文刊头与人物插画左右并置。红色标题下方，蓝色引文首行缩进，文末的横线与署名单独成行。" data-original="images/dragon.png">
-              <img src="images/preview/dragon.webp" alt="龙族的英文刊头、人物画和蓝色引文">
+            <button class="phone" data-caption="《龙族》" data-description="大号英文刊头与人物插画左右并置。红色标题下方，蓝色引文首行缩进，文末的横线与署名单独成行。" data-original="images/dragon.webp">
+              <img src="images/preview/dragon.webp?v=2" alt="龙族的英文刊头、人物画和蓝色引文">
               <span>图文并置</span>
             </button>
-            <button class="phone" data-caption="《看不见的城市》" data-description="通栏章首画下是居中的小标题。第二幅插图与下沉的首字并排，正文绕过插图后铺满版心。">
-              <img fetchpriority="high" src="images/cities.png" alt="城市与记忆之一，通栏版画、标题、下沉首字和环绕插图">
+            <button class="phone" data-caption="《看不见的城市》" data-description="通栏章首画下是居中的小标题。第二幅插图与下沉的首字并排，正文绕过插图后铺满版心。" data-original="images/cities.webp">
+              <img fetchpriority="high" src="images/preview/cities.webp?v=2" alt="城市与记忆之一，通栏版画、标题、下沉首字和环绕插图">
               <span>多图混排</span>
             </button>
-            <button class="phone" data-caption="《女侠且慢》" data-description="人物插画与垂饰占据页首，章序和标题靠左。下方引文居中，出处右对齐，正文另起一段。" data-original="images/swordswoman.png">
-              <img src="images/preview/swordswoman.webp" alt="女侠且慢的彩绘章首、分色标题和引文">
+            <button class="phone" data-caption="《女侠且慢》" data-description="人物插画与垂饰占据页首，章序和标题靠左。下方引文居中，出处右对齐，正文另起一段。" data-original="images/swordswoman.webp">
+              <img src="images/preview/swordswoman.webp?v=2" alt="女侠且慢的彩绘章首、分色标题和引文">
               <span>彩绘章首</span>
             </button>
-            <button class="phone" data-caption="《EPub指南——从入门到放弃》" data-description="上下两张表分别采用省线表和三线表。两级表头同时跨行和跨列，表头、首列与数值区使用不同的底色和边框。">
-              <img src="images/tables.png" alt="两张表格对照，显示合并单元格、分级表头和不同边框">
+            <button class="phone" data-caption="《EPub指南——从入门到放弃》" data-description="上下两张表分别采用省线表和三线表。两级表头同时跨行和跨列，表头、首列与数值区使用不同的底色和边框。" data-original="images/tables.webp">
+              <img src="images/preview/tables.webp?v=2" alt="两张表格对照，显示合并单元格、分级表头和不同边框">
               <span>跨行跨列表格</span>
             </button>
-            <button class="phone" data-caption="《普罗之主》" data-description="简介沿左侧窄栏排列，右侧书名旋转显示。渐变背景上的同心圆延伸到页边，文字与图案各占一侧。" data-original="images/spirals.png">
-              <img loading="lazy" src="images/preview/spirals.webp" alt="普罗之主的旋转书名、渐变背景和同心圆">
+            <button class="phone" data-caption="《普罗之主》" data-description="简介沿左侧窄栏排列，右侧书名旋转显示。渐变背景上的同心圆延伸到页边，文字与图案各占一侧。" data-original="images/spirals.webp">
+              <img data-preview="images/preview/spirals.webp?v=2" alt="普罗之主的旋转书名、渐变背景和同心圆">
               <span>全页背景</span>
             </button>
-            <button class="phone" data-caption="《我，救世组织神秘领袖》" data-description="金色花边围住整页，分栏线之间嵌入小标题。人物图、姓名、简介和图片序号沿中轴排列。" data-original="images/portraits.png">
-              <img loading="lazy" src="images/preview/portraits.webp" alt="带金色花边、人物插画及图片切换控件的图鉴">
+            <button class="phone" data-caption="《我，救世组织神秘领袖》" data-description="金色花边围住整页，分栏线之间嵌入小标题。人物图、姓名、简介和图片序号沿中轴排列。" data-original="images/portraits.webp">
+              <img data-preview="images/preview/portraits.webp?v=2" alt="带金色花边、人物插画及图片切换控件的图鉴">
               <span>多看画廊</span>
             </button>
-            <button class="phone" data-caption="《斯米尔诺医师日记》" data-description="羽毛插画衔接章节标题与信笺。日期标签伸出左边框，点阵底纹和笔尖分隔符留在正文框内。" data-original="images/feather.png">
-              <img loading="lazy" src="images/preview/feather.webp" alt="金色羽毛、悬在信笺外的日期标签与点阵底纹">
+            <button class="phone" data-caption="《斯米尔诺医师日记》" data-description="羽毛插画衔接章节标题与信笺。日期标签伸出左边框，点阵底纹和笔尖分隔符留在正文框内。" data-original="images/feather.webp">
+              <img data-preview="images/preview/feather.webp?v=2" alt="金色羽毛、悬在信笺外的日期标签与点阵底纹">
               <span>边注与信笺</span>
             </button>
-            <button class="phone" data-caption="《西游记》" data-description="题诗居中排列，正文以朱红大字开篇。小号拼音排在地支上方，正文从大字右侧起排。" data-original="images/journey.png">
-              <img loading="lazy" src="images/preview/journey.webp" alt="西游记第一回的题诗、朱红首字和行间拼音">
+            <button class="phone" data-caption="《西游记》" data-description="题诗居中排列，正文以朱红大字开篇。小号拼音排在地支上方，正文从大字右侧起排。" data-original="images/journey.webp">
+              <img data-preview="images/preview/journey.webp?v=2" alt="西游记第一回的题诗、朱红首字和行间拼音">
               <span>首字下沉与注音</span>
             </button>
-            <button class="phone" data-caption="《重塑千禧年代》" data-description="右上角的城市照片被分成菱形画格。左侧书名竖置，章序与标题分行排列，正文从图案下方开始。" data-original="images/skyline.png">
-              <img loading="lazy" src="images/preview/skyline.webp" alt="城市拼图、书法字标与左对齐章节标题">
+            <button class="phone" data-caption="《重塑千禧年代》" data-description="右上角的城市照片被分成菱形画格。左侧书名竖置，章序与标题分行排列，正文从图案下方开始。" data-original="images/skyline.webp">
+              <img data-preview="images/preview/skyline.webp?v=2" alt="城市拼图、书法字标与左对齐章节标题">
               <span>多看头图</span>
             </button>
-            <button class="phone" data-caption="《重塑千禧年代》" data-description="人物插画跨过深色标题条的上沿和下沿，白色标题与下方的英文装饰字叠在不同位置。" data-original="images/ribbon.png">
-              <img loading="lazy" src="images/preview/ribbon.webp" alt="简介页的人物插画横跨圆角标题条">
+            <button class="phone" data-caption="《重塑千禧年代》" data-description="人物插画跨过深色标题条的上沿和下沿，白色标题与下方的英文装饰字叠在不同位置。" data-original="images/ribbon.webp">
+              <img data-preview="images/preview/ribbon.webp?v=2" alt="简介页的人物插画横跨圆角标题条">
               <span>插画叠题</span>
             </button>
-            <button class="phone" data-caption="《普罗之主》" data-description="四幅窄画格拼成一张章首图。下方的分节标题由红色边框和两端色块标出，正文换用另一种字色。" data-original="images/panels.png">
-              <img loading="lazy" src="images/preview/panels.webp" alt="四联章首画、双色小标题与带色块的边框">
+            <button class="phone" data-caption="《普罗之主》" data-description="四幅窄画格拼成一张章首图。下方的分节标题由红色边框和两端色块标出，正文换用另一种字色。" data-original="images/panels.webp">
+              <img data-preview="images/preview/panels.webp?v=2" alt="四联章首画、双色小标题与带色块的边框">
               <span>分栏插图与色块</span>
             </button>
-            <button class="phone" data-caption="《红楼梦脂评汇校本》" data-description="回目上下用细线分隔。正文中的黑底批注标记、褐色书法字和灰色小字夹批，在同一行里交替出现。">
-              <img loading="lazy" src="images/honglou.png" alt="红楼梦第一回的装饰回目、异色夹批与多种字号">
+            <button class="phone" data-caption="《红楼梦脂评汇校本》" data-description="回目上下用细线分隔。正文中的黑底批注标记、褐色书法字和灰色小字夹批，在同一行里交替出现。" data-original="images/honglou.webp">
+              <img data-preview="images/preview/honglou.webp?v=2" alt="红楼梦第一回的装饰回目、异色夹批与多种字号">
               <span>异色夹批</span>
             </button>
-            <button class="phone" data-caption="《普罗之主》" data-description="左侧数字与装饰字逐级错开，章标题靠右排列。下方对白与正文之间用细线分隔。" data-original="images/type.png">
-              <img loading="lazy" src="images/preview/type.webp" alt="左侧错落的数字、右侧章标题和细线分隔的对白">
+            <button class="phone" data-caption="《普罗之主》" data-description="左侧数字与装饰字逐级错开，章标题靠右排列。下方对白与正文之间用细线分隔。" data-original="images/type.webp">
+              <img data-preview="images/preview/type.webp?v=2" alt="左侧错落的数字、右侧章标题和细线分隔的对白">
               <span>错位字排</span>
             </button>
-            <button class="phone" data-caption="《桃花源没事儿》" data-description="单色船形插画和同色章号居中排列。图案内的镂空透出纸色，章号与正文之间留出间距。" data-original="images/boat.png">
-              <img loading="lazy" src="images/preview/boat.webp" alt="桃花源没事儿第一章的船形版画与同色章号">
+            <button class="phone" data-caption="《桃花源没事儿》" data-description="单色船形插画和同色章号居中排列。图案内的镂空透出纸色，章号与正文之间留出间距。" data-original="images/boat.webp">
+              <img data-preview="images/preview/boat.webp?v=2" alt="桃花源没事儿第一章的船形版画与同色章号">
               <span>单色版画</span>
             </button>
           </div>
@@ -170,8 +170,8 @@
       </div>
     </section>
     <section class="reader wrap" id="reader">
-      <button class="phone" data-caption="示例阅读器的书架" data-description="导入本地 EPUB 后，可以按书名或作者搜索，并在封面和列表视图间切换。">
-        <img loading="lazy" src="images/bookshelf.png" alt="放大查看示例阅读器的三列封面书架">
+      <button class="phone" data-original="images/bookshelf.webp" data-caption="示例阅读器的书架" data-description="导入本地 EPUB 后，可以按书名或作者搜索，并在封面和列表视图间切换。">
+        <img loading="lazy" src="images/preview/bookshelf.webp?v=2" alt="放大查看示例阅读器的三列封面书架">
       </button>
       <div>
         <p class="kicker">示例阅读器</p>
@@ -193,7 +193,7 @@
   <dialog aria-labelledby="caption">
     <button class="close" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
     <div class="viewer">
-      <a id="original" target="_blank" rel="noopener" aria-label="在新标签页打开原图"><img id="full" alt=""></a>
+      <a id="original" target="_blank" rel="noopener" aria-label="在新标签页打开大图"><img id="full" alt=""></a>
       <div class="info" aria-live="polite">
         <p class="kicker" id="counter"></p>
         <h2 id="caption"></h2>
@@ -201,7 +201,7 @@
         <div class="controls">
           <button aria-label="上一张"><svg><use href="#arrow"/></svg></button>
           <button aria-label="下一张"><svg><use href="#arrow"/></svg></button>
-          <a id="source" target="_blank" rel="noopener">查看原图 <svg><use href="#out"/></svg></a>
+          <a id="source" target="_blank" rel="noopener">查看大图 <svg><use href="#out"/></svg></a>
         </div>
       </div>
     </div>
