@@ -6,7 +6,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from benchmark_probes import TEXT_MEASURE_FILES, instrument, instrument_pagination
+from benchmark_probes import TEXT_MEASURE_FILES, instrument, instrument_pagination, instrument_preparation
 from build_android_benchmark import create_books, prepare
 from capture_android import ROOT, copy_project
 from compare_android_benchmark import ACTIONS, BOOKS, compare, frame_stats, memory_diagnostic_stats, pss_stats, summarize
@@ -176,13 +176,23 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn("prepareDisplayChapter(chapter, options, timer)", code)
             self.assertLess(code.index('timer?.sample("cascade")'), code.index("val coordinates = ChapterTextCoordinates",
                             code.index("private fun prepareDisplayChapter(")))
-            self.assertIn('if (cached != null) timer.sample("cascade")', code)
+            cache_hit = 'if (cached != null) timer.sample("cascade")'
+            self.assertEqual(1, code.count(cache_hit))
+            self.assertLess(code.index("val cached = if (author.cacheable)"), code.index(cache_hit))
+            self.assertLess(code.index(cache_hit), code.index("val styled = request.typography"))
             self.assertIn("fun benchmarkBytes()", (ui / "BookFonts.kt").read_text())
             self.assertIn("withBenchmarkTextMeasurement { measurer.measure(", (layout / "ParagraphLayout.kt").read_text())
             self.assertIn("ThreadLocal<BenchmarkFirstPage?>()", (project / "epubflux-engine/src/androidMain/kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.android.kt").read_text())
             path = "kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.kt"
             self.assertTrue((project / "epubflux-engine/src/commonMain" / path).is_file())
             self.assertFalse((project / "epubflux-engine/src/androidMain" / path).exists())
+
+    def test_missing_or_duplicate_preparation_marker_aborts(self):
+        source = (ROOT / UI / "ReaderSession.kt").read_text()
+        marker = "        val prepared = cached ?: run {"
+        for replacement in ("", marker * 2):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "采集位置不唯一"):
+                instrument_preparation(source.replace(marker, replacement))
 
     def test_first_nonempty_batch_is_measured_before_delivery(self):
         source = (ROOT / UI / "ReaderSession.kt").read_text()

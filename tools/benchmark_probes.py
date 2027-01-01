@@ -298,6 +298,7 @@ def instrument_preparation(code):
     body = insert(body, "        val loadResource: (String) -> ByteArray? = { context.ensureActive(); book.readResource(it) }",
                   '        timer.sample("xhtml")\n')
     # 新版把样式和坐标准备提取到搜索也调用的函数，只在分页路径传入计时器。
+    cached_preparation = "        val prepared = cached ?: run {"
     shared = "    private fun prepareDisplayChapter(" in prefix
     if shared:
         body = insert(body, "        val options = ChapterStyleOptions(request.readerStyle, viewport, author)",
@@ -311,11 +312,12 @@ def instrument_preparation(code):
     else:
         body = insert(body, "        val style = request.readerStyle", '        timer.sample("sheets")\n')
         coordinates = ("            val coordinates = ChapterTextCoordinates.prepareWithCancellation("
-                       if "val prepared = cached ?: run {" in body else
+                       if cached_preparation in body else
                        "        val coordinates = reusable?.coordinates ?: ChapterTextCoordinates.prepareWithCancellation(")
         body = insert(body, coordinates, '        timer.sample("cascade")\n')
-    if shared or "val prepared = cached ?: run {" in body:
-        body = insert(body, "        val styled = prepared.styled",
+    if shared or cached_preparation in body:
+        # 命中时在缓存查询结束后计时，避免把后续阅读样式投影算入级联。
+        body = insert(body, cached_preparation,
                       '        if (cached != null) timer.sample("cascade")\n')
     body = insert(body, "            val lease = fonts.chapterLease(styled)", '            timer.sample("coordinates")\n')
     body = insert(body, "            ChapterPreparation(chapter, styled, coordinates, lease)", '            timer.sample("fonts")\n')
