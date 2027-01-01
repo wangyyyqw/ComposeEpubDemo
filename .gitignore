@@ -9,6 +9,16 @@ __pycache__/
 **/xcuserdata/
 **/*.xcuserstate
 local.properties
+.env
+.env.*
+!.env.example
+key.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
 /gradle/wrapper/gradle-wrapper.jar
 *.iml
 *.apk

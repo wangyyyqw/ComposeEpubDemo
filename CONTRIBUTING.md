@@ -1,0 +1,116 @@
+# 参与 Compose EPUB 开发
+
+先按[首页](README.md#从源码试读)运行轻量示例。修复引擎或组件时可直接[验证独立宿主](README.md#验证与复现)，无需准备完整 Demo 的字体和外部书库。
+
+## 反馈问题
+
+- 记录提交号或 SDK 版本、系统与设备、阅读方式、复现步骤、预期和实际结果。排版问题请补充版心宽高、字号、字体和阅读样式。
+- 翻页性能问题请注明翻页方向、是否跨章、前后章节大小，以及首次进入和再次进入的耗时。可附脱敏后的性能记录。
+- 尽量用原创短文和最少的 CSS、XHTML 复现。请勿上传未经授权的整书、字体、书库、含个人路径的日志或签名文件。
+
+## 修改与验证
+
+| 修改范围 | 源码入口 | 建议验证 |
+| --- | --- | --- |
+| 解析、排版和会话 | [引擎 API](epub-engine/src/commonMain/kotlin/dev/composeepub/engine) · [内部实现](epub-engine/src/commonMain/kotlin/dev/composeepub/demo) | `./gradlew --offline :epub-engine:desktopTest` 和纯引擎宿主 |
+| 阅读组件和翻页交互 | [阅读组件 API](epub-compose/src/commonMain/kotlin/dev/composeepub/compose) | 含 `-PwithReader` 的宿主测试 |
+| 样式适配 | [场景源文件](tools/epub_styles) | 按[样式回归说明](docs/EPUB样式回归.md#新增场景)补充场景，重新生成测试书并复查对应章节 |
+| 书架、偏好和平台接入 | [示例应用](composeApp/src) | 按改动选择下方桌面或移动端验证 |
+
+对外示例优先使用 `dev.composeepub.engine` 和 `dev.composeepub.compose`。部分旧接口还引用历史包名，改动公开接口时请检查签名和宿主源码兼容性。
+
+提交合并请求时，说明问题、改动范围、验证命令和结果。涉及可见变化时可附同一设置下的对照图。生成的 EPUB、截图、构建产物和日志留在本地。
+
+## 本地开发快照
+
+两个库共用 [SDK 版本号](sdk/version.txt)。日常构建自动加上 `-SNAPSHOT`。需要在其他工程验证 Maven 解析时，先执行以下命令。
+
+```sh
+./gradlew --offline :epub-engine:publishToMavenLocal :epub-compose:publishToMavenLocal
+```
+
+在宿主的 `dependencyResolutionManagement.repositories` 中保留 `google()`、`mavenCentral()`，添加以下配置。使用[源码接入](README.md#使用当前源码)中的快照坐标，并移除该库的 `includeBuild`，以便实际读取本地仓库。
+
+```kotlin
+exclusiveContent {
+    forRepository { mavenLocal() }
+    filter { includeGroup("dev.composeepub") }
+}
+```
+
+## 验证第三方接入
+
+[integration/consumer](integration/consumer) 是独立 Gradle 工程。日常用[组合构建](README.md#验证与复现)直接验证源码。检查本地 Maven 快照时，完成本地发布后运行以下命令。测试会自行生成两章 EPUB，无需另备样书。
+
+```sh
+./gradlew --offline -p integration/consumer desktopTest
+./gradlew --offline -p integration/consumer -PwithReader desktopTest
+```
+
+第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、左右覆盖翻页、按钮与拖动、切换连续滚动和退出释放。
+
+验证 `0.2.0-rc.2` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.composeepub`。
+
+## 检查版本兼容性
+
+在已配置 Android SDK 与 Xcode 的 macOS 上运行 `./gradlew --offline checkPublicApi`。首次缺少 Kotlin 校验工具时去掉 `--offline`。检查覆盖两个库的桌面、Android 和 iOS 签名，只读取已审核的版本基线。普通模块 `check` 也会执行对应校验。源码示例和类型别名另用上面的独立工程验证。
+
+提交公开接口变更前，按[兼容性检查与基线更新说明](docs/引擎能力与公共API审计.md#版本兼容性检查)审核签名差异。使用 Maven 本地仓库时，确认宿主解析到本次构建的快照。验证候选版时，改用解压包的独占仓库配置。
+
+## 完整示例的字体与打包
+
+Android 和 macOS 的完整 Demo 需要[固定字体输入](README.md#android-与-macos-示例应用的离线字体输入)。已有获准使用的 Spectacular 本地仓库时，可从固定提交提取文件。以下示例假设两个仓库位于同一父目录，从 ComposeEpubDemo 根目录执行。
+
+```sh
+export EPUB_READER_FONTS_DIR="$(mktemp -d)"
+git -C ../Spectacular archive 9da4dc26870cc849df83b3e770aa829e7a96ba65:apps/reader_mobile/assets/fonts \
+    MoyuSerif-Regular.otf MoyuSerif-Bold.otf LICENSE.txt | tar -xf - -C "$EPUB_READER_FONTS_DIR"
+./gradlew --offline :composeApp:prepareReaderFontAssets
+```
+
+任务将两份字体、许可与清单打包到 APK 的 `assets/reader-fonts/` 或 macOS 的 classpath `reader-fonts/`。macOS 运行、测试和打包共用这些输入。Windows 使用系统字体。对照采集所需的思源字体另行配置。
+
+桌面安装包位于 `composeApp/build/compose/binaries/main/`。macOS 可先运行 `./gradlew --offline :composeApp:createDistributable` 生成本地 `.app`。若使用 Homebrew OpenJDK 17 遇到 Compose 发行方检查，可加 `-Pcompose.desktop.packaging.checkJdkVendor=false`，随后实际启动检查。使用 `_JAVA_OPTIONS='-Duser.home=/绝对路径/隔离目录'` 启动 `.app/Contents/MacOS/ComposeEpubDemo` 可将书库隔离到指定目录。
+
+## 回归与对照采集
+
+- 日常回归运行 `./gradlew --offline -PportableDesktopTests=true :epub-engine:desktopTest :composeApp:desktopTest`。此模式排除依赖 macOS 系统字体、固定外部字体或 EPUB 样本的指定套件。测试范围见 [构建配置](composeApp/build.gradle.kts)。macOS 仍须配置示例应用字体。
+  - 可移植模式未设置 `COMPOSE_EPUB_CAPTURE_FONTS` 时，`DesktopFontStretchTest` 跳过固定思源宋体断言，其余字宽测试独立运行。设置后会检查目录中的 `SourceHanSerifSC-Regular.otf`。完整模式缺少该配置会报错。
+- 移动端运行 `./gradlew --offline --continue :epub-engine:testDebugUnitTest :composeApp:testDebugUnitTest :epub-engine:iosSimulatorArm64Test :composeApp:assembleDebug :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64`。iOS 编译需要 macOS 和 Xcode。
+- 完整桌面验收运行 `./gradlew --offline :epub-engine:desktopTest --rerun :composeApp:desktopTest --rerun`。默认保留所有测试，包括脚注上划线的原生绘制对照及跨后端像素断言。请在 macOS 上提供下列仓外输入。
+  - `COMPOSE_EPUB_CAPTURE_FONTS` 指向四款思源字体目录，`COMPOSE_EPUB_C20_FONT` 指向其中的 `SourceHanSerifSC-Regular.otf`，`B24_FIXED_FONT` 指向字簇回归的 `synthetic.ttf`。
+  - `COMPOSE_EPUB_CAPTURE_INPUTS` 为换行分隔的 EPUB 绝对路径，包含表格与竖排样本。另设 `COMPOSE_EPUB_CAPTURE_WIDTH`、`COMPOSE_EPUB_CAPTURE_HEIGHT`、`COMPOSE_EPUB_CAPTURE_FONT_SIZE`，每轮为 `COMPOSE_EPUB_CAPTURE_OUT` 新建空目录。
+  - 竖排装饰、背景、混排字体及脚注回归另需各自的 `COMPOSE_EPUB_*_INPUT`。具体文件要求见[桌面测试源码](composeApp/src/desktopTest)。每轮输出使用新目录，保留旧证据。
+
+### 采集工具
+
+- `python3 tools/build_mixed_epub.py --help` 查看合成 EPUB 的生成方式。
+- `python3 tools/capture_compose.py --help` 查看独立的 Compose 布局采集。对照采集需要四款思源宋体和思源黑体的 Regular、Bold OTF 文件。
+- `python3 tools/capture_flutter.py --help` 查看固定提交的 Flutter 对照采集。脚本在临时目录运行，Flutter 仓库路径只用于对照。
+- `python3 tools/compare_layout.py --help` 查看原文、逐行 UTF-16、CFI、页数和行框的比较规则。
+- `python3 tools/epub_adapt.py --help` 查看真机当前页 EPUB 适配流程（截图 → 拉取当前书 → Chrome 阅读缩放同位置渲染 → 自动选基准对比 → 热点裁剪与 report.md 归因，可选引擎探针），操作说明见[EPUB 真机适配流程](docs/EPUB真机适配流程.md)。
+
+桌面采集通过正式绘制入口使用白纸黑字配色，JSON 与 PNG 读取同一绘制准备结果；作者显式色、透明色和整纸背景按正式配色规则保留。计算样式来自本次分页实际使用的样式树，合并后的 `runs` 和保留覆盖顺序的 `layoutSpans` 分别记录有效跨度与原生跨度。
+
+各章的 `unsupportedStyleFields` 列出尚不能恢复的字段，包括祖先投影盒、缺少包含块尺寸的百分比／calc、物理基线位移及独立 ruby 样式。字体请求链不等于最终 glyph 身份；核心比较通过也不代表详细样式、对象或像素一致。
+
+EPUB 样本、字体、安装包、截图、布局 JSON 和日志存放在本地验收目录。
+
+## 从源码打包
+
+两个库、随包示例和独立验收工程共用 [SDK 版本号](sdk/version.txt)。临时仓库和归档文件按版本区分。重建旧版 `0.2.0-rc.1` 请在提交 `c7d9df1` 的独立目录中打包。修改发布内容时分配新版本，日常验证先使用源码或开发快照。
+
+在配置好 JDK 17、Android SDK 36 和 Xcode 的 macOS 上执行。首次缺少依赖时去掉 `--offline` 重试。两个库都无需示例应用的字体。
+
+```sh
+./gradlew --offline packageEpubSdk
+(cd build/distributions && shasum -a 256 -c "compose-epub-$(cat ../../sdk/version.txt).zip.sha256")
+```
+
+任务检查公开签名，在 `build/sdk/<版本>/` 暂存 ZIP，检查包内版本、文档和各平台产物后解压。随包的独立宿主只使用解压仓库中的 EPUB 库，纯引擎和含组件两轮测试都通过后，才将 ZIP 和同名 `.sha256` 交付到 `build/distributions/`。同名文件已存在时只接受相同内容。打包和发布本地快照请分两次调用 Gradle。
+
+打包后可用 `python3 -m unittest discover -s tools -p test_epub_sdk.py` 复验。测试在临时目录中替换候选包的版本、库文件和宿主用例，确认失败不交付、同名不同内容不覆盖。没有本地候选包时只检查接入坐标与随包工程配置。
+
+## 历史记录
+
+[实施与验收台账](docs/实施与验收台账.md)、[排版问题清单](docs/EPUB引擎排版问题清单.md)和[第三方接入审计](docs/公共API与第三方接入审计.md)记录了各阶段的验证条件和已知差异。复现时请先核对记录对应的提交和平台。

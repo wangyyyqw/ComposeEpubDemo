@@ -183,7 +183,12 @@ val stageSdk = tasks.register<Zip>("stageEpubSdk") {
         include("dev/composeepub/*/$sdkVersion/**")
         into("repository")
     }
-    from("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "sdk/README.md", "sdk/version.txt")
+    from("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "sdk/version.txt")
+    from("sdk/README.md") {
+        // SDK 首页从 sdk/ 移到归档根目录后，访问文档和宿主工程无需再返回上一级。
+        filteringCharset = "UTF-8"
+        filter { line: String -> line.replace("](../", "](") }
+    }
     from("epub-engine/src/commonMain/resources/hyphenation/LICENSE.txt") {
         into("licenses")
         rename { "hyph_en_US.txt" }

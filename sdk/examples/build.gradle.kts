@@ -8,7 +8,12 @@ plugins {
 }
 
 val epubLibrary: String by project
-val epubVersion = file("../../version.txt").readText().trim()
+val fromSource = providers.gradleProperty("epubFromSource").orNull.toBoolean()
+val epubVersion = if (fromSource) {
+    file("../version.txt").readText().trim() + "-SNAPSHOT"
+} else {
+    file("../../version.txt").readText().trim()
+}
 
 kotlin {
     androidTarget { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
@@ -16,6 +21,11 @@ kotlin {
     iosArm64()
     iosSimulatorArm64()
     sourceSets {
+        if (fromSource) {
+            val example = if (epubLibrary == "epub-compose") "compose-reader" else "engine"
+            commonMain { kotlin.srcDir("$example/src/commonMain/kotlin") }
+            getByName("desktopMain").kotlin.srcDir("$example/src/desktopMain/kotlin")
+        }
         commonMain.dependencies {
             implementation("dev.composeepub:$epubLibrary:$epubVersion")
             if (epubLibrary == "epub-compose") implementation(compose.foundation)
