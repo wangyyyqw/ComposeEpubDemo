@@ -33,7 +33,7 @@
 
 ## 2026-12-13 原始审计
 
-对照 [Spectacular 主线 0157f9f9](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e) 与 [Compose EPUB 修复前的 958609b](https://github.com/wangyyyqw/ComposeEpubDemo/tree/958609b783848c9ef89aa17a2fe46bb771383b4b)。当时改动针对作者背景、图片、头图和出血。**其他排版缺口中，优先验证高表格丢字、定位容器错页、按条件选错样式和字体分片。** 这些差异可能改变正文可见性、断行或跨页位置。
+对照 [Spectacular 主线 0157f9f9](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e) 与 [Compose EPUB 修复前的 a2a89aa](https://github.com/wangyyyqw/ComposeEpubDemo/tree/a2a89aae96854520f26dd3344046d6070df9dade)。当时改动针对作者背景、图片、头图和出血。**其他排版缺口中，优先验证高表格丢字、定位容器错页、按条件选错样式和字体分片。** 这些差异可能改变正文可见性、断行或跨页位置。
 
 ## 2026-12-14 复验
 
@@ -82,7 +82,7 @@
 | **核心合计** | **304** | **37** | 不含编辑器、TXT 转换、性能基准与顶层包测试 |
 | `reader_ui/test` | 116 | 41 | 清点全部文件，仅抽查与版面、资源和命中相关的交互 |
 
-以下行号固定在上述两个提交。Kotlin 路径默认相对 [epub-engine 的 demo 目录](https://github.com/wangyyyqw/ComposeEpubDemo/tree/958609b783848c9ef89aa17a2fe46bb771383b4b/epub-engine/src/commonMain/kotlin/dev/composeepub/demo)，Dart 路径默认相对 [reader_core/lib](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_core/lib)，测试相对 [reader_core/test](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_core/test)。`ui 包` 指 [reader_ui/lib](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_ui/lib)。
+以下行号固定在上述两个提交。Kotlin 路径默认相对 [epub-engine 的 demo 目录](https://github.com/wangyyyqw/ComposeEpubDemo/tree/a2a89aae96854520f26dd3344046d6070df9dade/epub-engine/src/commonMain/kotlin/dev/composeepub/demo)，Dart 路径默认相对 [reader_core/lib](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_core/lib)，测试相对 [reader_core/test](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_core/test)。`ui 包` 指 [reader_ui/lib](https://github.com/wangyyyqw/Spectacular/tree/0157f9f93444ed58b7c4ed9860ec539a177eed8e/packages/reader_ui/lib)。
 
 ## 本轮背景与出血的验证边界
 
@@ -106,7 +106,7 @@
 | body 整纸色带图 | 384 × 853⅓，输出 384 × 854 | RGB 差异仅在第 213、426、853 行，坐标从零起算。前两行为色带过渡，末行为非整数纸面边缘 |
 | Flex 满页色带图叠加标题 | 同上，含居中 TEXT 标题 | 两侧边缘仅有上述三行存在差异。中部标题区域另有差异，两端未统一 Ahem 字体，不能据此判定文字像素一致 |
 
-[本项目的修复](https://github.com/wangyyyqw/ComposeEpubDemo/commit/d0f789e)对应的可移植回归见 `PageBleedTest`、`AuthorBackgroundLayersTest`、`TableRowBackgroundTest`。实测不包含设备系统栏、原书复现或全部 29 组冻结矩阵。连续滚动只在横向扩展至纸面，纵向按章节切片衔接。上述色带交界与字体差异仍需在相同字体、倍率和渲染后端下复核。
+[本项目的修复](https://github.com/wangyyyqw/ComposeEpubDemo/commit/8c45014a28c2e87dd127d660c40ebebb51eab44c)对应的可移植回归见 `PageBleedTest`、`AuthorBackgroundLayersTest`、`TableRowBackgroundTest`。实测不包含设备系统栏、原书复现或全部 29 组冻结矩阵。连续滚动只在横向扩展至纸面，纵向按章节切片衔接。上述色带交界与字体差异仍需在相同字体、倍率和渲染后端下复核。
 
 ## 其他已确认的实现差距
 
