@@ -22,7 +22,7 @@ class MediaTest {
             <video class="duokan-video" poster="cover.png" src="movie.mp4"/></p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 val points = page.data.images.map { it.contentRect.center }
                 val audio = assertIs<EpubMedia.Playback>(page.mediaAt(points.first()))
@@ -55,7 +55,7 @@ class MediaTest {
             </div>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 480)
                 val images = page.data.images.map { assertIs<EpubMedia.Image>(page.mediaAt(it.contentRect.center)) }
                 assertNull(images.first().title)
@@ -85,7 +85,7 @@ class MediaTest {
         """,
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 val start = page.sourceText.indexOf("山海")
                 val (first, second) = page.boundsForRange(start, start + 2).map { it.center }
@@ -118,7 +118,7 @@ class MediaTest {
             </div>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 val gallery = page.data.galleries.single()
                 val hit = assertIs<EpubMedia.Image>(page.mediaAt(gallery.rect.topLeft + Offset(8f, 8f)))
@@ -142,7 +142,7 @@ class MediaTest {
             firstBody = """<img width="32" src="cover.png"/>""",
         ) { file, cache ->
             runBlocking {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     val point = Offset(120f, 120f)
                     val page = book.layout(360, 240)
                     assertTrue(page.data.images.single().fullPage)
@@ -174,7 +174,7 @@ class MediaTest {
                 firstBody = """<img src="cover.png"/>""",
             ) { file, cache ->
                 runBlocking {
-                    desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                         val page = book.layout(240, 240)
                         val image = page.data.images.single()
                         assertEquals(left, assertNotNull(image.bitmapDestination()).left, flag)
@@ -192,7 +192,7 @@ class MediaTest {
         firstBody = """<object data="cover.png" type="image/png"/>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(240, 240)
                 assertNull(page.mediaAt(Offset(8f, 8f)))
                 val hit = assertIs<EpubMedia.Image>(page.mediaAt(Offset(120f, 120f)))
@@ -215,7 +215,7 @@ class MediaTest {
             withFixture(cover = png, firstProperties = properties, firstBody = body) { file, cache ->
                 runBlocking {
                     val options = EpubImageOptions(sources = EpubImageSources(remote = EpubRemoteMode.Disabled))
-                    desktopEpubEngine(cache).withImages(options).read(EpubReadingRequest(file)) { book ->
+                    desktopEpubFlux(cache).withImages(options).read(EpubReadingRequest(file)) { book ->
                         val page = book.layout(240, 240)
                         if ("正文" in body) assertTrue("正文" in page.sourceText)
                         assertTrue(page.data.images.isNotEmpty())
@@ -234,7 +234,7 @@ class MediaTest {
         secondBody = """<img src="图%23片.png"/>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(240, 240)
                 val point = Offset(120f, 120f)
                 val cfi = assertNotNull(page.cfiAt(point))

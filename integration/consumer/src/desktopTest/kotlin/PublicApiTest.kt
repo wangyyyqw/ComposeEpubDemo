@@ -36,7 +36,7 @@ class PublicApiTest {
                     val destination: EpubTocEntry = info.toc.last()
                     val chapter: EpubChapterRef = info.chapters.last()
                     assertEquals(chapter.path, destination.target?.path)
-                    desktopEpubEngine(cache).withBook(file) { session ->
+                    desktopEpubFlux(cache).withBook(file) { session ->
                         assertEquals(info.chapters, session.metadata.chapters)
                         assertNull(session.metadata.coverBytes)
                         session.layout(360, 480)
@@ -70,7 +70,7 @@ class PublicApiTest {
     fun 自建界面全文搜索定位绘页与命中() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).withBook(file) { session ->
+                desktopEpubFlux(cache).withBook(file) { session ->
                     session.layout(360, 480, EpubReaderStyle(fontSize = 18f))
                     val steps = mutableListOf<EpubSearchProgress>()
                     EpubSearch(session).scan("港湾") { steps += it }

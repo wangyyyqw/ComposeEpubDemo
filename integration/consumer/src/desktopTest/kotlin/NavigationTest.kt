@@ -1,4 +1,4 @@
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -12,7 +12,7 @@ class NavigationTest {
     fun 跳转失败保留原位置且仍能继续翻页() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).withBook(file) { session ->
+                desktopEpubFlux(cache).withBook(file) { session ->
                     session.layout(360, 480)
                     val initial = assertNotNull(session.currentPosition)
                     session.jumpToChapter(session.chapterCount)

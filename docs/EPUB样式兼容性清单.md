@@ -54,7 +54,7 @@
 
 ### 前缀和私有属性
 
-另核对 Spectacular `packages/reader_core/lib/css/property_aliases.dart` 中 54 个别名。每个分别使用有、无前导连字符的写法，以 `inherit` 探测，108 种写法在 Compose 均返回了声明。其中 52 个名称的两种拼法与 [Compose 别名表](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssPropertyAliases.kt)的目标名称相同，另 2 个由 [声明入口](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L101)直接接收。该探测只验证名称入口。下表省略可选的前导连字符，大括号中的各项分别替换。
+另核对 Spectacular `packages/reader_core/lib/css/property_aliases.dart` 中 54 个别名。每个分别使用有、无前导连字符的写法，以 `inherit` 探测，108 种写法在 Compose 均返回了声明。其中 52 个名称的两种拼法与 [Compose 别名表](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssPropertyAliases.kt)的目标名称相同，另 2 个由 [声明入口](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L101)直接接收。该探测只验证名称入口。下表省略可选的前导连字符，大括号中的各项分别替换。
 
 | 属性族 | Spectacular 名称 | 必测差异 |
 | --- | --- | --- |
@@ -69,14 +69,14 @@
 
 ### 需要单列的布局与语法
 
-- **Grid。** 这批 JSON 没有 `display:grid`。Flutter 的 `packages/reader_core/test/css/grid_chapter_test.dart`、`lib/layout/grid_tracks.dart` 和 `grid_placement.dart` 另有轨道和放置场景。Compose 的 [CssDisplay](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyledNode.kt#L243) 尚无对应类型。先单列 `grid-template-columns`、`grid-template-rows`、`grid-column`、`grid-row` 及后两者的 `-start` 和 `-end`，从两列固定宽与 `1fr`、间隙、跨列和窄屏降级开始，再评估 `repeat()`、`minmax()` 与跨页拆分。表格网格测试不能替代 Grid 验收。
+- **Grid。** 这批 JSON 没有 `display:grid`。Flutter 的 `packages/reader_core/test/css/grid_chapter_test.dart`、`lib/layout/grid_tracks.dart` 和 `grid_placement.dart` 另有轨道和放置场景。Compose 的 [CssDisplay](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyledNode.kt#L243) 尚无对应类型。先单列 `grid-template-columns`、`grid-template-rows`、`grid-column`、`grid-row` 及后两者的 `-start` 和 `-end`，从两列固定宽与 `1fr`、间隙、跨列和窄屏降级开始，再评估 `repeat()`、`minmax()` 与跨页拆分。表格网格测试不能替代 Grid 验收。
 - **不在普通声明清单中的输入。** 外链及导入、`@font-face`、`@media`、变量、伪元素、选择器优先级和 HTML 语义需整章测试。对 `@supports`、`@layer`、`@page` 单独跟踪真实出现次数与处理结果。对新增属性和缺少的取值保留未知项，不能因为清单未列出就丢弃。
 
 ## 复核口径
 
 1. 固定 Spectacular 提交 `45b1154f4a2390e84bad76acb08e02387796180c`，样例目录的 Git 树为 `9a224519029be8697cbd80e5ccae0780f7f160a6`。编号来自 JSON 文件名前缀，01–118 中缺 65、85、87。按文件名检索，无需从 EPUB 中寻找同名章节。
 2. 读每例的 `css` 和 HTML 内样式。该快照没有行内 `style` 声明。保留媒体块内所有普通规则，忽略条件是否成立。取 678 个普通规则块，按引号和括号边界切分声明，保留数据 URL 内的分号。名字转小写并去两端空白，值只去两端空白。用原始属性名和取值去重，保留全部来源编号。
-3. 本次使用临时 JVM 探针调用 [parseCssDeclarations](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L51)，每次传一条声明，基准路径 `EPUB/style.css`，无资源映射。选择器按整组原文去重后调用 [parseCssSelectors](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L143)。检查非空返回，不要求已绑定字体、图片或页面。探针未加入项目。后续按主方案在测试工程中固定一键复查入口。
+3. 本次使用临时 JVM 探针调用 [parseCssDeclarations](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L51)，每次传一条声明，基准路径 `EPUB/style.css`，无资源映射。选择器按整组原文去重后调用 [parseCssSelectors](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L143)。检查非空返回，不要求已绑定字体、图片或页面。探针未加入项目。后续按主方案在测试工程中固定一键复查入口。
 4. 清单按属性族分表。取值后括号为使用该值的样例编号，“续”承接上一行计数。内嵌 PNG 以数据 URL 文本 SHA-256 的前八位代替字节，重放时从原例取资源。更新样例版本时单列新增、删除、取值变化和预期变化，旧记录保留对应版本。
 
 ## 按属性检索

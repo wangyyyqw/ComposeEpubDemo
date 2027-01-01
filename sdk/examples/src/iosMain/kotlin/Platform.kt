@@ -1,4 +1,4 @@
-import dev.composeepub.engine.iosEpubEngine
+import dev.composeepub.engine.iosEpubFlux
 import okio.Path.Companion.toPath
 
-fun createEngine(cacheDirectory: String) = iosEpubEngine(cacheDirectory.toPath() / "epub-images")
+fun createEngine(cacheDirectory: String) = iosEpubFlux(cacheDirectory.toPath() / "epub-images")

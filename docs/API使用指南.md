@@ -1,8 +1,8 @@
-# Compose EPUB API 使用指南
+# EpubFlux 引擎与 Compose 阅读组件 API 使用指南
 
 [快速接入](快速接入.md) · [返回首页](../README.md)
 
-本文适用于 `0.2.0-rc.4`。从旧候选包升级时，请先核对[重新编译要求](快速接入.md#从旧候选版升级)。已有 `0.1.0` 项目请先阅读[从首版迁移](快速接入.md#从首版迁移)。
+本文适用于 `0.2.0-rc.5`。从旧候选包升级时，请先核对[重新编译要求](快速接入.md#从旧候选版升级)。已有 `0.1.0` 项目请先阅读[从首版迁移](快速接入.md#从首版迁移)。
 
 ## 新接入推荐入口
 
@@ -11,12 +11,12 @@
 ### 自建分页界面
 
 ```kotlin
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubReadingRequest
 import dev.composeepub.engine.read
 import okio.Path
 
-suspend fun readPage(engine: EpubEngine, file: Path, saved: String?, save: (String) -> Unit) =
+suspend fun readPage(engine: EpubFlux, file: Path, saved: String?, save: (String) -> Unit) =
     engine.read(EpubReadingRequest(file, saved), onCfiChanged = save) { book ->
         val page = book.layout(360, 480, fontSize = 18f)
         println(book.chapterTitle)
@@ -33,13 +33,13 @@ suspend fun readPage(engine: EpubEngine, file: Path, saved: String?, save: (Stri
 ```kotlin
 import androidx.compose.runtime.Composable
 import dev.composeepub.compose.EpubReader
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubReadingRequest
 import okio.Path
 
 @Composable
 fun ReaderScreen(
-    engine: EpubEngine,
+    engine: EpubFlux,
     file: Path,
     saved: String?,
     save: (String) -> Unit,
@@ -589,16 +589,16 @@ suspend fun layoutWithMargins(book: EpubReadingSession, density: Float) =
 ### 注册宿主字体
 
 ```kotlin
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubFont
 import dev.composeepub.engine.EpubReadingSession
 import dev.composeepub.engine.EpubTextStyle
 
 fun configureFonts(
-    base: EpubEngine,
+    base: EpubFlux,
     regular: () -> ByteArray?,
     bold: () -> ByteArray?,
-): EpubEngine = base.withFonts(listOf(
+): EpubFlux = base.withFonts(listOf(
     EpubFont("Host Serif", readBytes = regular),
     EpubFont("Host Serif", weight = 700, readBytes = bold),
 ))
@@ -618,12 +618,12 @@ suspend fun layoutWithHostFont(book: EpubReadingSession) =
 使用 `engine.withImages(options)` 返回的新引擎打开书籍。配置同时用于自建界面和 Compose 阅读组件。再次调用会替换整套图片选项，`withFonts` 与 `withImages` 可以按任意顺序组合。原引擎和已经打开的书保持原配置。
 
 ```kotlin
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubImageOptions
 import dev.composeepub.engine.EpubImageSources
 import dev.composeepub.engine.EpubRemoteMode
 
-fun offlineEngine(base: EpubEngine) = base.withImages(
+fun offlineEngine(base: EpubFlux) = base.withImages(
     EpubImageOptions(sources = EpubImageSources(remote = EpubRemoteMode.Disabled))
 )
 ```
@@ -637,7 +637,7 @@ fun offlineEngine(base: EpubEngine) = base.withImages(
 `allowArchive` 控制阅读时的包内图片和脚注图片，`allowInline` 控制 data URI 图片，默认均允许。图片来源设置不改变书架封面提取、字体读取或普通外链的处理方式。
 
 ```kotlin
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubImageCache
 import dev.composeepub.engine.EpubImageLimits
 import dev.composeepub.engine.EpubImageOptions
@@ -646,10 +646,10 @@ import dev.composeepub.engine.EpubRemoteImageRequest
 import okio.Path
 
 fun imageEngine(
-    base: EpubEngine,
+    base: EpubFlux,
     directory: Path,
     fetch: suspend (EpubRemoteImageRequest) -> ByteArray?,
-): EpubEngine = base.withImages(EpubImageOptions(
+): EpubFlux = base.withImages(EpubImageOptions(
     cache = EpubImageCache(directory, maxBytes = 64L * 1024 * 1024, maxEntries = 100),
     limits = EpubImageLimits(maxImageBytes = 8 * 1024 * 1024, timeoutMillis = 5_000, maxRedirects = 2),
     sources = EpubImageSources(loadRemote = fetch),
@@ -738,14 +738,14 @@ fun CoroutineScope.showContinuous(
 按书保存 `EpubLocation`。它包含原文 `cfi` 和可选的 `pageHint`。旧记录只有字符串时可用 `EpubLocation(cfi)`。原先使用 `EpubPosition` 的宿主可按同名字段读取已有记录，保留原来的存储格式。
 
 ```kotlin
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubLocation
 import dev.composeepub.engine.EpubReadingSession
 import dev.composeepub.engine.EpubResumeRequest
 import dev.composeepub.engine.readWithLocation
 
 suspend fun resumeBook(
-    engine: EpubEngine,
+    engine: EpubFlux,
     request: EpubResumeRequest,
     save: (EpubLocation) -> Unit,
     display: suspend (EpubReadingSession) -> Unit,
@@ -766,12 +766,12 @@ suspend fun resumeBook(
 
 v47 修复了嵌套选择器。例如 `:is(:unknown), p { width: 155px }` 仍会设置段落宽度。`:has()` 不能嵌套，`div:has(span:has(img)), p` 整组无效。需要匹配内部有带图 span 的 div 时可写成 `div:has(span img)`。
 
-布局指纹从 `0.2.0-rc.2` 的 v161 升至 `0.2.0-rc.3` 的 v225，`0.2.0-rc.4` 沿用 v225。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
+布局指纹从 `0.2.0-rc.2` 的 v161 升至 `0.2.0-rc.3` 的 v225，`0.2.0-rc.4` 和 `0.2.0-rc.5` 沿用 v225。旧章节分页索引按需重建，连续滚动按原文 CFI 重新定位，不复用旧指纹下的像素偏移。分页模式保存的页号通常不带布局指纹。内容版本一致且该页仍包含目标 CFI 时，引擎可以用这个页号区分同一原文出现的多个页面。
 
 默认只用内存。需要复用已完成章节的页界时，由宿主为分页索引指定应用私有目录，传入能随 EPUB 内容变化的版本。文件名相同并不能证明内容相同。以下示例在已有引擎上启用默认 64 MiB 预算。
 
 ```kotlin
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubLocation
 import dev.composeepub.engine.EpubPaginationCacheOptions
 import dev.composeepub.engine.EpubResumeRequest
@@ -779,7 +779,7 @@ import dev.composeepub.engine.readWithLocation
 import okio.Path
 
 suspend fun reopen(
-    engine: EpubEngine, cache: Path, file: Path, revision: String, saved: EpubLocation?,
+    engine: EpubFlux, cache: Path, file: Path, revision: String, saved: EpubLocation?,
 ) = engine.withPaginationCache(EpubPaginationCacheOptions(cache))
     .readWithLocation(EpubResumeRequest(file, saved, revision)) { book ->
         book.layout(360, 480)
@@ -849,13 +849,13 @@ import androidx.compose.runtime.Composable
 import dev.composeepub.compose.EpubReader
 import dev.composeepub.compose.EpubReaderOptions
 import dev.composeepub.compose.rememberEpubReaderState
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubReadingRequest
 import dev.composeepub.engine.EpubReadingSession
 
 @Composable
 fun ControlledReader(
-    engine: EpubEngine,
+    engine: EpubFlux,
     request: EpubReadingRequest,
     save: (String) -> Unit,
     openMenu: (EpubReadingSession) -> Unit,
@@ -881,13 +881,13 @@ import dev.composeepub.compose.EpubPageTurnController
 import dev.composeepub.compose.EpubReader
 import dev.composeepub.compose.rememberEpubPageTurn
 import dev.composeepub.compose.rememberEpubReaderStateWithLocation
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubLocation
 import dev.composeepub.engine.EpubResumeRequest
 
 @Composable
 fun ReaderWithControls(
-    engine: EpubEngine,
+    engine: EpubFlux,
     request: EpubResumeRequest,
     save: (EpubLocation) -> Unit,
     controls: @Composable (EpubPageTurnController) -> Unit,
@@ -965,13 +965,13 @@ suspend fun checkBook(file: Path) {
 import androidx.compose.runtime.Composable
 import dev.composeepub.compose.EpubReader
 import dev.composeepub.compose.rememberEpubSession
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubPosition
 import okio.Path
 
 @Composable
 fun BookScreen(
-    engine: EpubEngine,
+    engine: EpubFlux,
     file: Path,
     progress: EpubPosition?,
     save: (EpubPosition) -> Unit,
@@ -990,12 +990,12 @@ fun BookScreen(
 ### 使用完整会话自行显示页面
 
 ```kotlin
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReaderStyle
 import okio.Path
 
-suspend fun readNext(engine: EpubEngine, file: Path, saved: EpubPosition?): EpubPosition? =
+suspend fun readNext(engine: EpubFlux, file: Path, saved: EpubPosition?): EpubPosition? =
     engine.withBook(file, initialPosition = saved) { session ->
         val page = session.layout(width = 360, height = 480, style = EpubReaderStyle(fontSize = 18f))
         println("本页有 ${page.lines.size} 行正文")

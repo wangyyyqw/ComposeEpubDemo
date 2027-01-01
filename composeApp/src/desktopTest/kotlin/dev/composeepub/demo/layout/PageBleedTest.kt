@@ -27,7 +27,7 @@ import dev.composeepub.demo.ui.displayBoxPng
 import dev.composeepub.demo.ui.drawPaperPage
 import dev.composeepub.demo.ui.removeDisplayBoxCache
 import dev.composeepub.engine.EpubReadingRequest
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import dev.composeepub.engine.read
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -684,7 +684,7 @@ class PageBleedTest {
             val cache = displayBoxCacheDirectory()
             try {
                 runBlocking {
-                    desktopEpubEngine(cache).read(EpubReadingRequest(file)) { reader ->
+                    desktopEpubFlux(cache).read(EpubReadingRequest(file)) { reader ->
                         val plain = reader.layout(216, 344)
                         assertEquals(216f, plain.data.images.single().contentRect.width)
                         val page = reader.layoutPaper(216, 344, paper)

@@ -1,4 +1,4 @@
 import android.content.Context
-import dev.composeepub.engine.androidEpubEngine
+import dev.composeepub.engine.androidEpubFlux
 
-fun createEngine(context: Context) = androidEpubEngine(context)
+fun createEngine(context: Context) = androidEpubFlux(context)

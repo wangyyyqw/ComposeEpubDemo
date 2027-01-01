@@ -64,7 +64,7 @@ class HostRenderingTest {
             <p style="duokan-text-shadow:48px 0 red,96px 0 blue">O</p><p>下一段</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(160, 130)
                 val first = page.firstCfi
                 val data = page.data
@@ -100,7 +100,7 @@ class HostRenderingTest {
         }
         withFixture(firstBody = body) { file, cache ->
             runBlocking {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     book.layout(176, 160)
                     val positions = mutableSetOf<String>()
                     do {
@@ -123,7 +123,7 @@ class HostRenderingTest {
         cover = pngBytes(), firstBody = """<p style="margin:0">前<img src="cover.png" width="24" height="16"/>后</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val view = book.layout(160, 140)
                 val box = view.data.images.single().contentRect
                 val point = box.center * 2f + inset
@@ -161,7 +161,7 @@ class HostRenderingTest {
             <img src="missing.png" style="display:block;width:40px;height:32px"/></div><p>后文</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val data = book.layout(160, 140).data
                 val image = data.images.single()
                 val base = data.preparePaint(EpubPalette(Color.White, Color.Black))
@@ -197,7 +197,7 @@ class HostRenderingTest {
             <img src="cover.png" style="display:block;width:32px;height:24px"/></div><p>后文</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 book.scrolling.enabled = true
                 book.layout(160, 140)
                 val data = book.scrolling.slices.first().data
@@ -224,7 +224,7 @@ class HostRenderingTest {
         secondBody = """<img src="cover.png" style="width:100%;height:100%"/>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val paper = Rect(-8f, -10f, 168f, 150f)
                 book.layoutPaper(160, 140, paper, devicePixelRatio = 2f)
                 val before = book.currentCfi
@@ -259,7 +259,7 @@ class HostRenderingTest {
             </div><p>后文</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val data = book.layout(160, 140).data
                 val paths = mutableListOf<String>()
                 for (page in listOf(data, data.withGalleryFrame(0, 1), data)) {
@@ -286,7 +286,7 @@ class HostRenderingTest {
             <div style="duokan-bleed:bottom"><img src="cover.png"/></div><p>后文</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val bounds = listOf(Rect(0f, 0f, 64f, 32f), Rect(104f, 32f, 168f, 64f), Rect(0f, 64f, 64f, 96f))
                 for (d in listOf(1f, 1.5f, 2f, 3f)) {
                     val page = book.layoutPaper(160, 140, Rect(-8f, -10f, 168f, 150f), devicePixelRatio = d)
@@ -316,7 +316,7 @@ class HostRenderingTest {
         runBlocking {
             withTimeout(30_000) {
                 val saved = mutableListOf<String>()
-                desktopEpubEngine(cache).read(EpubReadingRequest(file), { saved.add(it) }) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file), { saved.add(it) }) { book ->
                     val page = book.layoutPaper(160, 140, Rect(-8f, -10f, 168f, 150f), devicePixelRatio = 2f)
                     val paint = page.data.preparePaint(EpubPalette(Color.White, Color.Black))
                     val original = page.data.visibleRange(book)
@@ -357,7 +357,7 @@ class HostRenderingTest {
             runBlocking {
                 val saved = mutableListOf<String>()
                 val request = EpubReadingRequest(file, "epubcfi(/6/4[b]!/4/2/1:0)")
-                desktopEpubEngine(cache).read(request, { saved.add(it) }) { book ->
+                desktopEpubFlux(cache).read(request, { saved.add(it) }) { book ->
                     book.layout(220, 180)
                     val before = saved.toList()
                     var last: String? = null
@@ -390,7 +390,7 @@ class HostRenderingTest {
     fun 同章预览取消重排和异常均不提交旧页() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     book.layout(180, 180)
                     val cfi = assertNotNull(book.currentCfi)
                     val started = CompletableDeferred<Unit>()
@@ -430,7 +430,7 @@ class HostRenderingTest {
             withTimeout(30_000) {
                 assertEquals(0, inspectEpub(file).checkedChapters)
                 assertEquals(2, inspectEpub(file, checkChapters = true).checkedChapters)
-                val engine = desktopEpubEngine(cache).withPaginationCache(EpubPaginationCacheOptions(cache / "pages"))
+                val engine = desktopEpubFlux(cache).withPaginationCache(EpubPaginationCacheOptions(cache / "pages"))
                 val location = engine.readWithLocation(EpubResumeRequest(file, contentRevision = "v1")) { book ->
                     book.layout(320, 360)
                     assertTrue(book.turnPage(true))
@@ -454,7 +454,7 @@ class HostRenderingTest {
             <p><span>OO<br/>OO</span></p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val data = book.layout(120, 180).data
                 val selection = data.boundsForRange(data.firstOffset, data.firstOffset + 2)
                 val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
@@ -495,7 +495,7 @@ class HostRenderingTest {
             <p><span>OO</span></p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(160, 100)
                 val paint = page.data.preparePaint(EpubPalette(Color.White, Color.Black))
                 val slice = page.data.textSlices.single()
@@ -525,7 +525,7 @@ class HostRenderingTest {
             <p style="text-decoration:underline wavy blue 2px">OOOOO</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val data = book.layout(140, 140).data
                 val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
                 val right = data.textSlices.first().layout.getLineRight(0)
@@ -557,7 +557,7 @@ class HostRenderingTest {
             <p>O<span>O</span>O<br/>O<span>O</span>O</p><p>O<span style="font:36px/42px monospace">O</span>O</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val start = book.layout(176, 160)
                 val cfi = assertNotNull(start.firstCfi)
                 val input = start.data.lines.first().textLayout.layoutInput
@@ -646,7 +646,7 @@ class HostRenderingTest {
             <p style="-duokan-text-fill:$gradient">MMMMMMMM</p>"""
         withFixture(firstBody = body) { file, cache ->
             runBlocking {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     for (d in listOf(1f, 1.5f, 2f, 3f)) {
                         val data = book.layout(176, 160, devicePixelRatio = d).data
                         val paint = data.preparePaint(EpubPalette(Color.White, Color.Black))
@@ -701,7 +701,7 @@ class HostRenderingTest {
             <div></div><p>MMMM</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 for (d in listOf(1f, 1.5f, 2f, 3f)) {
                     val page = book.layout(176, 160, devicePixelRatio = d)
                     val data = page.data
@@ -747,7 +747,7 @@ class HostRenderingTest {
                 <div><span>ABC</span></div><p>Read text Read text Read text Read text Read text</p>"""
             withFixture(cover = pngBytes(), firstBody = body) { file, cache ->
                 runBlocking {
-                    desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                    desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                         val page = book.layout(176, 160)
                         val data = page.data
                         val (label, first, next) = data.lines
@@ -776,7 +776,7 @@ class HostRenderingTest {
             <section><div></div></section>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 for (d in listOf(1f, 1.5f, 2f, 3f)) {
                     val data = book.layout(176, 160, devicePixelRatio = d).data
                     val layer = data.backgrounds.single()

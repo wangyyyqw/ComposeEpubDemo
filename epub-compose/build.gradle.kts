@@ -24,7 +24,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            api(project(":epub-engine"))
+            api(project(":epubflux-engine"))
             implementation(compose.foundation)
             implementation(compose.material3)
         }

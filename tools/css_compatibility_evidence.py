@@ -100,7 +100,7 @@ PageBleedTest: 60 73
 
 
 def kotlin_sources():
-    files = {path.stem: str(path.relative_to(ROOT)) for module in ("composeApp", "epub-engine", "epub-compose")
+    files = {path.stem: str(path.relative_to(ROOT)) for module in ("composeApp", "epubflux-engine", "epub-compose")
              for test in ("commonTest", "desktopTest") for path in (ROOT / module / "src" / test).rglob("*Test.kt")}
     cases = {}
     for row in KOTLIN_CASES.strip().splitlines():

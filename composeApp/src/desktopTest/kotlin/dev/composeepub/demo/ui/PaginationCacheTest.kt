@@ -15,11 +15,11 @@ import dev.composeepub.demo.layout.TextPageCut
 import dev.composeepub.demo.layout.paginateChapterWithImageMetadata
 import dev.composeepub.demo.position.ReaderPosition
 import dev.composeepub.demo.position.progressBookEntries
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubFont
 import dev.composeepub.engine.EpubImageOptions
 import dev.composeepub.engine.EpubPaginationCacheOptions
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -38,7 +38,7 @@ import kotlin.test.assertTrue
 class PaginationCacheTest {
     @Test
     fun 默认关闭且没有稳定内容版本时不写磁盘() = fixture { file, directory ->
-        val base = desktopEpubEngine(directory / "images")
+        val base = desktopEpubFlux(directory / "images")
         val options = EpubPaginationCacheOptions(directory)
         val cached = base.withPaginationCache(options)
         assertFailsWith<IllegalArgumentException> { EpubPaginationCacheOptions(directory, -1) }
@@ -213,7 +213,7 @@ class PaginationCacheTest {
 
     private data class Sample(val pages: List<PageGeometry>, val verified: Int)
 
-    private suspend fun EpubEngine.sample(file: Path, resume: ReaderPosition? = null) =
+    private suspend fun EpubFlux.sample(file: Path, resume: ReaderPosition? = null) =
         withBook(file, initialPosition = resume, contentRevision = "书籍内容版本") { reader ->
             reader.layout(180, 160)
             reader.pagePublications.first { !reader.currentChapterPending }
@@ -233,12 +233,12 @@ class PaginationCacheTest {
         FileSystem.SYSTEM.listOrNull(directory / "chapter-pagination-v1").orEmpty().filter { it.name.endsWith(".pagination") }
 
     private fun engine(options: EpubPaginationCacheOptions) =
-        desktopEpubEngine(options.directory / "images").withPaginationCache(options)
+        desktopEpubFlux(options.directory / "images").withPaginationCache(options)
             .withFonts(emptyList()).withImages(EpubImageOptions())
 
     private data class Saved(val count: Int, val position: ReaderPosition)
 
-    private suspend fun EpubEngine.complete(
+    private suspend fun EpubFlux.complete(
         file: Path, revision: String? = "原书", width: Int = 180, resume: ReaderPosition? = null,
         replay: Boolean? = null,
     ) = withBook(file, initialPosition = resume, contentRevision = revision) { reader ->

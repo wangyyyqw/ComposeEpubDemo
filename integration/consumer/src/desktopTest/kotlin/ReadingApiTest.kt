@@ -16,7 +16,7 @@ import dev.composeepub.engine.EpubPageHint
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReadingRequest
 import dev.composeepub.engine.EpubTextStyle
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import dev.composeepub.engine.read
 import kotlin.math.ceil
 import kotlin.test.Test
@@ -34,7 +34,7 @@ class ReadingApiTest {
     fun 新旧会话通过原文位置双向恢复() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 val saved = engine.withBook(file, contentRevision = "v1") { old ->
                     old.layout(360, 480)
                     assertTrue(old.turnPage(true))
@@ -79,7 +79,7 @@ class ReadingApiTest {
     ) { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { session ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { session ->
                     val page = session.layout(300, 420)
                     val point = firstGlyph(page.width, page.height, page::draw, page::cfiAt)
                     assertEquals(EpubLinkResult.Footnote, page.openLinkAt(point))
@@ -110,7 +110,7 @@ class ReadingApiTest {
             <p id="line"><a class="back" reader_footer_note="说明">MiXeD</a></p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(240, 240)
                 val first = page.boundsForRange(0, 1).first().center
                 assertEquals(EpubLinkResult.Footnote, page.openLinkAt(first))
@@ -139,7 +139,7 @@ class ReadingApiTest {
             </style><p><a reader_footer_note="MiXeD">星</a></p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 for (dark in listOf(false, true, false)) {
                     val page = book.layoutForColorScheme(IntSize(240, 240), dark)
                     assertEquals(EpubLinkResult.Footnote, page.openLinkAt(page.boundsForRange(0, 1).first().center))
@@ -165,7 +165,7 @@ class ReadingApiTest {
             </style><div id="bar"></div><p>山海</p><p id="next">灯塔</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val size = IntSize(240, 240)
                 val paper = Rect(-8f, -10f, 248f, 250f)
                 val style = EpubTextStyle(fontSize = 18f)
@@ -201,7 +201,7 @@ class ReadingApiTest {
             <p>港湾</p><aside id="n" class="duokan-footnote-content">Light</aside>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 book.scrolling.enabled = true
                 for (dark in listOf(false, true, false)) {
                     book.layoutForColorScheme(IntSize(240, 240), dark)

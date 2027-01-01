@@ -9,9 +9,9 @@ import dev.composeepub.demo.position.ReaderPageHit
 import dev.composeepub.demo.position.ReaderPosition
 import dev.composeepub.demo.position.boundsForDocumentRange
 import dev.composeepub.demo.position.progressBookEntries
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubPaginationCacheOptions
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -31,7 +31,7 @@ class PaginationInteractionCacheTest {
         try {
             runBlocking {
                 withTimeout(15_000) {
-                    val engine = desktopEpubEngine(directory / "images").withFonts(emptyList())
+                    val engine = desktopEpubFlux(directory / "images").withFonts(emptyList())
                         .withPaginationCache(EpubPaginationCacheOptions(directory))
                     val cold = engine.sample(file, null)
                     assertEquals(0, cold.replayed)
@@ -49,7 +49,7 @@ class PaginationInteractionCacheTest {
         }
     }
 
-    private suspend fun EpubEngine.sample(file: Path, resume: ReaderPosition?): Sample =
+    private suspend fun EpubFlux.sample(file: Path, resume: ReaderPosition?): Sample =
         withBook(file, initialPosition = resume, contentRevision = "交互样章") { reader ->
             reader.layout(180, 120)
             reader.pagePublications.first { !reader.currentChapterPending }

@@ -17,7 +17,7 @@ P0 表示优先复现和处理的组合，P1 表示后续适配依赖的维护�
 
 ### E01 · P0 · 表格中的 Flex 能否独立跨页
 
-**已修复，`125fbbbc`。** 合并格内短栏的起点曾从 16px 落到 80px。问题出在单元格构流时丢失弹性子项边界。[FlexLayout.measureCell](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FlexLayout.kt#L80) 按格内净宽分配块级子项，复用内表续排并保留原文分隔和图片锚点。匿名文字和无法对应段落边界的子项仍会回退。
+**已修复，`125fbbbc`。** 合并格内短栏的起点曾从 16px 落到 80px。问题出在单元格构流时丢失弹性子项边界。[FlexLayout.measureCell](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FlexLayout.kt#L80) 按格内净宽分配块级子项，复用内表续排并保留原文分隔和图片锚点。匿名文字和无法对应段落边界的子项仍会回退。
 
 **回归样例。** 外表含重复表头，左格跨两行，内部放两张并排且高度不同的 Flex 卡片。长卡片包含图片、图注和至少两页文字，右格放逐行编号。另做一个去掉外表的对照样章，记录两者采用的排版路径。
 
@@ -25,7 +25,7 @@ P0 表示优先复现和处理的组合，P1 表示后续适配依赖的维护�
 
 ### E02 · P0 · 外层浮动框内再次浮动
 
-**已修复，`e64dc914`。** 右浮图和带清除的图注曾使外框退出浮动布局。[FloatLayout.kt](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FloatLayout.kt#L58) 允许内部图片和符合普通文字浮动条件的子项独立绕排。内部清除只作用于局部分页器。
+**已修复，`e64dc914`。** 右浮图和带清除的图注曾使外框退出浮动布局。[FloatLayout.kt](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FloatLayout.kt#L58) 允许内部图片和符合普通文字浮动条件的子项独立绕排。内部清除只作用于局部分页器。
 
 **回归样例。** 左侧长卡片内放右浮图片、图注、绕排正文和 `clear:right`，外部再放右侧长浮动框。分别让图片出现在卡片首行和页尾。
 
@@ -33,7 +33,7 @@ P0 表示优先复现和处理的组合，P1 表示后续适配依赖的维护�
 
 ### E03 · P1 · 多栏正文包含复杂表格
 
-**已修复，`e1334d3c`。** 240px 双栏样章中，两列单元格的起点原相距 120px，现为 55px。[MulticolLayout.kt](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolLayout.kt#L123) 允许直接和块内嵌套的横排表格复用栏内子页，表格越过栏边界时退回整行。
+**已修复，`e1334d3c`。** 240px 双栏样章中，两列单元格的起点原相距 120px，现为 55px。[MulticolLayout.kt](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolLayout.kt#L123) 允许直接和块内嵌套的横排表格复用栏内子页，表格越过栏边界时退回整行。
 
 **回归样例。** 双栏正文中插入带 `thead`、`rowspan` 和 `colspan` 的内表，表格前后各放编号段落。先用能放入单栏的小表，再换成超过一页的长表。
 
@@ -41,27 +41,27 @@ P0 表示优先复现和处理的组合，P1 表示后续适配依赖的维护�
 
 ### E04 · P1 · 短文本判断仍影响行高和段距
 
-**已修复，`f2c9d608`。** [普通正文间距](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssReaderStyle.kt#L63)随阅读设置变化。40 字阈值仅用于短装饰标签的标点挤压、对齐和行尾补齐。
+**已修复，`f2c9d608`。** [普通正文间距](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssReaderStyle.kt#L63)随阅读设置变化。40 字阈值仅用于短装饰标签的标点挤压、对齐和行尾补齐。
 
-[回归测试](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderParagraphSpacingTest.kt#L13)使用 14px 字号、20px 行高、3px 外边距，对照无装饰、1px 边框和 2px 左内边距。阅读字号 24px、行高倍率 2、段距 10px 时，39、40、41 字左对齐正文均为 21px 字号、42px 行高和 10px 上下边距。此前带装饰的前两组行高为 30px、边距为 4.5px。居中对照组保留 30px 和 4.5px。已有书籍可能重新分页。桌面测试使用 1000 × 90px 视口，关闭页边裁减。依次放入这三段时，普通正文各占一页，居中对照组前两段同页，第三段在第二页。
+[回归测试](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderParagraphSpacingTest.kt#L13)使用 14px 字号、20px 行高、3px 外边距，对照无装饰、1px 边框和 2px 左内边距。阅读字号 24px、行高倍率 2、段距 10px 时，39、40、41 字左对齐正文均为 21px 字号、42px 行高和 10px 上下边距。此前带装饰的前两组行高为 30px、边距为 4.5px。居中对照组保留 30px 和 4.5px。已有书籍可能重新分页。桌面测试使用 1000 × 90px 视口，关闭页边裁减。依次放入这三段时，普通正文各占一页，居中对照组前两段同页，第三段在第二页。
 
 **验收条件。** 对照 39、40、41 字段落，分别测试居中和左对齐、有无装饰、作者显式行高和用户自定义段距。记录最终字号、行高、段距和分页位置。将兼容条件与阅读偏好分开，避免只因增减一个字切换样式策略。保留作者明确设置的裁剪、定位和图片尺寸。
 
 ### E05 · P1 · 背景数据同时承载文字和定位属性
 
-**已分组，`5b57f5e6`。** [内部样式](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssStyleComponents.kt)分开计算背景、文字、定位、盒模型与装饰，默认实例共享。为保留公开构造和复制签名，仍由 `CssBackgroundPosition` 传递分组结果。内部更新按组复制，直接替换整个定位对象仍可能丢失其他组。[背景级联回归](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/TextShadowCssTest.kt#L12)覆盖简写、继承和覆盖。
+**已分组，`5b57f5e6`。** [内部样式](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssStyleComponents.kt)分开计算背景、文字、定位、盒模型与装饰，默认实例共享。为保留公开构造和复制签名，仍由 `CssBackgroundPosition` 传递分组结果。内部更新按组复制，直接替换整个定位对象仍可能丢失其他组。[背景级联回归](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo/css/TextShadowCssTest.kt#L12)覆盖简写、继承和覆盖。
 
-**验收条件。** 在保留 [CssStyle](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyledNode.kt) 公开签名的前提下，逐步分离文字、盒模型、背景、定位和装饰的内部计算。分别覆盖背景简写、继承和覆盖，验证文字阴影、定位偏移、裁剪和层叠顺序保持一致，公共 API 检查通过。
+**验收条件。** 在保留 [CssStyle](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyledNode.kt) 公开签名的前提下，逐步分离文字、盒模型、背景、定位和装饰的内部计算。分别覆盖背景简写、继承和覆盖，验证文字阴影、定位偏移、裁剪和层叠顺序保持一致，公共 API 检查通过。
 
 ### E06 · P1 · 分页与容器排版职责集中
 
-**首批拆分完成，`e24412e`。** [FloatLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FloatLayout.kt)负责浮动子树和局部页边界检查，[MulticolPageFlow](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolPageFlow.kt)负责多栏游标及平衡试排。分页提交、回滚与原文定位保留原实现。主分页器仍负责不同容器之间的协调。
+**首批拆分完成，`e24412e`。** [FloatLayout](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FloatLayout.kt)负责浮动子树和局部页边界检查，[MulticolPageFlow](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolPageFlow.kt)负责多栏游标及平衡试排。分页提交、回滚与原文定位保留原实现。主分页器仍负责不同容器之间的协调。
 
 **验收条件。** 优先围绕 E01–E03 的复现样例，逐类提取容器测量和续排逻辑。分页提交、回滚和定位继续使用同一实现。职责拆分与行为修复分别验证，纯拆分前后对照页数、原文范围、点击命中和截图，取消后重新排版结果一致。
 
 ### E07 · P2 · 引擎测试依赖宿主工程
 
-**首批迁移完成，`c0b2df6b`。** [引擎共享测试](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo)包含字号、段距、文字阴影、浮动占位及表格网格与续页。Windows 工作流运行两个模块的桌面测试并读取双方的失败报告。[宿主](../composeApp/build.gradle.kts#L147)保留 `friendPaths`，继续覆盖真实阅读会话、导航与绘制。
+**首批迁移完成，`c0b2df6b`。** [引擎共享测试](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo)包含字号、段距、文字阴影、浮动占位及表格网格与续页。Windows 工作流运行两个模块的桌面测试并读取双方的失败报告。[宿主](../composeApp/build.gradle.kts#L147)保留 `friendPaths`，继续覆盖真实阅读会话、导航与绘制。
 
 **验收条件。** 优先迁移不依赖宿主界面的 CSS 计算、尺寸分配和分页测试。保留真实阅读会话、导航和绘制集成测试。核对迁移前后用例、执行任务和跳过原因，确保仅修改引擎时仍能触发对应检查。
 
@@ -78,7 +78,7 @@ P0 表示优先复现和处理的组合，P1 表示后续适配依赖的维护�
 | 样章 | 重点对照 | 现有测试入口 |
 | --- | --- | --- |
 | 横纵 Flex、长短卡片 | 最小值超过最大值、伸缩后的上限、基线与内图百分比 | [FlexPaginationTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/FlexPaginationTest.kt) |
-| 带装饰的 39–41 字段落 | 作者字号、行高、段距和内边距，流式与固定版面分别检查 | [CssReaderFontSizeTest](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderFontSizeTest.kt) |
+| 带装饰的 39–41 字段落 | 作者字号、行高、段距和内边距，流式与固定版面分别检查 | [CssReaderFontSizeTest](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderFontSizeTest.kt) |
 | 多栏诗词与内表 | 栏宽、换栏顺序、页尾断点和装饰连续性 | [MulticolPaginationTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/MulticolPaginationTest.kt) |
 | 合并格、嵌套表格和卡片 | 表头只计一次原文，旁格独立续排，首尾边框正确 | [ComplexPaginationRegressionTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ComplexPaginationRegressionTest.kt) |
 | 多浮动框和定宽图文 | 单侧清除、窄缝避让、短框结束后恢复行宽 | [BlockFloatPaginationTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/BlockFloatPaginationTest.kt) |
@@ -94,7 +94,7 @@ P0 表示优先复现和处理的组合，P1 表示后续适配依赖的维护�
 | 普通多栏加底色、边框或内边距后降级 | 保留基础多栏排版及装饰 | `4e005407` |
 | 居中段落从 40 字变为 41 字时字号突变 | 固定字号按 `作者字号 × 阅读字号 ÷ 16` 换算一次，覆盖正文、标题、行内文字、伪元素、表格和固定版面。阅读模式下普通文字框可随内容增高 | `4065ee6c`、`a4b0e222` |
 | 仅修改引擎或阅读组件时漏跑 Windows 回归 | [工作流](../.github/workflows/windows.yml#L6) 已覆盖两个模块的主分支推送 | `cc595887` |
-| CSS 变量展开缺少资源限制 | [变量解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssVariables.kt#L4) 限制单次展开结果长度为 1,048,576 个字符单位，最大嵌套深度为 128 | `87697565` |
+| CSS 变量展开缺少资源限制 | [变量解析](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssVariables.kt#L4) 限制单次展开结果长度为 1,048,576 个字符单位，最大嵌套深度为 128 | `87697565` |
 | 长卡片、嵌套表格与浮动框难以组合跨页 | 嵌套卡片按栏续排，合并格按每页余高拆分，同侧和异侧多框可并排跨页，等宽行复用测量结果，过宽行内图文避让浮动 | `09bf5223`、`223fffad`、`260abd0f`、`125055ba`、`c93dcea1`、`5072da89`、`99452242` |
 
 ## 验证基线与范围

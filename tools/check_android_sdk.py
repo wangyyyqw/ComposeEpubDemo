@@ -48,7 +48,7 @@ def main() -> None:
     root = parser.parse_args().sdk / "repository/dev/composeepub"
     errors = []
     with TemporaryDirectory() as directory:
-        for module in ("epub-engine-android", "epub-compose-android"):
+        for module in ("epubflux-engine-android", "epub-compose-android"):
             packages = list((root / module).glob("*/*.aar"))
             if len(packages) != 1:
                 parser.error(f"应当恰有一个 {module} 的 AAR，实际为 {len(packages)} 个")

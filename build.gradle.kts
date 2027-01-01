@@ -19,7 +19,7 @@ require(sdkVersion.matches(Regex("""[0-9][A-Za-z0-9.-]*"""))) { "无效的 SDK �
 val sdkBuild = gradle.startParameter.taskNames.any { it.removePrefix(":") in setOf("stageEpubSdk", "packageEpubSdk") }
 val sdkStage = layout.buildDirectory.dir("sdk/$sdkVersion")
 val sdkRepository = sdkStage.map { it.dir("repository") }
-val libraries = listOf(project(":epub-engine"), project(":epub-compose"))
+val libraries = listOf(project(":epubflux-engine"), project(":epub-compose"))
 
 subprojects {
     group = "dev.composeepub"
@@ -29,7 +29,7 @@ subprojects {
 tasks.register("checkPublicApi") {
     group = "verification"
     description = "对照已审核的桌面、Android 和 iOS 签名检查两个 EPUB 库"
-    dependsOn(":epub-engine:checkLegacyAbi", ":epub-compose:checkLegacyAbi")
+    dependsOn(":epubflux-engine:checkLegacyAbi", ":epub-compose:checkLegacyAbi")
 }
 
 // 只在打包时注册文件仓库，日常 publishToMavenLocal 继续发布快照。
@@ -72,7 +72,7 @@ fun ZipFile.verifySdkGuides(version: String) {
     for (doc in entries().asSequence().filter { it.name.endsWith(".md") }) {
         val text = getInputStream(doc).bufferedReader().use { it.readText() }
         if (doc.name == "README.md" || doc.name == "docs/快速接入.md") {
-            for (module in listOf("epub-engine", "epub-compose")) {
+            for (module in listOf("epubflux-engine", "epub-compose")) {
                 check("dev.composeepub:$module:$version\"" in text) { "${doc.name} 缺少 $module 的 $version 接入坐标" }
             }
         }
@@ -103,7 +103,7 @@ fun ZipFile.verifyEngineSources(path: String) {
 fun ZipFile.verifySdkArtifacts(version: String) {
     val targets = mapOf("" to "jar", "-android" to "aar", "-desktop" to "jar",
         "-iosarm64" to "klib", "-iossimulatorarm64" to "klib")
-    for (library in listOf("epub-engine", "epub-compose")) {
+    for (library in listOf("epubflux-engine", "epub-compose")) {
         for ((suffix, type) in targets) {
             val module = library + suffix
             val prefix = "repository/dev/composeepub/$module/$version/$module-$version"
@@ -114,7 +114,7 @@ fun ZipFile.verifySdkArtifacts(version: String) {
                 val expected = getInputStream(digest).bufferedReader().use { it.readText().trim() }
                 check(getInputStream(artifact).use { it.readBytes().sha256() } == expected) { "$path 摘要不匹配" }
             }
-            if (library == "epub-engine") verifyEngineSources("$prefix-sources.jar")
+            if (library == "epubflux-engine") verifyEngineSources("$prefix-sources.jar")
         }
     }
 }
@@ -155,7 +155,7 @@ fun Zip.includeSdkGuides() {
         include("快速接入.md", "API使用指南.md", "多看扩展兼容性.md")
         // 书籍兼容说明中的内部测试仅随源码提供。保留定位信息，宿主用例仍可在解压包内打开。
         filesMatching("多看扩展兼容性.md") {
-            val source = Regex("""\[([^\]]+)\]\(\.\./(?:composeApp|epub-engine)/src/[^)]+/([^/)]+\.kt)(?:#L(\d+))?\)""")
+            val source = Regex("""\[([^\]]+)\]\(\.\./(?:composeApp|epubflux-engine)/src/[^)]+/([^/)]+\.kt)(?:#L(\d+))?\)""")
             filter { line: String ->
                 source.replace(line) { match ->
                     val (label, file, number) = match.destructured
@@ -208,8 +208,8 @@ val stageSdk = tasks.register<Zip>("stageEpubSdk") {
         filteringCharset = "UTF-8"
         filter { line: String -> line.replace("](../", "](") }
     }
-    from("epub-engine/src/commonMain/resources") { include(unicodeLicense) }
-    from("epub-engine/src/commonMain/resources/hyphenation/LICENSE.txt") {
+    from("epubflux-engine/src/commonMain/resources") { include(unicodeLicense) }
+    from("epubflux-engine/src/commonMain/resources/hyphenation/LICENSE.txt") {
         into("licenses")
         rename { "hyph_en_US.txt" }
     }

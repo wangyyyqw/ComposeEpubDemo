@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import dev.composeepub.demo.ui.ReaderPreferences
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubLayoutMode
 import dev.composeepub.engine.EpubLocation
 import dev.composeepub.engine.EpubLocationHint
@@ -38,7 +38,7 @@ class EpubReaderOptions(
 /** 加载时返回空值，换书或离开组合自动释放资源。 */
 @Composable
 fun rememberEpubReaderState(
-    engine: EpubEngine,
+    engine: EpubFlux,
     request: EpubReadingRequest,
     onCfiChanged: (String) -> Unit = {},
 ): Result<EpubReaderState>? {
@@ -51,7 +51,7 @@ fun rememberEpubReaderState(
 /** 仅在打开或文件版本改变时恢复完整位置。保存回调引起的重组不会重新打开文件。 */
 @Composable
 fun rememberEpubReaderStateWithLocation(
-    engine: EpubEngine,
+    engine: EpubFlux,
     request: EpubResumeRequest,
     onLocationChanged: (EpubLocation) -> Unit = {},
 ): Result<EpubReaderState>? {

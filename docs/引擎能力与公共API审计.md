@@ -12,23 +12,23 @@
 
 | 宿主任务 | 入口 | 确认结果与限制 |
 | --- | --- | --- |
-| 自建分页界面 | [EpubEngine.read](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt)、`EpubReadingRequest`、`EpubReadingSession`、`EpubPageView` | 新接入推荐。分页、原文定位、自绘、命中及图文脚注均可使用主包实际类型。默认回调只报告 CFI，完整位置使用 `readWithLocation`。 |
+| 自建分页界面 | [EpubFlux.read](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt)、`EpubReadingRequest`、`EpubReadingSession`、`EpubPageView` | 新接入推荐。分页、原文定位、自绘、命中及图文脚注均可使用主包实际类型。默认回调只报告 CFI，完整位置使用 `readWithLocation`。 |
 | 嵌入阅读区域 | [EpubReader(engine, request)](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReading.kt) | 从本地文件打开，宿主接收 CFI 与开书错误，组件沿用原会话生命周期。 |
-| 书架扫描 | [readEpubMetadata](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMetadata.kt)、`session.metadata` | 不必为书架建立阅读会话。已验证有无封面、原始字节、作者、语言、两章顺序、Nav 与 Spine 回退。NCX 另由冻结矩阵覆盖。 |
-| 会话与资源 | [EpubEngine.withBook](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubEngine.kt) | 在同一界面线程使用，退出作用域会取消子任务并关闭书籍、字体和图片资源。不要缓存活动会话或在作用域外继续绘制旧页。 |
-| 字体、样式、分页 | [EpubTextStyle](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextStyle.kt)、`layoutWithStyle`、`currentPage`、`turnPage` | CSS 像素为单位，正文尺寸必须为正，最小视口为 80 × 120。重排保留原文锚点。翻页需顺序调用，边界返回 false。 |
-| 图片解码与采样 | [EpubImageOptions](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt)、`engine.withImages`、`EpubImageDecoder` | 平台解码可整套替换。普通正文按显示框采样，整页图按视口宽度请求。可靠几何的受管解码优先使用 `EpubImageDecodePlan`。 |
+| 书架扫描 | [readEpubMetadata](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMetadata.kt)、`session.metadata` | 不必为书架建立阅读会话。已验证有无封面、原始字节、作者、语言、两章顺序、Nav 与 Spine 回退。NCX 另由冻结矩阵覆盖。 |
+| 会话与资源 | [EpubFlux.withBook](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubFlux.kt) | 在同一界面线程使用，退出作用域会取消子任务并关闭书籍、字体和图片资源。不要缓存活动会话或在作用域外继续绘制旧页。 |
+| 字体、样式、分页 | [EpubTextStyle](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextStyle.kt)、`layoutWithStyle`、`currentPage`、`turnPage` | CSS 像素为单位，正文尺寸必须为正，最小视口为 80 × 120。重排保留原文锚点。翻页需顺序调用，边界返回 false。 |
+| 图片解码与采样 | [EpubImageOptions](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt)、`engine.withImages`、`EpubImageDecoder` | 平台解码可整套替换。普通正文按显示框采样，整页图按视口宽度请求。可靠几何的受管解码优先使用 `EpubImageDecodePlan`。 |
 | 图片缓存和预算 | `EpubImageCache`、`EpubImageLimits` | 远程原图按 URL 缓存。零容量或零条目跳过读写。单张限额覆盖正文和脚注，原字节与像素预算各有适用范围。 |
 | 图片来源 | `EpubImageSources`、`EpubRemoteMode`、`EpubRemoteImageRequest` | 包内图及 data URI 可分别禁用。远程图可禁用、只读缓存或在线加载。自定义加载器失败时不再尝试平台传输。 |
-| 宿主字体 | [EpubFont](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubFont.kt)、`engine.withFonts` | 静态字重与斜体可分别注册。按需读取，空值或无效数据走回退。更换字体集会得到新引擎，原会话不变。已有内置资产仍核验清单。 |
-| 行框与来源 | [EpubLine](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLine.kt)、`page.data.lines`、`slice.data.tableLines` | 分清章节、段落和 DOM 节点内的 UTF-16 偏移。表格来源含续格、重复表头。竖排字形和注音分别保留基文与注音坐标。 |
-| 绘制与命中 | [EpubPageData](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt)、`preparePaint`、`hitTest` | 透明预览使用原来的 `draw`。配色对象提供正式整纸绘制，复用作者背景和整页图处理。图片、表格、背景、边框与文字绘制带可供宿主检查。 |
-| 目录与位置 | [EpubContents](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubContents.kt)、`goToContents`、`activeContentsPath` | 书架和会话均可读取。章节下标从 0 开始。分组无跳转目标，子项保留原文路径和锚点。已验证跨章跳转和目录活动路径。 |
-| 连续滚动 | [EpubScrolling](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubScrolling.kt)、`updates`、`pendingRestore` | 首次交付可能只有一页。收集增量窗口，程序回位后确认实际位置，用户滚动时暂存并在停止时提交。重排或导航后旧切片的命中和位置更新失效。 |
-| 完整位置 | [EpubLocation](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLocation.kt)、`EpubResumeRequest`、`readWithLocation`、`rememberEpubReaderStateWithLocation` | 分书保存已确认位置。版本匹配且目标页含该 CFI 时使用页号，滚动偏移还需匹配布局指纹。长章尚未完成分页时指纹可为空。 |
-| 原文区间 | [EpubSourceHit、EpubSourceRange](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubSourceRange.kt)、`sourceRange`、`resolveRange`、`boundsForRange` | 命中提供章节及节点内的 UTF-16 偏移。范围 CFI 可跨页、重排和重新开书使用，跨章需分段。当前页和滚动切片均可取得本地矩形。 |
-| 全文搜索 | [EpubTextSearch](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextSearch.kt)、`scan`、`goTo` | 逐章返回累计结果，点击时重验原文。已验证跨章高亮、拒绝隐藏命中和其他会话的结果。扫描结果数量大时应避免保留每个中间快照。 |
-| 书内链接 | [session.links.openAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLinks.kt) | 接收正文局部坐标，可传绘制时的页面或滚动切片。已验证跨章往返、原页失效、外链交回宿主、缺失锚点回章首。 |
+| 宿主字体 | [EpubFont](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubFont.kt)、`engine.withFonts` | 静态字重与斜体可分别注册。按需读取，空值或无效数据走回退。更换字体集会得到新引擎，原会话不变。已有内置资产仍核验清单。 |
+| 行框与来源 | [EpubLine](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLine.kt)、`page.data.lines`、`slice.data.tableLines` | 分清章节、段落和 DOM 节点内的 UTF-16 偏移。表格来源含续格、重复表头。竖排字形和注音分别保留基文与注音坐标。 |
+| 绘制与命中 | [EpubPageData](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt)、`preparePaint`、`hitTest` | 透明预览使用原来的 `draw`。配色对象提供正式整纸绘制，复用作者背景和整页图处理。图片、表格、背景、边框与文字绘制带可供宿主检查。 |
+| 目录与位置 | [EpubContents](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubContents.kt)、`goToContents`、`activeContentsPath` | 书架和会话均可读取。章节下标从 0 开始。分组无跳转目标，子项保留原文路径和锚点。已验证跨章跳转和目录活动路径。 |
+| 连续滚动 | [EpubScrolling](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubScrolling.kt)、`updates`、`pendingRestore` | 首次交付可能只有一页。收集增量窗口，程序回位后确认实际位置，用户滚动时暂存并在停止时提交。重排或导航后旧切片的命中和位置更新失效。 |
+| 完整位置 | [EpubLocation](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLocation.kt)、`EpubResumeRequest`、`readWithLocation`、`rememberEpubReaderStateWithLocation` | 分书保存已确认位置。版本匹配且目标页含该 CFI 时使用页号，滚动偏移还需匹配布局指纹。长章尚未完成分页时指纹可为空。 |
+| 原文区间 | [EpubSourceHit、EpubSourceRange](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubSourceRange.kt)、`sourceRange`、`resolveRange`、`boundsForRange` | 命中提供章节及节点内的 UTF-16 偏移。范围 CFI 可跨页、重排和重新开书使用，跨章需分段。当前页和滚动切片均可取得本地矩形。 |
+| 全文搜索 | [EpubTextSearch](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextSearch.kt)、`scan`、`goTo` | 逐章返回累计结果，点击时重验原文。已验证跨章高亮、拒绝隐藏命中和其他会话的结果。扫描结果数量大时应避免保留每个中间快照。 |
+| 书内链接 | [session.links.openAt](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubLinks.kt) | 接收正文局部坐标，可传绘制时的页面或滚动切片。已验证跨章往返、原页失效、外链交回宿主、缺失锚点回章首。 |
 | 脚注和尾注 | `session.links.footnote`、`dismissFootnote()` | 观察显示快照即可取得标签、纯文本、带字体样式的文字和图片。已验证图片有序更新、缺图回退、脚注与尾注切换、过期准备取消及重复关闭。 |
 | 弹窗资源 | 会话管理 | 新请求、重排、换页、跨章和关书都会清理旧状态。独立宿主验证退出、抛错和取消。桌面专项阻塞首图解码，验证替换脚注后撤回旧图片持有记录，迟到结果不覆盖新弹窗。 |
 | 页面组件 | [rememberEpubReaderState](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReaderState.kt)、`EpubReaderOptions`、`EpubReader(state)` | 组件与宿主用 `state.book` 共享目录和搜索。已验证切换字号、滚动模式后会话身份不变。 |
@@ -50,7 +50,7 @@
 
 | 原接口 | 新接入方式 | 取舍 |
 | --- | --- | --- |
-| `EpubEngine` 构造器的解码回调与 `ReaderImageDecodePlan` | 平台工厂创建的引擎调用 `withImages(EpubImageOptions(...))` | 只改策略时保持 `decoder = null`。使用自定义解码器时显式提供所需的采样和计划回调。原构造器仍保留。 |
+| `EpubFlux` 构造器的解码回调与 `ReaderImageDecodePlan` | 平台工厂创建的引擎调用 `withImages(EpubImageOptions(...))` | 只改策略时保持 `decoder = null`。使用自定义解码器时显式提供所需的采样和计划回调。原构造器仍保留。 |
 | `ReaderImagePolicy` 的内部配置 | `EpubImageLimits`、`EpubImageCache`、`EpubImageSources` | 不需要构造包内资源管理器。替换图片配置和替换字体集可以组合，不影响已打开的会话。 |
 | `EpubPosition`、`EpubPageHint` | `EpubLocation`、`EpubLocationHint`、`EpubResumeRequest(file, saved, contentRevision)` | 各字段及单位保持一致。旧宿主可直接使用 `session.reading.currentLocation`。只存 CFI 时仍可使用 `EpubReadingRequest`。 |
 | `withBook` | `read(request)` | 分页可调用 `layout`、`turnPage`、`goToCfi` 和 `goToChapter`。会话的 `contents`、`search` 和 `scrolling` 可直接用于自建界面。 |
@@ -81,8 +81,8 @@
 1. 先运行检查并阅读失败差异。也可用下列命令只生成候选，分别比较每个库的 `build/kotlin/abi-legacy/` 和 `api/`。
 
 ```sh
-./gradlew --offline :epub-engine:dumpLegacyAbi :epub-compose:dumpLegacyAbi
-git diff --no-index epub-engine/api epub-engine/build/kotlin/abi-legacy
+./gradlew --offline :epubflux-engine:dumpLegacyAbi :epub-compose:dumpLegacyAbi
+git diff --no-index epubflux-engine/api epubflux-engine/build/kotlin/abi-legacy
 git diff --no-index epub-compose/api epub-compose/build/kotlin/abi-legacy
 ```
 
@@ -90,8 +90,8 @@ git diff --no-index epub-compose/api epub-compose/build/kotlin/abi-legacy
 3. 只在变更已确认后更新相关模块，审核签名文件与实现差异，并重新运行检查。不要手动修剪生成文件中的空行。
 
 ```sh
-./gradlew --offline :epub-engine:updateLegacyAbi :epub-compose:updateLegacyAbi
-git diff -- epub-engine/api epub-compose/api
+./gradlew --offline :epubflux-engine:updateLegacyAbi :epub-compose:updateLegacyAbi
+git diff -- epubflux-engine/api epub-compose/api
 ./gradlew --offline checkPublicApi
 ```
 

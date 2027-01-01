@@ -27,7 +27,7 @@ FONTS = tuple(f"SourceHan{family}SC-{weight}.otf" for family in ("Serif", "Sans"
 TEST_SOURCE = "kotlin/dev/composeepub/demo/capture"
 SHARED_SOURCES = ("CaptureJson.kt", "CaptureLayout.kt", "CaptureStyles.kt", "CaptureMargins.kt", "CaptureFontNames.kt")
 MODULE = "composeApp"
-MODULES = ("epub-engine", "epub-compose", MODULE)
+MODULES = ("epubflux-engine", "epub-compose", MODULE)
 BUILD_INPUTS = ("gradlew", "gradle", "gradle.properties", "settings.gradle.kts", "build.gradle.kts", "sdk/version.txt",
                 *(f"{module}/build.gradle.kts" for module in MODULES), f"{MODULE}/reader-fonts.tsv")
 PRODUCTION = tuple(f"{module}/src/{part}" for module in MODULES for part in ("commonMain", "androidMain"))
@@ -78,7 +78,7 @@ def add_probe(project):
 // 只允许隔离采集包的探针访问内部测量数据。
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     if (name != "compileDebugKotlinAndroid") return@configureEach
-    val modules = listOf("epub-engine", "epub-compose").map { rootProject.file("$it/build") }
+    val modules = listOf("epubflux-engine", "epub-compose").map { rootProject.file("$it/build") }
     friendPaths.from(libraries.filter { file -> modules.any { file.startsWith(it) } })
 }
 """)

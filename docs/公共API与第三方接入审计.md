@@ -1,5 +1,7 @@
 # Compose EPUB 公共 API 与第三方接入审计
 
+本文保留审计时的模块名和 API。自 `0.2.0-rc.5` 起，引擎更名为 EpubFlux，当前接入方式见[升级说明](快速接入.md#从旧候选版升级)。
+
 **两个库已统一到本地候选版 `0.2.0-rc.1`，尚未公开发布。** 首版 `0.1.0` 已保留。翻页组件存在二进制不兼容变更，旧项目需要[迁移调用并重新编译](快速接入.md#从首版迁移)。见[候选包实测](#候选包实测)和[发布前必须解决的问题](#发布前必须解决的问题)。
 
 首版对应 `c779355`，首次审计基线为 `e3f4ec5`。归档候选包的库源码和六份签名与 `3485be6` 一致，分页缓存使用 v44。[极坐标渐变](#极坐标渐变与色相路径)使用 v45，[多看全屏交互图](#多看全屏交互图)使用 v46，[选择器修复](#选择器列表和同类序号)使用 v47，[元素配色方案](#元素配色方案)使用 v48，[变量求值](#变量继承和引用环)使用 v49，章节默认配色使用 v50，[连续行内图片](#连续行内图片)使用 v51，[单字行内间距](#单字行内间距)使用 v52，[章首浮动插图](#章首浮动插图)使用 v53，[卷首空白尾页](#卷首空白尾页)使用 v54，[说明框末行分页](#说明框末行分页)使用 v55，[浮动大首字绕排](#浮动大首字绕排)使用 v56，[信息页最小高度](#信息页最小高度)使用 v57，当前[注号和弹窗样式](#注号和弹窗样式)使用 v58。移动端运行仅覆盖文中列出的模拟器场景。早期快照见[历史审计](引擎能力与公共API审计.md)。
@@ -12,13 +14,13 @@
 | 嵌入带手势的阅读区域 | `dev.composeepub:epub-compose` | 传递引入同版本引擎。宿主启用 Compose 编译插件，提供书籍文件、错误界面、菜单和持久化。 |
 | 仅读取元数据或检查归档 | `dev.composeepub:epub-engine` | 无需创建阅读会话。该坐标仍会引入 Compose 依赖，目前没有独立的无 UI 解析包。 |
 
-两个库均可脱离 `composeApp` 使用，无需示例书库或示例应用字体。[引擎构建脚本](../epub-engine/build.gradle.kts#L15)列出 Android API 24+、桌面 JVM 17、`iosArm64` 和 `iosSimulatorArm64`。iOS 在 KMP 代码中调用，原生 Swift 直连、Intel 模拟器、JS 和 Wasm 不在此分发范围。[组件构建脚本](../epub-compose/build.gradle.kts#L25)声明引擎为 API 依赖。
+两个库均可脱离 `composeApp` 使用，无需示例书库或示例应用字体。[引擎构建脚本](../epubflux-engine/build.gradle.kts#L15)列出 Android API 24+、桌面 JVM 17、`iosArm64` 和 `iosSimulatorArm64`。iOS 在 KMP 代码中调用，原生 Swift 直连、Intel 模拟器、JS 和 Wasm 不在此分发范围。[组件构建脚本](../epub-compose/build.gradle.kts#L25)声明引擎为 API 依赖。
 
 审计用构建组合为 Kotlin 2.2.21、Compose Multiplatform 1.9.3、Android Gradle 插件 8.11.1、Android compileSdk 36。引擎向下游暴露 Compose runtime/UI、协程 1.10.2、Okio 3.15.0、Ksoup 0.2.5。其他版本组合需在宿主中验证。
 
 ## 推荐入口和行为契约
 
-下表的引擎文件位于 [dev.composeepub.engine](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine)，组件文件位于 [dev.composeepub.compose](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose)。实际签名以两个模块的 [引擎 ABI](../epub-engine/api)和[组件 ABI](../epub-compose/api)为准。
+下表的引擎文件位于 [dev.composeepub.engine](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine)，组件文件位于 [dev.composeepub.compose](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose)。实际签名以两个模块的 [引擎 ABI](../epubflux-engine/api)和[组件 ABI](../epub-compose/api)为准。
 
 | 功能 | 公开入口和源码位置 | 宿主要处理的边界 |
 | --- | --- | --- |
@@ -27,14 +29,14 @@
 | 会话、状态、资源释放 | `EpubEngine.read`、`EpubReadingSession`，EpubReading.kt:18–59、EpubEngine.kt:71–110 | 同一界面线程访问。阅读协程覆盖整个可见期，正常退出、异常和取消均触发清理。宿主传播协程取消，关书后丢弃页、绘制对象、脚注资源。 |
 | 位置和修订 | `readWithLocation`、`EpubResumeRequest`、`relocateEpubPositions`，EpubLocation.kt:7–48、EpubRevision.kt:11–51 | CFI 按书持久化。宿主更新内容版本，同版本页码提示才可用于恢复。修订迁移需要原书和新版，`Pending` 保留旧记录，`Approximate` 仅适用于进度。 |
 | 分页与纸面 | `layout`、`layoutWithStyle`、`layoutPaper`、`EpubTextStyle`，EpubReading.kt:61–76、EpubTextStyle.kt:6–29 | 正文宽高为正，视口至少 80 × 120 CSS 像素。纸面相对正文原点，必须包含正文。设备像素比为有限正数。尺寸、字体、边距变化时重新排版。 |
-| 书内日夜样式（开发快照） | [`layoutForColorScheme`](API使用指南.md#按书内日夜样式排版)，[EpubReading.kt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L82) | 宿主指定 `dark`，切换时重取排版结果。原入口仍按浅色排版。绘制配色单独指定。候选包缺少此方法，使用新接口的宿主需要同时更新运行库。 |
+| 书内日夜样式（开发快照） | [`layoutForColorScheme`](API使用指南.md#按书内日夜样式排版)，[EpubReading.kt](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L82) | 宿主指定 `dark`，切换时重取排版结果。原入口仍按浅色排版。绘制配色单独指定。候选包缺少此方法，使用新接口的宿主需要同时更新运行库。 |
 | 排版数据和绘制 | `EpubPageView.data`、`EpubScrollSlice.data`、`EpubPageData.preparePaint`、`EpubPagePaint.draw`，EpubPageData.kt:36–258、EpubLine.kt:19–95 | 取得行框、基线、来源、竖排字形、表格、图片、行内盒、注音、背景、边框和文字绘制带。表格来源行用于定位，文字绘制带已含表格。整页绘制保留分组、裁剪和叠放顺序。 |
 | 整页替换装饰 | [`EpubPagePaint.withDecorations`](API使用指南.md#在整页绘制中替换装饰) | 原排版、配色与命中可复用。回调在已有的组变换、裁剪和叠放顺序中执行。返回 `true` 接管当前步骤，返回 `false` 继续默认绘制。整纸和根背景独立处理。 |
 | 在原图层替换图片 | [`EpubPagePaint.withImageRenderer`](API使用指南.md#在原图层替换图片) | 按正文图片内容框或整页纸面裁剪，缺图也可接管。可与装饰回调组合。图集仅处理当前帧，CSS 背景图和列表标记图不进入此回调。 |
-| 单独绘制文字 | [文字带](API使用指南.md#在宿主画布上单独绘制文字)与 [EpubPagePaint.drawTextSlice](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L137) | 下标来自同一快照的 `textSlices`。使用正文局部 CSS 像素，保留画布底图。包含横排字形、阴影和装饰线。自行定位字形可用 `EpubTextSlice.paintShiftYAt(density)`。宿主负责密度、边距、祖先变换及其他独立图层。 |
-| 单独绘制装饰 | [背景与边框](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L217)的 `EpubBackground.paintRectAt`、`draw`、`drawOutline` 和 `EpubBorder.draw` | 可在宿主画布复用渐变、图片、阴影、边框及轮廓。按原始盒子绘制，不含祖先合成和纸面出血扩展。背景与边框列表没有按下标配对的契约。 |
-| 图集 | `data.galleries`、`withGalleryFrame`、[galleryPages](API使用指南.md#取得图集当前帧的排版)，[帧数据](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt) | 分页、滚动和预览均可选帧。选择只作用于返回的视图。开发快照的 Compose 阅读器提供[画廊切换按钮](API使用指南.md#切换多看图集与读取媒体)，自绘宿主自行管理帧下标。 |
-| 媒体 | `mediaAt`、`readResource`，[媒体类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt) | 点击后按原节点解析书内资源，声明类型不能替代解码检查。单次完整读取至多 32 MiB。大媒体流式播放不在本接口范围。 |
+| 单独绘制文字 | [文字带](API使用指南.md#在宿主画布上单独绘制文字)与 [EpubPagePaint.drawTextSlice](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L137) | 下标来自同一快照的 `textSlices`。使用正文局部 CSS 像素，保留画布底图。包含横排字形、阴影和装饰线。自行定位字形可用 `EpubTextSlice.paintShiftYAt(density)`。宿主负责密度、边距、祖先变换及其他独立图层。 |
+| 单独绘制装饰 | [背景与边框](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L217)的 `EpubBackground.paintRectAt`、`draw`、`drawOutline` 和 `EpubBorder.draw` | 可在宿主画布复用渐变、图片、阴影、边框及轮廓。按原始盒子绘制，不含祖先合成和纸面出血扩展。背景与边框列表没有按下标配对的契约。 |
+| 图集 | `data.galleries`、`withGalleryFrame`、[galleryPages](API使用指南.md#取得图集当前帧的排版)，[帧数据](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt) | 分页、滚动和预览均可选帧。选择只作用于返回的视图。开发快照的 Compose 阅读器提供[画廊切换按钮](API使用指南.md#切换多看图集与读取媒体)，自绘宿主自行管理帧下标。 |
+| 媒体 | `mediaAt`、`readResource`，[媒体类型](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt) | 点击后按原节点解析书内资源，声明类型不能替代解码检查。单次完整读取至多 32 MiB。大媒体流式播放不在本接口范围。 |
 | 命中、选区与标注 | `hitTest`、`cfiAt`、`sourceRange`、`resolveRange`、`boundsForRange`，EpubReading.kt:120–182、EpubSourceRange.kt:8–17 | 章内 UTF-16 偏移为半开区间，段落测量偏移通过 `EpubSourceRun.sourceOffset` 换算。跨排版保存范围 CFI，跨章拆段。重排后从新页重新取矩形。[排版框和点击坐标](API使用指南.md#区分排版框和可见坐标)在书内变换后可能不同。 |
 | 导航和翻页 | `goToContents`、`goToChapter`、`goToCfi`、`turnPage`、`turnPageWithPreview`，EpubReading.kt:92–117 | 顺序调用。目录纯分组返回空值，书首或书尾返回 `false`。严格跳转失败时保留已提交位置，导航被替换时处理取消，成功后重取 `currentPage`。 |
 | 搜索 | `search.scan`、`goTo`、`highlightRects`、`clearHighlight`，EpubTextSearch.kt:19–48 | 宿主取消上次扫描。进度回调含累计结果，不宜保存每次快照。过期、隐藏或其他会话的结果可能无法跳转。 |
@@ -48,10 +50,10 @@
 ### 自建画布与翻页
 
 1. 在 `read` 或 `readWithLocation` 作用域中取得排版页。宿主决定何时绘制，目标可以是界面画布或位图上的 `CanvasDrawScope`。`page.draw(scope)` 和 `slice.draw(scope)` 走正文坐标，宿主自行处理变换。
-2. 使用 `data.preparePaint(EpubPalette(...))` 准备整纸结果。同一页、同一配色可复用，避免在每帧执行。改色可能触发局部文字重测，见 [ReaderPagePaint.kt:74–110](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L74)。画布上的正文起点 `inset` 使用物理像素，高亮矩形使用正文 CSS 像素。命中先逆转动画变换，再按 `(触点 - inset) / density` 换算，出血图允许负坐标。
-3. 基线的 `draw(scope, inset, highlights)` 使用固定琥珀色，透明度 35%。基线的 `turnPage` 在目标就绪后直接提交，见 [PaperPage.kt:39](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt#L39) 和 [ReaderSession.kt:977–1003](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L977)。
+2. 使用 `data.preparePaint(EpubPalette(...))` 准备整纸结果。同一页、同一配色可复用，避免在每帧执行。改色可能触发局部文字重测，见 [ReaderPagePaint.kt:74–110](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L74)。画布上的正文起点 `inset` 使用物理像素，高亮矩形使用正文 CSS 像素。命中先逆转动画变换，再按 `(触点 - inset) / density` 换算，出血图允许负坐标。
+3. 基线的 `draw(scope, inset, highlights)` 使用固定琥珀色，透明度 35%。基线的 `turnPage` 在目标就绪后直接提交，见 [PaperPage.kt:39](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt#L39) 和 [ReaderSession.kt:977–1003](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L977)。
 4. 本轮新增 `draw(scope, inset, highlights, highlightColor)` 和挂起函数 `turnPageWithPreview(forward) { target -> … }`。宿主在回调期间持有目标页的 `EpubPageData`，控制两页的位移、裁剪和透明度。返回真值提交一次，返回假值回弹，无目标时不执行回调。预览中断、导航或重排后不提交旧页。上述扩展不属于旧版 `0.1.0`。详见[画布与翻页示例](API使用指南.md#宿主自行绘制翻页过程)。
-5. 在预览回调内用 [EpubPageData.boundsForRange](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L74) 取得目标页的标注框。传入章内 UTF-16 偏移或同书的 `EpubSourceRange`。保存范围 CFI 时按书和章区分，使用 `book.resolveRange(cfi, target.chapterIndex)` 恢复。此时 `book.currentPage` 和默认章节仍属于原页。切换图集帧后对返回的新数据取框，再按这份数据准备配色。预览结束、重排或关书时释放旧快照，避免继续持有章节索引和图片。
+5. 在预览回调内用 [EpubPageData.boundsForRange](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L74) 取得目标页的标注框。传入章内 UTF-16 偏移或同书的 `EpubSourceRange`。保存范围 CFI 时按书和章区分，使用 `book.resolveRange(cfi, target.chapterIndex)` 恢复。此时 `book.currentPage` 和默认章节仍属于原页。切换图集帧后对返回的新数据取框，再按这份数据准备配色。预览结束、重排或关书时释放旧快照，避免继续持有章节索引和图片。
 
 ## 兼容风险
 
@@ -61,9 +63,9 @@ Compose Desktop 1.9.3 的 [文字实现源码](https://repo.maven.apache.org/mav
 
 iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.org/maven2/org/jetbrains/compose/ui/ui-text/1.9.3/ui-text-1.9.3-sources.jar)。`Cache.native.kt` 第 24–36 行先遍历清理共享的 `HashMap`，再查找或写入样式。后台分页和前台改色绘制并发操作时，模拟器上出现过 `WeakKeysCache.clean` 抛出 `ConcurrentModificationException`，也出现过章节读取失败。
 
-[桌面引擎](../epub-engine/src/desktopMain/kotlin/dev/composeepub/demo/layout/DesktopNaturalFontExtents.kt)和 [iOS 引擎](../epub-engine/src/iosMain/kotlin/dev/composeepub/demo/layout/IosNaturalFontExtents.kt)各使用一把可重入锁，协调引擎内的文字测量和绘制，单次调用结束即释放。不同书籍也会竞争这把锁。锁的范围不包括整页绘制、图片回调或翻页预览。Android 直接执行原调用。宿主自己的 Compose 文字调用与其他库不会自动使用这把锁。请按[宿主画布指南](API使用指南.md#书内颜色与宿主画布)验证实际界面与后台分页同时运行的情况。
+[桌面引擎](../epubflux-engine/src/desktopMain/kotlin/dev/composeepub/demo/layout/DesktopNaturalFontExtents.kt)和 [iOS 引擎](../epubflux-engine/src/iosMain/kotlin/dev/composeepub/demo/layout/IosNaturalFontExtents.kt)各使用一把可重入锁，协调引擎内的文字测量和绘制，单次调用结束即释放。不同书籍也会竞争这把锁。锁的范围不包括整页绘制、图片回调或翻页预览。Android 直接执行原调用。宿主自己的 Compose 文字调用与其他库不会自动使用这把锁。请按[宿主画布指南](API使用指南.md#书内颜色与宿主画布)验证实际界面与后台分页同时运行的情况。
 
-[iOS 并发回归](../epub-engine/src/iosTest/kotlin/dev/composeepub/demo/layout/TextStyleCacheTest.kt)在两条线程各执行 120 次文字操作，修复前检测到同时进入，修复后通过。iOS 27 模拟器上的独立宿主边翻页边改色绘制，`f184836` 启动 5 次均未完成，其中 1 次捕获上述缓存异常，其余为当前章或目标章加载失败。加入同步和下述对齐缓存优化后，单独启动 10 次，每次按 1、1.5、2、3、1 倍依次排版，每轮 8 页共 400 页，全部翻至下一章。完整宿主另跑一次，验证跨章回弹、点击定位、画布绘制和恢复。未覆盖真机及宿主其他 Compose 组件高频并发绘字。
+[iOS 并发回归](../epubflux-engine/src/iosTest/kotlin/dev/composeepub/demo/layout/TextStyleCacheTest.kt)在两条线程各执行 120 次文字操作，修复前检测到同时进入，修复后通过。iOS 27 模拟器上的独立宿主边翻页边改色绘制，`f184836` 启动 5 次均未完成，其中 1 次捕获上述缓存异常，其余为当前章或目标章加载失败。加入同步和下述对齐缓存优化后，单独启动 10 次，每次按 1、1.5、2、3、1 倍依次排版，每轮 8 页共 400 页，全部翻至下一章。完整宿主另跑一次，验证跨章回弹、点击定位、画布绘制和恢复。未覆盖真机及宿主其他 Compose 组件高频并发绘字。
 
 ### 公开签名超出了推荐入口
 
@@ -77,18 +79,18 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 - `dev.composeepub.demo.*` 在库内有真实公开声明。引擎主包中有 14 个 `typealias`，分布在 EpubEngine.kt、EpubLinks.kt、EpubMetadata.kt、EpubPage.kt。移动原类型会改变二进制名称。已有调用方应保留旧入口并逐步迁移，新增接口优先返回主包实际类型。
 - `EpubEngine` 构造器、`withBook`、`EpubLinks.openAt`、`EpubMetadata.tocSource`、`drawEpubPage` 等签名仍引用旧类型。新代码优先选择平台工厂、`read`、`page.openLinkAt`、`metadata.contents`、`page.draw`。旧组件入口 `rememberEpubSession` 和接受 `EpubSession` 的重载优先迁移到 `EpubReaderState`。
 - [旧组件重载](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt#L41)使用 Foundation 的 `WindowInsets`，而构建把 Foundation 声明为 `implementation`。旧重载使用方需确认编译类路径，示例显式引入 Foundation，不能用该示例证明仅依赖组件即可调用这个重载。
-- [历史排版类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L203)中，`ReaderLine`、`ReaderVerticalGlyph`、`ReaderVerticalRuby`、`ReaderSourceRun`、`ReaderSourceAlias`、`ReaderSourceMarker` 和 `ReaderImage` 的主构造器为 `internal`，生成的 `copy` 仍进入公开签名。当前编译器提示语言版本 2.5 下相关声明会报错。升级前应审查这些签名是否需要保留。按 [Kotlin 的可见性迁移说明](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-exposed-copy-visibility/)，保留旧二进制入口也不能保证新源码仍可访问。宿主应读取引擎返回的数据，自行保存业务状态。
-- [桌面字体实现](../epub-engine/src/desktopMain/kotlin/dev/composeepub/demo/ui/DesktopBookFonts.kt#L1)使用 Compose 内部字体接口并抑制可见性检查。升级 Kotlin 或 Compose 时要复验桌面打包、中文回退和等宽字体测量。
+- [历史排版类型](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L203)中，`ReaderLine`、`ReaderVerticalGlyph`、`ReaderVerticalRuby`、`ReaderSourceRun`、`ReaderSourceAlias`、`ReaderSourceMarker` 和 `ReaderImage` 的主构造器为 `internal`，生成的 `copy` 仍进入公开签名。当前编译器提示语言版本 2.5 下相关声明会报错。升级前应审查这些签名是否需要保留。按 [Kotlin 的可见性迁移说明](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-exposed-copy-visibility/)，保留旧二进制入口也不能保证新源码仍可访问。宿主应读取引擎返回的数据，自行保存业务状态。
+- [桌面字体实现](../epubflux-engine/src/desktopMain/kotlin/dev/composeepub/demo/ui/DesktopBookFonts.kt#L1)使用 Compose 内部字体接口并抑制可见性检查。升级 Kotlin 或 Compose 时要复验桌面打包、中文回退和等宽字体测量。
 
 ### 历史线性渐变类型的兼容边界
 
-为区分 `to top right` 和 `45deg`，[CssLinearGradient](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1426) 沿用同包 `CssBackgroundPosition` 的做法，改为显式实现复制、解构和比较。旧三参数构造器仍表示固定角度。解析对角关键字时，`angleDegrees` 仍为正方形中的角度，实际方向在绘制时按宽高计算。两者的相等性和哈希会区分关键字与固定角度。复制时若角度值不变则保留方向语义，改为其他角度后按固定角度绘制。
+为区分 `to top right` 和 `45deg`，[CssLinearGradient](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1426) 沿用同包 `CssBackgroundPosition` 的做法，改为显式实现复制、解构和比较。旧三参数构造器仍表示固定角度。解析对角关键字时，`angleDegrees` 仍为正方形中的角度，实际方向在绘制时按宽高计算。两者的相等性和哈希会区分关键字与固定角度。复制时若角度值不变则保留方向语义，改为其他角度后按固定角度绘制。
 
 六份 Kotlin 公开签名未变。使用 `4e02a6f` 隔离包预编译的桌面程序在新旧引擎中均可构造、复制、解构和比较渐变对象。反射仍有差异，`KClass.isData` 变为 `false`，主构造器转为内部四参数形式。依赖数据类反射、主构造器或自动序列化的宿主需单独迁移。建议保存作者 CSS，使用引擎提供的背景或整页绘制接口。
 
 ### 历史径向渐变类型的兼容边界
 
-[CssRadialGradient](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1471) 保留五参数公开主构造器、默认值、解构、`copy` 和原字符串格式。用 `60b61e4` 包编译的桌面程序在新旧包上均能调用这些接口。Kotlin 反射的 `isData` 从 `true` 变为 `false`。依赖数据类反射或自动序列化的宿主需单独核对。
+[CssRadialGradient](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1471) 保留五参数公开主构造器、默认值、解构、`copy` 和原字符串格式。用 `60b61e4` 包编译的桌面程序在新旧包上均能调用这些接口。Kotlin 反射的 `isData` 从 `true` 变为 `false`。依赖数据类反射或自动序列化的宿主需单独核对。
 
 新尺寸参与相等性和哈希计算。复制时修改颜色、中心或重复方式仍保留尺寸。切换圆与椭圆时保留尺寸关键字，显式半径回到默认的最远角。五个解构值与字符串均不含尺寸，无法据此还原带尺寸的渐变。需要重绘时优先复用页面提供的画刷，跨会话保存作者 CSS。
 
@@ -101,7 +103,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 | 旧包有 `EpubPageTurnMode` 和带模式参数的控制器入口。旧 `startDrag`、`dragBy` 可传触点参数。 | 移除模式与仿真触点参数，使用 `rememberEpubPageTurn(state)`、`startDrag()`、`dragBy(delta)`。连续滚动由 `EpubReaderOptions(continuousScroll = true)` 启用。含旧方法引用的宿主及中间库需重新编译。 |
 | 历史包中的 `ReaderLine` 构造和 `copy` 签名改变，`PageTurnContinuationGeometry`、`PageTurnContinuationPart` 等类型移除。 | 使用 `EpubLine` 读取行数据，翻页几何由宿主管理。不要跨版本序列化布局对象。 |
 | 旧包的源码归档缺少 EpubInspection.kt、EpubRevision.kt、EpubPaginationCacheOptions.kt，亦无 `layoutPaper` 新入口。 | 旧包使用同包文档。新宿主按实际解析到的版本调用，切勿直接复制开发分支的新示例到旧包工程。 |
-| 历史审计称整书上限为 512 MiB。 | [EpubArchive.kt:14–32](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubArchive.kt#L14)按文件打开 ZIP，512 MiB 仅保留给旧整包内存构造。元数据、章节、普通资源解压限制分别为 2、16、32 MiB。 |
+| 历史审计称整书上限为 512 MiB。 | [EpubArchive.kt:14–32](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubArchive.kt#L14)按文件打开 ZIP，512 MiB 仅保留给旧整包内存构造。元数据、章节、普通资源解压限制分别为 2、16、32 MiB。 |
 
 可用 `git diff c779355..3485be6 -- epub-engine/api epub-compose/api` 复核。与仓内最新基线一致只能说明没有未审核的签名变化。源码类型别名、命名参数、默认行为、取消时序和旧二进制的链接仍需要独立验证。
 
@@ -112,7 +114,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 | 所有渠道，版本 | 候选版已解决同坐标冲突。[根构建](../build.gradle.kts#L13)读取 [sdk/version.txt](../sdk/version.txt)，[独立宿主](../integration/consumer/build.gradle.kts#L9)和[随包示例](../sdk/examples/build.gradle.kts#L11)使用解压目录的版本。 | 正式发布前确定正式版号，同步安装说明和[版本记录](../CHANGELOG.md#L3)，重新打包并验收。保留已分发归档和校验文件，避免同一坐标对应不同字节。 |
 | 所有渠道，接口 | 历史签名仍外露，首版翻页 ABI 已改变。[迁移说明](快速接入.md#从首版迁移)列出必须重编译的调用。 | 确定旧入口的维护期限，审查正式版相对首版和候选版的六份签名差异，复测旧调用及新增重载。 |
 | 所有渠道，实际消费 | [随包验收工程](../integration/consumer/build.gradle.kts#L19)只有桌面目标。候选版已覆盖 [双页自绘](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L314)、[归档检查、位置修订和分页缓存](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L427)。移动端运行记录来自仓外模拟器工程。 | 用正式版同一归档重跑下方验证，区分编译、链接和实际运行。移动端需单独验收阅读组件及真机表现。 |
-| 所有渠道，安全与分发 | [图片选项](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt#L45)默认允许远程图片。ZIP 内含 Apache-2.0、第三方声明和断词许可。 | 明示联网默认行为，离线场景验证 `Disabled` 或 `CacheOnly`。自定义加载器约束重定向和读取量。按[第三方声明](../THIRD_PARTY_NOTICES.md)核对移植代码授权、字体和断词数据的再分发范围，确保单独分发库时也能获取适用声明。 |
+| 所有渠道，安全与分发 | [图片选项](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubImages.kt#L45)默认允许远程图片。ZIP 内含 Apache-2.0、第三方声明和断词许可。 | 明示联网默认行为，离线场景验证 `Disabled` 或 `CacheOnly`。自定义加载器约束重定向和读取量。按[第三方声明](../THIRD_PARTY_NOTICES.md)核对移植代码授权、字体和断词数据的再分发范围，确保单独分发库时也能获取适用声明。 |
 | 仅限 Maven Central | [发布任务](../build.gradle.kts#L37)仅配置文件仓库。候选包桌面 POM 有许可，缺项目名称、说明、主页、开发者和 SCM。候选包未见签名和 Javadoc 归档。 | 确认命名空间权属，补齐 POM、文档归档、签名和校验文件，按 [Sonatype 发布要求](https://central.sonatype.org/publish/requirements/)校验所有目标。文件仓库 ZIP 可独立分发。 |
 
 ## 候选包验收
@@ -151,7 +153,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 建议将分页和参考绘制保留在引擎中。分页依赖实际字体、行盒和图片尺寸，选区与链接命中也使用这套坐标。宿主可以只取排版数据，或在自己的画布上复用参考绘制。手势、菜单和动画策略由宿主选择，现成阅读界面通过单独的 `epub-compose` 提供。若要面向完全不依赖 Compose 的宿主，还需要另行设计字体测量和绘制接口。
 
 - 在仓外副本运行 `packageEpubSdk`，公共签名检查和 ZIP 摘要校验通过。测试包 SHA-256 为 `367d2184fddc220a3de838b2cb190cf7d1408ec99b9f3abc2bde484d0afaad8c`。它仍用旧版号，仅作隔离验证，未覆盖原包或上传制品仓库。
-- 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L152)、[bitmapDestination](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L180)、[turnPageWithPreview](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L106)、图集和媒体接口，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
+- 对比 `e3f4ec5`，三个引擎签名文件各新增 [draw 重载](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L152)、[bitmapDestination](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L180)、[turnPageWithPreview](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L106)、图集和媒体接口，三个组件签名文件未变。旧分发包到基线之间的破坏性差异仍然存在。
 - 独立桌面工程从解压仓库解析依赖，仅引擎 52 项通过，启用阅读组件 60 项通过，后者包含前者。[图集测试](../integration/consumer/src/desktopTest/kotlin/GalleryTest.kt)和[媒体测试](../integration/consumer/src/desktopTest/kotlin/MediaTest.kt)覆盖切帧绘制与链接、原视图有效期、多图标题、封面、外链过滤及读取上限。[宿主绘制测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt)覆盖双倍密度、出血、分帧合成、高亮、跨章预览与进度提交、取消及重排，也调用归档检查、位置修订与分页缓存配置。
 - 两个随包示例均通过桌面 JVM、Android Release、iOS 真机 arm64、iOS 模拟器 arm64 的 Kotlin 编译。首次离线缺少 Android Gradle 插件解析元数据，联网补齐后最终包离线复验通过。独立宿主运行结果见下文。
 
@@ -236,7 +238,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 
 ### 重绘分配与图集配色
 
-[页面绘制计划](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L639)随页保留文字裁剪、浮动底色判断和组变换矩阵。首次准备计划承担这部分计算。单次配色复用相同文字来源的对比度结果，保留作者显式字色与普通主题分别计算。可见图集帧也参与装饰处理，[切帧测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GalleryPaginationTest.kt)检查多看红色波浪线和标准蓝色下划线的实际像素及隐藏帧不串色。
+[页面绘制计划](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L639)随页保留文字裁剪、浮动底色判断和组变换矩阵。首次准备计划承担这部分计算。单次配色复用相同文字来源的对比度结果，保留作者显式字色与普通主题分别计算。可见图集帧也参与装饰处理，[切帧测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GalleryPaginationTest.kt)检查多看红色波浪线和标准蓝色下划线的实际像素及隐藏帧不串色。
 
 在 macOS、JDK 17 上，以独立 JVM 按 `7e80161`、新版本、新版本、`7e80161` 顺序复测。同一宿主生成两章 EPUB，首章逐段编号，每段一行，字号 16、行高 1.5 倍、视口宽 360 CSS 像素。整页准备白底黑字配色后复用绘制对象和离屏位图。每个场景预热 10 组，测量 15 组取中位数，下表取两个进程中位数的平均值。分配量由 JVM 线程分配计数器测量，单位为字节。
 
@@ -254,7 +256,7 @@ iOS 使用同版本的 [Compose 原生文字实现](https://repo.maven.apache.or
 
 ### 变换、裁剪与宿主点击
 
-[点击与选区](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PageGeometry.kt)复用绘制组的矩阵和裁剪路径。点击从祖先到子元素逆变换，范围从局部向外映射。排版行框、原始图片框、CFI 和滚动流高不变。透明度为零的内容仍可命中，折叠到零面积的变换无法命中。高亮接口仍返回轴对齐矩形，旋转或裁剪后的矩形内可能包含透明区域。链接与媒体须按触点判断。
+[点击与选区](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PageGeometry.kt)复用绘制组的矩阵和裁剪路径。点击从祖先到子元素逆变换，范围从局部向外映射。排版行框、原始图片框、CFI 和滚动流高不变。透明度为零的内容仍可命中，折叠到零面积的变换无法命中。高亮接口仍返回轴对齐矩形，旋转或裁剪后的矩形内可能包含透明区域。链接与媒体须按触点判断。
 
 Chrome 159 对照页用 `elementFromPoint` 验证了以下场景。18 × 25 的链接经父级平移和自身 1.5 倍缩放后，左上角为 (100, 40)，宽高为 27 × 37.5，原位置不再命中。60 × 20 的图片框旋转 45° 后包围框宽约 56.57，中心命中，空角不命中。圆形裁剪外和 `scale(0)` 的内容不响应。同一矩形沿同方向绕两圈时，默认填充保留内部，`evenodd` 排除内部。[位置回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/position/PagePositionTest.kt)覆盖这些几何条件。
 
@@ -264,7 +266,7 @@ Android API 34 模拟器上，矩形多边形仅调用 `close()` 时，`PathHitT
 
 ### 选区与点击的开销
 
-[范围定位](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PagePosition.kt)先按原文片段和折叠空格的其他来源筛选，再为相交字簇取框。常见中英文单码元行省去字簇切分。复杂横排沿平台字簇边界顺序推进，竖排使用已有字形。点击只为命中的字形构建原文位置。[CFI 解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/position/ChapterCfiIndex.kt)每个端点只解析一次，仍校验包、节点、断言、偏移和顺序。
+[范围定位](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PagePosition.kt)先按原文片段和折叠空格的其他来源筛选，再为相交字簇取框。常见中英文单码元行省去字簇切分。复杂横排沿平台字簇边界顺序推进，竖排使用已有字形。点击只为命中的字形构建原文位置。[CFI 解析](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/position/ChapterCfiIndex.kt)每个端点只解析一次，仍校验包、节点、断言、偏移和顺序。
 
 用同一桌面宿主分别加载 `f803438` 与本轮解压包的引擎，按旧、新、新、旧顺序启动独立 JVM。macOS、JDK 17，字号 16，行高 1.5 倍，视口宽 360 CSS 像素，单长行压力样本宽 9,500。每组预热 10 轮，计时 15 轮取中位数，再平均两个进程的中位数。短选区用中间行内跨度为 5 个 UTF-16 码元的范围 CFI，整页用首尾 UTF-16 偏移，点击取短选区首字中心。表中耗时为单次调用的微秒数，分配量为 JVM 线程分配字节数。
 
@@ -338,7 +340,7 @@ Android API 34 和 iOS 27 模拟器使用同一份 EPUB，分别验证标准、W
 
 ### 行内渐变跨样式、换行和翻页
 
-[行内渐变定位](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/InlineGradient.kt)以声明所在元素区分色带。根据 [CSS Fragmentation 3 的分片规则](https://www.w3.org/TR/css-break-3/#valdef-box-decoration-break-slice)，默认按父级文字方向拼接，显式 `clone` 时每行重新起算。加粗、改色和嵌套元素占用外层色带的宽度。同样式的相邻元素各自起算。多看填色沿用该规则，尚未在多看客户端验证。
+[行内渐变定位](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/InlineGradient.kt)以声明所在元素区分色带。根据 [CSS Fragmentation 3 的分片规则](https://www.w3.org/TR/css-break-3/#valdef-box-decoration-break-slice)，默认按父级文字方向拼接，显式 `clone` 时每行重新起算。加粗、改色和嵌套元素占用外层色带的宽度。同样式的相邻元素各自起算。多看填色沿用该规则，尚未在多看客户端验证。
 
 Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像素行高、240 像素行宽及红蓝各半的线性渐变。七组样本包括加粗、开头改色、相邻元素、强制换行、自动换行、嵌套渐变和逐行复制。每个父级方向 108 个字形，分别在 1、2、3 倍密度对照纯红、纯蓝、纯绿像素最多的颜色，648 次主色判断一致。对照范围限于这组拉丁字母和明确的断行条件，未覆盖混合双向字形、抗锯齿边缘、首字下沉绕排或任意渐变角度。见[绘制回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L78)。
 
@@ -357,7 +359,7 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 
 ### 在原图层替换图片
 
-[图片回调](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L122)复用原页的排版、配色、装饰回调和命中。返回 `true` 跳过默认绘制，返回 `false` 保留已经画出的内容并继续默认绘制。隐藏不会阻止图片加载或取消命中。投影和本体分开绘制，同一张图在一帧内可能多次进入回调。宿主应在回调外加载资源，不保存画布引用。
+[图片回调](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L122)复用原页的排版、配色、装饰回调和命中。返回 `true` 跳过默认绘制，返回 `false` 保留已经画出的内容并继续默认绘制。隐藏不会阻止图片加载或取消命中。投影和本体分开绘制，同一张图在一帧内可能多次进入回调。宿主应在回调外加载资源，不保存画布引用。
 
 [五项独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L122)覆盖行内图替换与回退、缺图和装饰组合、滚动切片的投影、整页图预览回弹和多看图集切帧。解包后的引擎示例用一份首章含缺图的书输出三张 360 × 480 帧，当前页和翻页中间帧均有 1,881 个占位灰色像素，下一页为零。Android API 34 和 iOS 27 模拟器各自绘制两张图，保留第一张的默认绘制，接管第二张。平移后圆形裁剪区内的中心像素为替换色，外角没有染色。
 
@@ -367,7 +369,7 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 
 ### 重复渐变、色标越界与平铺开销
 
-[绘制实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L339)按 [色标修正规则](https://www.w3.org/TR/css-images-3/#color-stop-fixup)保留负位置，先修正倒序色标，再均分未定位的中间色标。重复时按首末位置之差取得周期。线性渐变平移画刷起点，径向渐变从圆心对应的颜色开始衔接前后两个周期。零周期采用 Chrome 159 实测的末色，与[规范规定的平均色](https://www.w3.org/TR/css-images-3/#repeating-gradients)有差异。
+[绘制实现](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L339)按 [色标修正规则](https://www.w3.org/TR/css-images-3/#color-stop-fixup)保留负位置，先修正倒序色标，再均分未定位的中间色标。重复时按首末位置之差取得周期。线性渐变平移画刷起点，径向渐变从圆心对应的颜色开始衔接前后两个周期。零周期采用 Chrome 159 实测的末色，与[规范规定的平均色](https://www.w3.org/TR/css-images-3/#repeating-gradients)有差异。
 
 在 Chrome 159.0.8154.108 和解包后桌面引擎中绘制同一组 16 个 240 × 20 CSS 像素的背景，覆盖首色标正负偏移、重复边界、负值与超过 100% 的位置、缺省位置、零周期以及圆形径向渐变。逐像素比较 RGB 通道，任一通道差值超过 2 记一次。与 `e5917a0` 的开发包对比如下。
 
@@ -388,7 +390,7 @@ Chrome 159 与解压后的桌面引擎均使用 Menlo、24 像素字号、32 像
 | 平铺径向 | 464,739 → 265,213 | 381,344 → 1,112 |
 | 平铺圆锥 | 806,974 → 648,484 | 330,144 → 992 |
 
-隔离包 SHA-256 为 `585b75f13828705a07e53642012038bde6ca5ab77bf7744e82593d00c3e2392e`。六份 Kotlin 公开签名未变。桌面用 `javap -public -s` 对比引擎主包的 114 个类和阅读组件的 114 个类，输出均与上一开发包一致。历史包中的 Kotlin 内部方法 `ReaderGradientKt.drawReaderGradient`、`resolveGradientStops` 和内部类型 `ResolvedGradient`、`ResolvedGradientStop` 已移除。直接调用这些 JVM 入口的 Java 宿主需要改用 [`EpubBackground.draw`](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L232) 或 `EpubPagePaint.draw` 后重新编译。
+隔离包 SHA-256 为 `585b75f13828705a07e53642012038bde6ca5ab77bf7744e82593d00c3e2392e`。六份 Kotlin 公开签名未变。桌面用 `javap -public -s` 对比引擎主包的 114 个类和阅读组件的 114 个类，输出均与上一开发包一致。历史包中的 Kotlin 内部方法 `ReaderGradientKt.drawReaderGradient`、`resolveGradientStops` 和内部类型 `ResolvedGradient`、`ResolvedGradientStop` 已移除。直接调用这些 JVM 入口的 Java 宿主需要改用 [`EpubBackground.draw`](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L232) 或 `EpubPagePaint.draw` 后重新编译。
 
 桌面通过 2,438 项，缺少冻结的表格和脚注样书跳过 4 项。独立宿主仅引擎通过 71 项，启用组件通过 79 项。两个示例均通过四目标编译。两个 AAR 检查 1,224 和 118 个类，未发现脚本所列的不兼容调用。Android API 34 和 iOS 27 模拟器均在三种密度下验证正负起点、零周期和径向色带。未发布或替换旧包。
 
@@ -402,7 +404,7 @@ Chrome 159.0.8154.108 和解包后的桌面引擎绘制同一组 16 条 240 × 2
 
 文字对照使用黑白底、10 行 Menlo 字母、24 像素字号和 32 像素行高。每行在四个相同的文字内部区域统计出现最多的非底色，避开相邻字色的交界。三种密度共 120 处主色，旧版 96 处超差，修复后全部与 Chrome 一致。按与底色反差最大的像素复核时，3 倍密度有 3 处通道相差 4。当前将颜色合成后一次绘制字形，与浏览器分层绘制的抗锯齿边缘仍会有差异。未覆盖图片和多层背景的字形遮罩、竖排、强调符号或复杂双向文字。
 
-合成到不透明底色时，[八位通道](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L16)按整数权重计算。对解包后的桌面引擎穷举 256 个透明度、256 个前景通道值及 256 个不透明底色通道值，共 16,777,216 组，输出与 Compose `Color.compositeOver` 一致。底色有透明度时仍用 Compose 合成。仓内[颜色回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L12)覆盖三种底色与全部 256 个前景透明度。
+合成到不透明底色时，[八位通道](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L16)按整数权重计算。对解包后的桌面引擎穷举 256 个透明度、256 个前景通道值及 256 个不透明底色通道值，共 16,777,216 组，输出与 Compose `Color.compositeOver` 一致。底色有透明度时仍用 Compose 合成。仓内[颜色回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L12)覆盖三种底色与全部 256 个前景透明度。
 
 桌面 JVM 17 对比 `4e02a6f` 与本次解包的 `readerPaintBackground`。每组 4,096 对颜色，底色不透明。每版本三个进程，每进程预热 20 轮、测量 31 轮，每轮 32 组。先取轮次中位数，再取三个进程的中位数。三种透明度下前后输出校验值一致。仅测背景颜色合成，不包含开书、排版和画布绘制。
 
@@ -430,9 +432,9 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 
 ### 读取当前帧的排版分片
 
-[galleryPages](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L65)按需包装选中帧已有的排版结果。绘制前即可读取图片、行、文字绘制带、表格、背景和边框。顶层列表的内容不变，图集通过 `EpubGallery.paintOrder` 参与所在组的排序。切帧或更换排版后，从新快照重新取分片。宿主可在同一快照上复用查询结果，避免逐帧创建包装对象。
+[galleryPages](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L65)按需包装选中帧已有的排版结果。绘制前即可读取图片、行、文字绘制带、表格、背景和边框。顶层列表的内容不变，图集通过 `EpubGallery.paintOrder` 参与所在组的排序。切帧或更换排版后，从新快照重新取分片。宿主可在同一快照上复用查询结果，避免逐帧创建包装对象。
 
-[分片映射](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt#L24)与页面选区使用同一套图集缩放、裁剪和祖先变换计算。`boundsInPage` 接收分片局部坐标，返回上级坐标中的轴对齐包围框。它不根据矩形推断子元素的 CSS 变换、遮挡关系或透明度。精确点击仍应使用页面或切片的 `hitTest`。图集内部有独立绘制组，单靠排序字段不能重建所有 CSS 合成效果。
+[分片映射](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubGallery.kt#L24)与页面选区使用同一套图集缩放、裁剪和祖先变换计算。`boundsInPage` 接收分片局部坐标，返回上级坐标中的轴对齐包围框。它不根据矩形推断子元素的 CSS 变换、遮挡关系或透明度。精确点击仍应使用页面或切片的 `hitTest`。图集内部有独立绘制组，单靠排序字段不能重建所有 CSS 合成效果。
 
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/GalleryTest.kt#L129)验证缩放、手动画布裁剪、指示器留白、分片强制分页、祖先平移和溢出裁剪、章内偏移与 CFI 选区。另覆盖[滚动命中](../integration/consumer/src/desktopTest/kotlin/GalleryTest.kt#L87)和[跨章预览取消](../integration/consumer/src/desktopTest/kotlin/GalleryTest.kt#L219)。
 - 对比 `b5a9ec6`，三份引擎签名仅新增 `EpubGalleryPage`、`EpubGallery.paintOrder` 和 `EpubPageData.galleryPages`，三份阅读组件签名未变。桌面主包用 `javap -public -s` 对比无移除项，原有 81 项已编译宿主测试直接加载新包通过。Kotlin 的内部构造器在 JVM 字节码仍可见，宿主应通过页面取得分片。与首版翻页接口的兼容风险仍存在。
@@ -458,7 +460,7 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 
 ### 长样式表的选择器、级联与视口单位
 
-以 `3d5d5f7` 为对照。[选择器](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt)只用最右侧直接声明的 ID、类或标签筛选候选。没有这些条件的规则始终参与匹配。[章节索引](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyleChapter.kt)保留原始声明顺序，完成本次样式准备后即可释放。[级联](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssCascade.kt)只对待展开变量和相对值求值，保留默认样式的 `revert` 回退。见[混合选择器](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/StyleChapterTest.kt)、[变量回退](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssVariablesTest.kt)和[取消与重试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/StyleChapterCancellationTest.kt)。
+以 `3d5d5f7` 为对照。[选择器](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt)只用最右侧直接声明的 ID、类或标签筛选候选。没有这些条件的规则始终参与匹配。[章节索引](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyleChapter.kt)保留原始声明顺序，完成本次样式准备后即可释放。[级联](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssCascade.kt)只对待展开变量和相对值求值，保留默认样式的 `revert` 回退。见[混合选择器](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/StyleChapterTest.kt)、[变量回退](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssVariablesTest.kt)和[取消与重试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/StyleChapterCancellationTest.kt)。
 
 以下只计桌面 JVM 17 在作者规则已解析后准备样式树的成本。每种输入预热 9 次、测量 15 次取中位数，新旧交替各运行三个进程，再取三次中位数。每章含五条基础规则。稀疏组额外规则按类名、祖先与类名、ID、奇数子元素与类名轮换，密集组额外规则均选中全部段落。所有组逐段汇总颜色、缩进和字重的校验值相同。分配按调用线程统计，不代表常驻内存或整本开书耗时。
 
@@ -473,7 +475,7 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 
 600 段配 2,048 条额外规则时，取消回调从 2,879,269 次降至 33,449 次。极短章节仍须建立完整索引，3 段样例多分配 79,928 字节。没有将索引长期保留在书籍缓存中。
 
-- 同一份包含 1,024 条额外规则的 EPUB 在 iOS 27 模拟器调试构建上超过 30 秒。线程采样指向视口单位正则的负向后顾。[视口单位换算](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssViewport.kt)改用显式左边界后，原样书、原 30 秒限制下整套模拟器验证进程用时 3.13 秒。桌面端固定种子 337 的 30,000 组混合输入换算结果与旧版相同。见[视口长度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/PageBleedTest.kt)。
+- 同一份包含 1,024 条额外规则的 EPUB 在 iOS 27 模拟器调试构建上超过 30 秒。线程采样指向视口单位正则的负向后顾。[视口单位换算](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssViewport.kt)改用显式左边界后，原样书、原 30 秒限制下整套模拟器验证进程用时 3.13 秒。桌面端固定种子 337 的 30,000 组混合输入换算结果与旧版相同。见[视口长度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/PageBleedTest.kt)。
 - 七个 100 × 20 色块使用重复类名、属性、ID、相邻兄弟、`:is()`、`:has()`、`:nth-child(… of …)`、变量和重要声明。以 Chrome 159 的计算背景色为准，桌面、Android API 34 和 iOS 27 模拟器各检查 14,000 个像素，差异均为零。
 - 两章混排样书含 132 段、1,024 条额外规则、生成内容、多看波浪线和脚注。独立宿主以 320 和 480 两种宽度、480 高度从第一页翻至书末。完成的对照共 36 页、530 行，原文偏移、首尾 CFI、行框、基线、显示文字和 6,912,000 像素的逐页摘要一致。另有两次桌面运行停在 Compose 文字缓存，分别经过绘制和后台测量，须单独排查后再发布。
 - 六份公开签名未变。主仓桌面通过 2,451 项，缺少冻结表格与脚注样书跳过 4 项。仅引擎和含阅读组件的独立宿主分别通过 82、90 项。上一版已编译的 90 项测试直接加载新包通过。两套示例编译通过桌面、Android 和两个 iOS 目标。两份 AAR 检查 1,222 和 118 个类，未发现已知不兼容集合调用。仓外验证包 SHA-256 为 `1f58b9be04a4a9aa4cb6d26332345d7c1a3d5765bbfc7b31e302d59b50a5f00b`。未发布，历史包保留。
@@ -489,7 +491,7 @@ Chrome 159 标准模式对 13 组类名分别执行 5 个选择器，[引擎匹�
 
 ### 文字阴影和装饰线
 
-`d35f84d` 在第一层之后填充选区路径，连空格和字孔都涂上了阴影。[新绘制路径](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextShadowLayers.kt)把同一段内相同层次的文字放在一起塑形，隐藏字形前景，按从后到前的顺序叠加阴影及相应的装饰线。隐藏文字不投影，透明前景仍可投影。标准与多看别名共用[字形与波浪线回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt)。参见 [CSS 文字阴影](https://www.w3.org/TR/css-text-decor-3/#text-shadow-property)、Chromium 的[自动线宽](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/style/text_decoration_thickness.cc)和[下划线间距](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/text_decoration_offset.cc)。Android 依据 [Paint](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/libs/hwui/jni/Paint.cpp#L1025-L1038) 和[模糊半径换算](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/libs/hwui/utils/Blur.cpp)逆向换算参数，小半径受平台最小值限制。
+`d35f84d` 在第一层之后填充选区路径，连空格和字孔都涂上了阴影。[新绘制路径](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextShadowLayers.kt)把同一段内相同层次的文字放在一起塑形，隐藏字形前景，按从后到前的顺序叠加阴影及相应的装饰线。隐藏文字不投影，透明前景仍可投影。标准与多看别名共用[字形与波浪线回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt)。参见 [CSS 文字阴影](https://www.w3.org/TR/css-text-decor-3/#text-shadow-property)、Chromium 的[自动线宽](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/style/text_decoration_thickness.cc)和[下划线间距](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/text_decoration_offset.cc)。Android 依据 [Paint](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/libs/hwui/jni/Paint.cpp#L1025-L1038) 和[模糊半径换算](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/libs/hwui/utils/Blur.cpp)逆向换算参数，小半径受平台最小值限制。
 
 桌面和 Chrome 159 使用 Menlo、36 像素字号和 64 像素行高。因引擎首行裁边，按正文首个字形对齐，1、2、3 倍密度分别相差 11、23、34 个设备像素。逐像素比较横向偏移 120 和 240 CSS 像素的阴影区域。15 组含字孔、空格、粗体、透明和隐藏文字、局部取消、模糊、半透明、多层覆盖及背景的样本，共 3,225,600 个像素。与浏览器不同的像素由 373,578 个降到 1,491 个，剩余通道偏差至多 1。第 16 组带下划线，线宽及边缘仍有 1,062 个像素不同。对照只覆盖这些横排阴影区域，未证明整页基线或全部浏览器样式相同。
 
@@ -516,7 +518,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 ### 横排下划线的偏移、线宽和叠放顺序
 
-[文字装饰实现](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt)支持 `text-underline-offset` 的自动值、正负长度、百分比、变量和计算式。长度在声明处换算，百分比按发起下划线的元素字号求值。[继承与叠放测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L822)检查祖先偏移不被子元素覆盖，简写不重置偏移，负偏移的线画在行内底色上方、字形下方。默认普通下划线继续使用平台字体度量。使用作者自定义装饰的宿主应按实际密度绘制，行内底色可能独立进入背景列表。
+[文字装饰实现](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt)支持 `text-underline-offset` 的自动值、正负长度、百分比、变量和计算式。长度在声明处换算，百分比按发起下划线的元素字号求值。[继承与叠放测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L822)检查祖先偏移不被子元素覆盖，简写不重置偏移，负偏移的线画在行内底色上方、字形下方。默认普通下划线继续使用平台字体度量。使用作者自定义装饰的宿主应按实际密度绘制，行内底色可能独立进入背景列表。
 
 参考 [CSS 文字装饰第 4 级](https://www.w3.org/TR/css-text-decor-4/#underline-offset)、[Skia 字形基线](https://github.com/google/skia/blob/main/modules/skparagraph/src/TextLine.cpp#L445-L452)、Chromium 的[线宽与位置取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L27-L51)、[双线间距](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/text_decoration_info.cc#L440-L465)及[塑形宽度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/shaping/shape_result.h#L173)使用的[坐标精度](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/geometry/layout_unit.h#L473)。
 
@@ -528,7 +530,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 ### 标准与多看横排波浪线
 
-[组合简写](多看扩展兼容性.md)沿用标准装饰的级联与冲突判定。[波浪线绘制](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt#L149)按设备像素计算周期和控制点，保留完整波形再裁剪。参考 [CSS 文字装饰](https://www.w3.org/TR/css-text-decor-4/#text-decoration-style-property)与 Chromium 的[波形参数](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L185-L200)和[平铺方式](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L506-L540)。同一份页面配色按原始线宽和自动取值方式共享蒙版，每种只保留最近一次实际线宽的位图，装饰颜色和投影单独着色。线宽超过 32 个设备像素时直接绘制矢量曲线，单张蒙版最大为 131 × 100 像素。多种线宽的位图内存会累加。
+[组合简写](多看扩展兼容性.md)沿用标准装饰的级联与冲突判定。[波浪线绘制](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderTextDecoration.kt#L149)按设备像素计算周期和控制点，保留完整波形再裁剪。参考 [CSS 文字装饰](https://www.w3.org/TR/css-text-decor-4/#text-decoration-style-property)与 Chromium 的[波形参数](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L185-L200)和[平铺方式](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/decoration_line_painter.cc#L506-L540)。同一份页面配色按原始线宽和自动取值方式共享蒙版，每种只保留最近一次实际线宽的位图，装饰颜色和投影单独着色。线宽超过 32 个设备像素时直接绘制矢量曲线，单张蒙版最大为 131 × 100 像素。多种线宽的位图内存会累加。
 
 桌面独立宿主与 Chrome 159 使用 Menlo、36 像素字号、64 像素行高。每段连续九个 O，比较首行对齐后每段左上 210 × 52 CSS 像素。16 组波浪线含不同正负偏移和线宽，1、2、3 倍密度合计 2,446,080 个设备像素。与 `db9871c` 对照，差异由 206,784 降至 1,591 个。红、蓝通道的最大差值由 255 降到 49。前述 16 组实线和双线仍为零差异。另用 36 CSS 像素宽波浪线验证三种密度的矢量路径均可见，纯红像素未越过文字右边界。尚未验证跨不同字重片段的波形相位、竖排、非整数动画缩放和多看客户端。
 
@@ -547,7 +549,7 @@ Android API 34 和 iOS 27 模拟器分别以 1、2、3 倍密度验证八组双�
 
 ### 横排混合字号与宿主基线
 
-[横排正文](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L135)在显式行高下分别计算段落首选字体和各字号的上下沿。上半行距向下取整，余量归下半部，再取基线上下各自的最大值。表格保留格根和分隔符的原生度量。[单行大字绘制](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1838)考虑超出指定行高的自然上沿。依据为 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、Chromium 的[字体度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc)、[行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)和[行框合并](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)。
+[横排正文](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L135)在显式行高下分别计算段落首选字体和各字号的上下沿。上半行距向下取整，余量归下半部，再取基线上下各自的最大值。表格保留格根和分隔符的原生度量。[单行大字绘制](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1838)考虑超出指定行高的自然上沿。依据为 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、Chromium 的[字体度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc)、[行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)和[行框合并](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)。
 
 桌面 Chrome 159 与解包宿主使用 Menlo、36px 正文、64px 行高和 16–80px 行内字号。1 倍时，36px 与 20px 混排行高从 70px 修正到 69px。排除首尾裁边的两行后，32 行中高度不符的从 9 行降至 0 行，段顶最大累计偏差从 4px 降至 0.001px 以内。
 
@@ -571,7 +573,7 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 
 正文的普通行内底色从原生文字跨度移至 `data.backgrounds`。只使用 `drawTextSlice` 的宿主若要保留作者底色，需在文字之前调用相应的 `background.draw(scope)`。整页入口自动处理。表格内的普通行内底色仍保留原生跨度。公开签名未变，分层绘制的内容有变化。见[接入指南](API使用指南.md#在宿主画布上单独绘制文字)与[独立宿主回归](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L323)。
 
-[行内范围](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L231)按元素和行合并，外层背景跨过粗体、变色和嵌套底色，子元素使用自己的字体。多字符范围一次取最终排版路径的横向边界。[背景上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/InlineBackground.kt)使用元素字体度量和基线位移，保留内边距，按画布密度对齐。参照 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、[背景绘制范围](https://www.w3.org/TR/css-backgrounds-3/#background-clip)、Chromium 的[行内框度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)与[背景边缘取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/box_painter_base.cc)。
+[行内范围](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L231)按元素和行合并，外层背景跨过粗体、变色和嵌套底色，子元素使用自己的字体。多字符范围一次取最终排版路径的横向边界。[背景上下沿](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/InlineBackground.kt)使用元素字体度量和基线位移，保留内边距，按画布密度对齐。参照 [CSS 行内布局](https://www.w3.org/TR/css-inline-3/#line-height)、[背景绘制范围](https://www.w3.org/TR/css-backgrounds-3/#background-clip)、Chromium 的[行内框度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc)与[背景边缘取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/box_painter_base.cc)。
 
 桌面 Chrome 159 与解包宿主使用 36px Menlo、72px 行高、白色段底和灰色行内背景。16 段覆盖普通底色、渐变、内边距、圆角、阴影、装饰线、混合字号和不同起点。多看波浪线在浏览器侧用标准波浪线对照。整页从左上角比较 360 × 1,172 CSS 像素，未平移，三种密度共 5,906,880 像素。
 
@@ -623,7 +625,7 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 
 ### 画布密度、文字基线与背景边缘
 
-- 在同一份排版上切换画布密度时，宿主用 [EpubTextSlice.paintShiftYAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L203) 取得原生文字的纵向偏移，用 [EpubBackground.paintRectAt](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L226) 取得对齐后的背景范围。两者都返回正文局部 CSS 像素。整页和分层绘制已自动应用。旧属性 `paintShiftY` 表示 1 倍密度的偏移，`rect` 仍表示排版框。直接调用原始 `drawEpubPage` 保持旧绘制原点。
+- 在同一份排版上切换画布密度时，宿主用 [EpubTextSlice.paintShiftYAt](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L203) 取得原生文字的纵向偏移，用 [EpubBackground.paintRectAt](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L226) 取得对齐后的背景范围。两者都返回正文局部 CSS 像素。整页和分层绘制已自动应用。旧属性 `paintShiftY` 表示 1 倍密度的偏移，`rect` 仍表示排版框。直接调用原始 `drawEpubPage` 保持旧绘制原点。
 - 横排显式行高、单一字体的正文按 [Chromium 字体上下沿取整](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/fonts/font_metrics.cc#L105-L131)与[半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc)确定基线。复用段落已有度量，页首裁掉行距后以首行作参照。微调只影响绘制。混合字号、注音、原子盒、竖排和表格仍使用各自的合成度量。单独改变画布密度不触发重新分页。混合字号重排的变化见下节。
 - [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L450)从实际字体测量上下沿，验证两行文字的基线和底色、下划线、原文选区及 CFI。在 Android API 34 和 iOS 27 模拟器上依次切换 1、1.5、2、3、1 倍，整页与宿主分别绘制背景和文字的像素差异均为零。Android 首次启动出现两次测试流程并发写入同名样书，一次打开时 ZIP 为零字节。停止后单实例冷启动完整通过。移动端未与浏览器逐像素比较。
 
@@ -653,7 +655,7 @@ Android API 34 和 iOS 27 模拟器运行[小数行高样例](../integration/con
 
 ### 混合字号与排版密度
 
-从 `7ae8c66` 升级后，横排正文在显式行高下混用字号或行高时，按 `layout`、`layoutWithStyle`、`layoutPaper` 的 `devicePixelRatio` 合成行框。参考 [CSS 行高](https://www.w3.org/TR/css-inline-3/#line-height)、[Chromium 半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc#L35)和[行内盒度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc#L172-L184)。[字体上下沿](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L57)分别在设备像素中取整，先给每个字体分配行距，再合并上沿和下沿。装饰线复用文字范围的几何信息，按相同的原生行高误差定位，无需再查一次光标。
+从 `7ae8c66` 升级后，横排正文在显式行高下混用字号或行高时，按 `layout`、`layoutWithStyle`、`layoutPaper` 的 `devicePixelRatio` 合成行框。参考 [CSS 行高](https://www.w3.org/TR/css-inline-3/#line-height)、[Chromium 半行距分配](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/line_utils.cc#L35)和[行内盒度量](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/layout/inline/inline_box_state.cc#L172-L184)。[字体上下沿](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TextLineMetrics.kt#L57)分别在设备像素中取整，先给每个字体分配行距，再合并上沿和下沿。装饰线复用文字范围的几何信息，按相同的原生行高误差定位，无需再查一次光标。
 
 - 新排版的行高、基线、选区和断页可能改变。布局指纹升至 v40，旧分页索引自动失效。原文 CFI 可继续使用。
 - 仅切换绘制画布时仍复用现有几何。原始视口入口保持 1 倍度量。这里的混排规则不覆盖竖排、表格单元格与表题，未验证所有回退字体或注音组合。
@@ -700,9 +702,9 @@ macOS Chrome 159.0.8154.108 与独立桌面宿主在相同密度下分别排版�
 
 ### 页尾裁边与 iOS 连续重排
 
-与 `ab13584` 对照。横排文字和图文混排在[完整行能放下](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L548)时跳过下沿复测。遇到临界行、页首空间约束或封页时，按[调整字距前的原行](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L1075)计算一次。试排和回退可复用结果。每个可裁边的行框会短暂持有延迟测量对象，交付的页面不保留该对象。内部 `ReaderLine.textBottomTrim` 只记录实际裁去的高度，页内行保持零值。[临界高度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/PageRootTextTrimTest.kt#L138)检查视口缩短 1 CSS 像素后，四行从 3 + 1 分页变成 2 + 2，原文和 CFI 连续。
+与 `ab13584` 对照。横排文字和图文混排在[完整行能放下](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L548)时跳过下沿复测。遇到临界行、页首空间约束或封页时，按[调整字距前的原行](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L1075)计算一次。试排和回退可复用结果。每个可裁边的行框会短暂持有延迟测量对象，交付的页面不保留该对象。内部 `ReaderLine.textBottomTrim` 只记录实际裁去的高度，页内行保持零值。[临界高度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/PageRootTextTrimTest.kt#L138)检查视口缩短 1 CSS 像素后，四行从 3 + 1 分页变成 2 + 2，原文和 CFI 连续。
 
-独立宿主反复调用 `layout`、`turnPage` 和 `goToCfi` 时，旧版 iOS 可复现“当前章节未能交付页面”。原因是样式缓存删除映射条目后继续读取条目大小，触发 Kotlin/Native 的 `ConcurrentModificationException`。提交 `7beec59` 在移除前扣减字节数，覆盖样式和段落缓存的容量淘汰与主动释放。[两项原生回归](../epub-engine/src/iosTest/kotlin/dev/composeepub/demo/ui/ReaderCacheEvictionTest.kt)在修复前均失败，修复后均通过。
+独立宿主反复调用 `layout`、`turnPage` 和 `goToCfi` 时，旧版 iOS 可复现“当前章节未能交付页面”。原因是样式缓存删除映射条目后继续读取条目大小，触发 Kotlin/Native 的 `ConcurrentModificationException`。提交 `7beec59` 在移除前扣减字节数，覆盖样式和段落缓存的容量淘汰与主动释放。[两项原生回归](../epubflux-engine/src/iosTest/kotlin/dev/composeepub/demo/ui/ReaderCacheEvictionTest.kt)在修复前均失败，修复后均通过。
 
 独立桌面宿主将 10 种正文按 1、1.5、2、3 倍密度排版。初测 43 种请求高度中有一部分低于引擎的 120 CSS 像素下限，实际视口重复。复测固定宽度 212，选用 120 至 200 的全部整数高度和 240、320，共 3,320 组。逐页比较 6,891 页的原文起止、CFI、行框上下沿、基线、文字原点、UTF-16 范围及 ARGB 位图 CRC32，未见差异。另用含多看脚注、注音和伪元素的 EPUB 比对 60 页，选区、命中和位图字节均一致。这些结果验证新旧版本的一致性，浏览器对照范围仍以各样式小节为准。
 
@@ -727,7 +729,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 径向渐变的中心按 [CSS Images 3](https://www.w3.org/TR/css-images-3/#radial-gradient-syntax) 和 [CSS Values 4 的位置语法](https://www.w3.org/TR/css-values-4/#typedef-position) 分轴解析。修正 `at top right`、`at bottom center` 与 `at bottom 5px left 25%` 等位置。轴冲突、缺少位置及三值写法不覆盖已有声明，见[位置回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L76)。
 
-[背景和文字](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L365)共用径向色标和基础圆锥渐变的方向。局部矩阵只缩放或旋转画刷。[块级定位](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L526)补偿原生文字原点和设备基线偏移。普通横向线性色带无需为垂直偏移重测。多看两种前缀按 [标准单层文字裁剪的效果](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L669)适配，墨水屏保留纯色字形。未在多看客户端验证这些扩展值。
+[背景和文字](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L365)共用径向色标和基础圆锥渐变的方向。局部矩阵只缩放或旋转画刷。[块级定位](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L526)补偿原生文字原点和设备基线偏移。普通横向线性色带无需为垂直偏移重测。多看两种前缀按 [标准单层文字裁剪的效果](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ReaderPagePaintTest.kt#L669)适配，墨水屏保留纯色字形。未在多看客户端验证这些扩展值。
 
 桌面独立宿主与 macOS Chrome 159.0.8154.108 使用相同的 240 × 40 CSS 像素区域，分别绘制 10 个背景及对应的 10 个文字样本，正文为 Menlo 28px、行高 40px、14 个 M。排版与画布均使用 1、2、3 倍密度。表中计数包含抗锯齿边缘，任一 RGB 通道相差超过 2 即计入。旧版取 `1e5e61b` 的隔离包。
 
@@ -746,7 +748,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 ### 径向渐变尺寸与零半径
 
-[尺寸解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1205)按 [CSS Images 3](https://www.w3.org/TR/css-images-3/#radial-gradient-syntax) 处理四个尺寸关键字和显式半径。[绘制](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L522)以中心到两侧的绝对距离计算半径，允许中心在区域外。椭圆百分比分别按宽、高计算，长度色标仍沿水平半径定位。[声明回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L93)检查推断形状、复制和无效声明回退。Chrome 159 拒绝同一半径内的 `calc(30% + 6px)`，接受两轴分别使用百分比和长度。测试与此行为对齐。
+[尺寸解析](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1205)按 [CSS Images 3](https://www.w3.org/TR/css-images-3/#radial-gradient-syntax) 处理四个尺寸关键字和显式半径。[绘制](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L522)以中心到两侧的绝对距离计算半径，允许中心在区域外。椭圆百分比分别按宽、高计算，长度色标仍沿水平半径定位。[声明回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L93)检查推断形状、复制和无效声明回退。Chrome 159 拒绝同一半径内的 `calc(30% + 6px)`，接受两轴分别使用百分比和长度。测试与此行为对齐。
 
 [零半径样本](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L78)按 Chrome 159 的可见结果处理。任一半径为零时，普通渐变取末色，重复渐变将绝对长度折叠到原点，剩余相对周期为正时按色带宽度对各颜色通道加权。例如红色占前 25%、蓝色占后 75% 得到 `#4000bf`。透明色采用浏览器实测的分通道平均，与规范的[退化形状处理](https://www.w3.org/TR/css-images-3/#degenerate-radials)和[预乘平均色](https://www.w3.org/TR/css-images-3/#gradient-average-color)存在差异。
 
@@ -763,11 +765,11 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 ### 回翻长章的等待和页面通知
 
-[翻页预览](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1008)在上一章完成前仍显示原页。[末页查询](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1202)要求整章完成，未排完时的最后一页可能继续变化。此前显式翻页会使目标章的每次稳定页交付都尝试唤醒宿主，接收方重复绑定图片、更新预算和刷新页面状态。
+[翻页预览](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1008)在上一章完成前仍显示原页。[末页查询](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1202)要求整章完成，未排完时的最后一页可能继续变化。此前显式翻页会使目标章的每次稳定页交付都尝试唤醒宿主，接收方重复绑定图片、更新预算和刷新页面状态。
 
-[交付策略](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1891)保留首页、定位页和完整末批的及时交付。分页跨章仍优先排版，中间页按原有的 8 页或 48 毫秒条件合并。普通导航和连续滚动的显式目标仍可立即交付。48 毫秒只在出现稳定页时检查，通道已满会继续合并，不能作为等待上限。未关闭取消、任务归属或完整性检查。
+[交付策略](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1891)保留首页、定位页和完整末批的及时交付。分页跨章仍优先排版，中间页按原有的 8 页或 48 毫秒条件合并。普通导航和连续滚动的显式目标仍可立即交付。48 毫秒只在出现稳定页时检查，通道已满会继续合并，不能作为等待上限。未关闭取消、任务归属或完整性检查。
 
-[调度器](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaginationScheduler.kt#L28)没有等待者时跳过优先级查询。[单页交付](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1636)省去临时子列表，正文和表格行分别计量。[预算上界](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L187)按各章独占资源估算，包含位图、字体、内容和段落缓存。只在可能超限时进入原去重及淘汰逻辑。见[调度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderSessionTest.kt#L376)和[共享字体与缓存边界](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ChapterCacheBudgetTest.kt#L69)。
+[调度器](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaginationScheduler.kt#L28)没有等待者时跳过优先级查询。[单页交付](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L1636)省去临时子列表，正文和表格行分别计量。[预算上界](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L187)按各章独占资源估算，包含位图、字体、内容和段落缓存。只在可能超限时进入原去重及淘汰逻辑。见[调度回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderSessionTest.kt#L376)和[共享字体与缓存边界](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ChapterCacheBudgetTest.kt#L69)。
 
 [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L353)从第二章章首回翻到上一章第 40 页，验证原文、可见范围、回弹、再提交和持久化回调。Android API 34、iOS 27 模拟器使用同一隔离包，在 1、1.5、2、3 倍及再次 1 倍密度下重新开书。每轮都能在宿主画布绘出预览末页，回弹后提交至 `epubcfi(/6/2!/4/80/1:0)`，逐页回到书首再翻至第二章。尚未在真机测量帧率或峰值内存。
 
@@ -785,7 +787,7 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 ### 横排两端对齐与原文位置
 
-[单行测量](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/CjkJustification.kt#L173)在同一章内最多保留 32 项。自然行和拉伸后的行按最近使用顺序淘汰。临时测量零字距和采样字距时不占用缓存。最终行的键包括带样式文字、排版输入、对齐模式、可拉伸间隙和额外宽度。[回归用例](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/TextJustifyProductTest.kt#L244)覆盖重复段落、不同宽度和被注音锁定的间隙。宿主不能用 `TextLayoutResult` 的对象身份区分原文行，同一份布局可以对应多个 CFI。
+[单行测量](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/CjkJustification.kt#L173)在同一章内最多保留 32 项。自然行和拉伸后的行按最近使用顺序淘汰。临时测量零字距和采样字距时不占用缓存。最终行的键包括带样式文字、排版输入、对齐模式、可拉伸间隙和额外宽度。[回归用例](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/TextJustifyProductTest.kt#L244)覆盖重复段落、不同宽度和被注音锁定的间隙。宿主不能用 `TextLayoutResult` 的对象身份区分原文行，同一份布局可以对应多个 CFI。
 
 - 桌面独立宿主用旧包编译，分别加载 `f184836` 和隔离新包。八种正文组合使用 188、237、279 像素宽和 1、1.5、2、3 倍密度，另测上节脚注样书首章的四种密度。100 组共 784 页，原文偏移、首尾 CFI、行框、基线、字符框、点击定位与页面 ARGB 的 CRC32 逐页一致。两份记录的 SHA-256 均为 `75f573a7652cbbb3cbb6cdfdbccd39ddd71ec506fcb0044a58d96ee44a32915e`。此项检验新旧引擎的等价性。
 - Android API 34 与 iOS 27 模拟器各以 1、1.5、2、3、1 倍密度连续翻页并在宿主画布绘制。每轮 8 页，24 行重复文字复用同一布局，逐行点击得到 24 个不同的 CFI。Android 首次启动时测试应用重复写入样书，读取空 ZIP 失败，单次冷启动复测通过。Android 复测所用引擎 AAR 与最终隔离包逐字节相同。iOS 并发问题及适用范围见[文字缓存](#桌面端与移动端文字缓存)。
@@ -805,9 +807,9 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 ### 圆锥渐变与独立绘制
 
-[解析入口](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1192)按 [CSS Images 4 的圆锥渐变语法](https://drafts.csswg.org/css-images-4/#conic-gradient-syntax)处理起始角、中心和[角度色标](https://drafts.csswg.org/css-images-4/#typedef-angular-color-stop)。接受百分比、零、四种角度单位和双位置色标。非法声明不会覆盖已有标准背景。后续补充的过渡提示和指定插值空间见[渐变插值与浮动文字](#渐变插值与浮动文字)。多看填色沿用标准渐变语义，未与多看客户端对照。
+[解析入口](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1192)按 [CSS Images 4 的圆锥渐变语法](https://drafts.csswg.org/css-images-4/#conic-gradient-syntax)处理起始角、中心和[角度色标](https://drafts.csswg.org/css-images-4/#typedef-angular-color-stop)。接受百分比、零、四种角度单位和双位置色标。非法声明不会覆盖已有标准背景。后续补充的过渡提示和指定插值空间见[渐变插值与浮动文字](#渐变插值与浮动文字)。多看填色沿用标准渐变语义，未与多看客户端对照。
 
-[画刷](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L377)保留渐变区域，按一圈可见范围截取色带，跨越边界时补上插值颜色。重复渐变保留首色标的相位，零周期沿用 Chrome 实测的末色。重复展开超过 4,096 个色标时使用一周期的加权平均色。[绘制回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L133)覆盖偏心、逆序、负角度、整圈外色标、零周期和极短周期。
+[画刷](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderGradient.kt#L377)保留渐变区域，按一圈可见范围截取色带，跨越边界时补上插值颜色。重复渐变保留首色标的相位，零周期沿用 Chrome 实测的末色。重复展开超过 4,096 个色标时使用一周期的加权平均色。[绘制回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L133)覆盖偏心、逆序、负角度、整圈外色标、零周期和极短周期。
 
 [独立宿主回归](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L604)用同一渐变分别画背景、标准渐变字和多看文字。首次实现中，1 倍密度的像素 (51, 16) 正好落在 45° 接缝上，背景为红色，文字为蓝色。单纯重排色标在 1.5 倍密度仍有差异。现为斜向旋转预留 1/4096 度的舍入余量，优先取顺时针一侧。半径 2,048 像素处的位移小于 0.01 像素。宿主整页与分层绘制均通过 1、1.5、2、3 倍验证。
 
@@ -822,31 +824,31 @@ Android API 34 与 iOS 27 模拟器均使用解压包，在 1、1.5、2、3 倍�
 
 Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标、偏心重复渐变和相对字号边距。两端分别在 1、1.5、2、3 倍再切回 1 倍时整页与分层绘制相同。逐行对照多看与标准填色，最大通道差 1。未覆盖真机。
 
-[底层类型](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1520)保留单参数构造、解构、默认复制和替换色标。用旧包编译的 Kotlin 程序直接加载新包，以上调用及默认实例的散列和字符串对照通过。`CssConicGradient::class.isData` 从 `true` 变为 `false`，依赖数据类反射的宿主需要适配。JVM 字节码可见内部四参数构造和带模块后缀的角度、中心读取方法，不承诺其 Java 调用兼容性。两个推荐包的 JVM 公开描述符与六份 Kotlin 签名未变。
+[底层类型](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssValues.kt#L1520)保留单参数构造、解构、默认复制和替换色标。用旧包编译的 Kotlin 程序直接加载新包，以上调用及默认实例的散列和字符串对照通过。`CssConicGradient::class.isData` 从 `true` 变为 `false`，依赖数据类反射的宿主需要适配。JVM 字节码可见内部四参数构造和带模块后缀的角度、中心读取方法，不承诺其 Java 调用兼容性。两个推荐包的 JVM 公开描述符与六份 Kotlin 签名未变。
 
 隔离包 SHA-256 为 `5d8d628a0d2c6df6fd983c48fc4290d60dca2590e05790c35bfca0ee7a7c6edf`。主仓桌面通过 2,476 项，缺冻结表格及脚注样书跳过 4 项。iOS 原生通过 3 项。解压后的纯引擎和带组件宿主分别通过 94 项和 102 项，旧开发包预编译的 101 项宿主测试可直接加载新包。两个示例均通过四目标编译。两份 Android AAR 未检出不兼容调用。首版归档与校验文件保持原样。
 
 ### 多看出血与跨版本位置恢复
 
-[贴边判定](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageBleed.kt#L32)限制普通图文的扩展范围。[图片排版](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L438)仅为请求横向出血的图片判定可用宽度，宽度变化时复用已解析的路径、位图和固有尺寸。全向整纸扩展和满宽图的限宽规则见[兼容性说明](多看扩展兼容性.md)。
+[贴边判定](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageBleed.kt#L32)限制普通图文的扩展范围。[图片排版](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L438)仅为请求横向出血的图片判定可用宽度，宽度变化时复用已解析的路径、位图和固有尺寸。全向整纸扩展和满宽图的限宽规则见[兼容性说明](多看扩展兼容性.md)。
 
 [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L280)在 160 × 140 正文和四周留白的纸面上依次绘制三张 64 × 32 图片。第一张未同时贴近两侧，左边保留在 0。第二张右对齐至纸面 168，第三张下沿与后文起点同为 96。Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度验证图片框、宿主替换绘制、边缘像素和 CFI 命中。iOS 首次跑完整套宿主检查时在贴边检查通过后超时，同一程序单独重跑通过。未验证真机和多看客户端。
 
-[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)从 v40 升至 v41。[恢复逻辑](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1570)仅在提示页包含目标 CFI 时使用页号。仓外桌面宿主用 `cceb3b2` 的隔离包保存连续 32 张宽度为 82% 的图片中最后一张的位置。同一内容版本下，保留旧分页索引和空缓存两次均由第 32 页恢复到第 16 页第二张图，CFI 不变。另测连续滚动，旧切片偏移 17.5 在新布局下重算为 65.6 个 CSS 像素，仍指向同一原文。
+[布局指纹](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)从 v40 升至 v41。[恢复逻辑](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1570)仅在提示页包含目标 CFI 时使用页号。仓外桌面宿主用 `cceb3b2` 的隔离包保存连续 32 张宽度为 82% 的图片中最后一张的位置。同一内容版本下，保留旧分页索引和空缓存两次均由第 32 页恢复到第 16 页第二张图，CFI 不变。另测连续滚动，旧切片偏移 17.5 在新布局下重算为 65.6 个 CSS 像素，仍指向同一原文。
 
 隔离包 SHA-256 为 `f948c77e157dc048e0f738bc47d300832f5104a2541ec5632570a6649e43cb21`。主仓桌面通过 2,481 项，缺表格和脚注样书跳过 4 项，iOS 原生通过 3 项。独立引擎与带组件宿主分别通过 95 和 103 项，上一开发包预编译的 102 项测试直接加载新包通过。六份 Kotlin 签名和两个推荐包的 JVM 公开描述符未变。两套示例均通过四目标编译，两份 Android AAR 未检出不兼容调用。首版归档校验通过，本次未发布新版本。
 
 ### CSS 颜色转换、绘制与边框分页
 
-[颜色解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L31)按 CSS Color 4 的 [Lab 和 Oklab](https://www.w3.org/TR/css-color-4/#lab-colors)、[预定义空间](https://www.w3.org/TR/css-color-4/#predefined)及[转换矩阵](https://www.w3.org/TR/css-color-4/#color-conversion-code)实现。D50 空间先做色适应，转到线性 sRGB 后才裁剪通道。`rec2020` 跟随 Chrome 159 的分段传递曲线，与规范的 2.4 次幂曲线不同。接口仍输出八位 sRGB。后续的渐变插值会保留超域色标的线性光分量，最终仍输出 sRGB。
+[颜色解析](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L31)按 CSS Color 4 的 [Lab 和 Oklab](https://www.w3.org/TR/css-color-4/#lab-colors)、[预定义空间](https://www.w3.org/TR/css-color-4/#predefined)及[转换矩阵](https://www.w3.org/TR/css-color-4/#color-conversion-code)实现。D50 空间先做色适应，转到线性 sRGB 后才裁剪通道。`rec2020` 跟随 Chrome 159 的分段传递曲线，与规范的 2.4 次幂曲线不同。接口仍输出八位 sRGB。后续的渐变插值会保留超域色标的线性光分量，最终仍输出 sRGB。
 
 - [声明测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssColorTest.kt#L92)覆盖百分比、角度、负彩度、缺失通道、透明度和非法数值。[多看填色](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/CssAliasParityTest.kt#L88)覆盖变量、首色及无效声明回退。
 - Chrome 159.0.8154.108 使用 sRGB 画布，对照解压后的桌面包。用 `CSS.supports` 和 `getImageData` 检查 6,696 组输入，双方均拒绝 828 组。有效输入中 5,749 组完全一致，119 组最大通道差为 1。样本包括 12 种新写法各 250 组随机值、常用颜色及分隔符组合。浏览器对照使用不透明色，半透明通道另由单元测试验证。
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L696)验证 32 像素高的渐变盒、四周 4 像素的 Lab 边框和下一行多看填色。将私有填色改为等价的标准 `color` 后，在 Chrome 的 1、2、3 倍密度截图中，正文同样从 40 CSS 像素开始。边框、右侧色带和字内取色一致，左侧红通道为 190，引擎为 191。
-- [边框简写](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBorderDeclarations.kt#L153)此前可能因颜色无法识别而整体失效。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)升至 v42。给连续 32 张图片的容器加上 8 像素 Lab 边框，以 `8677b56` 开发包保存第 11 页首图。保留旧索引和空缓存两次均恢复到第 16 页同一张图。另测连续滚动，旧偏移 17.5 重算为 61 CSS 像素，原文 CFI 不变。
-- Android API 34、iOS 27 模拟器用 1、1.5、2、3、1 倍密度检查边框、渐变、文字带与原文命中。Android 将样例中的现代颜色全部替换为等值十六进制颜色后，三种画法的对应位图均逐像素一致。直接比较[不透明整纸](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L500)与[文字带](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L143)，字形覆盖范围相同，`SrcAtop` 与 `SrcOver` 导致的最大通道差为 1。宿主先铺白底、透明纸色绘制整页时，文字区域逐像素一致。未覆盖真机和多看客户端。
+- [边框简写](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBorderDeclarations.kt#L153)此前可能因颜色无法识别而整体失效。[布局指纹](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)升至 v42。给连续 32 张图片的容器加上 8 像素 Lab 边框，以 `8677b56` 开发包保存第 11 页首图。保留旧索引和空缓存两次均恢复到第 16 页同一张图。另测连续滚动，旧偏移 17.5 重算为 61 CSS 像素，原文 CFI 不变。
+- Android API 34、iOS 27 模拟器用 1、1.5、2、3、1 倍密度检查边框、渐变、文字带与原文命中。Android 将样例中的现代颜色全部替换为等值十六进制颜色后，三种画法的对应位图均逐像素一致。直接比较[不透明整纸](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L500)与[文字带](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubPageData.kt#L143)，字形覆盖范围相同，`SrcAtop` 与 `SrcOver` 导致的最大通道差为 1。宿主先铺白底、透明纸色绘制整页时，文字区域逐像素一致。未覆盖真机和多看客户端。
 
-[通道读取](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L99)避免重复拆分和复制列表，常用短整数直接读取。桌面 JDK 17 对照上一开发包和隔离包，各用三个进程，每种输入预热 20 批，测量 31 批，每批 5,000 次，取各进程中位数的中位数。下表只测单个颜色解析，不代表整书提速。
+[通道读取](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssColor.kt#L99)避免重复拆分和复制列表，常用短整数直接读取。桌面 JDK 17 对照上一开发包和隔离包，各用三个进程，每种输入预热 20 批，测量 31 批，每批 5,000 次，取各进程中位数的中位数。下表只测单个颜色解析，不代表整书提速。
 
 | 输入 | 旧版 → 新版，每次纳秒 | 旧版 → 新版，每次分配字节 |
 | --- | ---: | ---: |
@@ -862,13 +864,13 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 
 ### 渐变插值与浮动文字
 
-[声明解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1054)和[取样](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/GradientInterpolation.kt#L81)参照 [CSS Images 4](https://www.w3.org/TR/css-images-4/#coloring-gradient-line) 与 [CSS Images 3](https://www.w3.org/TR/css-images-3/#coloring-gradient-line)。非居中过渡提示按 [Chromium 的九点近似](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/css/css_gradient_value.cc#L271-L396)处理。透明度参与预乘，部分超出 sRGB 的色标在线性光空间保留扩展分量。支持范围和剩余限制见[使用指南](API使用指南.md#渐变颜色与过渡提示)。
+[声明解析](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1054)和[取样](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/GradientInterpolation.kt#L81)参照 [CSS Images 4](https://www.w3.org/TR/css-images-4/#coloring-gradient-line) 与 [CSS Images 3](https://www.w3.org/TR/css-images-3/#coloring-gradient-line)。非居中过渡提示按 [Chromium 的九点近似](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/css/css_gradient_value.cc#L271-L396)处理。透明度参与预乘，部分超出 sRGB 的色标在线性光空间保留扩展分量。支持范围和剩余限制见[使用指南](API使用指南.md#渐变颜色与过渡提示)。
 
 - [声明回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L229)覆盖等价声明、复制和非法前缀。底层 `stops` 只列出作者色标，两个列表相等不表示画面相同。渐变对象的相等性和哈希同时考虑空间、过渡提示与超域颜色。用同长度的普通列表调用 `copy` 会保留提示和未改色位置的扩展分量，改变长度时仅保留插值空间。推荐宿主复用页面绘制对象。
 - [像素回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L255)覆盖三种渐变、透明度、超域色标和提示。仓外以 Chrome 159.0.8154.108 的 sRGB 截图对照隔离包，共 64 组背景，每组 176 × 40 CSS 像素，密度为 1、2、3。逐像素取 RGB 三通道最大绝对差，6,307,840 个像素中，差值超过 2 的数量从 `cdb74c1` 的 5,635,407 降至 100，峰值从 255 降至 3。剩余 100 个均来自 `in a98-rgb` 的红蓝渐变。此结果只覆盖所测样本。
 - 普通 sRGB 且无提示和超域分量时沿用原画刷。其他渐变按需细分，深度最多 12，累计色标达到 4,096 后停止补点，后续作者色标仍保留。上述 64 组里 57 组需要取样，展开后中位数 27 个，最多 75 个。57 组同宽重取均复用列表，48 组从 176 改到 264 仍复用。桌面 JDK 17 对 Oklab、25% 提示、Display P3 超域色标、带 5px 起点的 Oklab 分别预热并读取 10 万次，线程计数器测得同宽缓存命中各分配 0 字节。测量仅含取样入口，不含首次展开、画刷和整页绘制。
-- [浮动文字](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L1154)允许只含渐变的行内背景继续参与绕排。引入显式空间后，原先被忽略的背景会触发块流回退，176 × 100 的样例首屏原文末偏移从 88 降到 78，修复后回到 88。[左右浮动测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L742)核对同排基线、避让范围、两端颜色和原文命中。
-- 既有渐变也会改变绕排，[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)升至 v43。仓外以 32 组左浮动渐变标题和正文验证，上一开发包保存的末页 CFI 从页下标 18 恢复至 17，复用旧缓存和空缓存的结果一致。连续滚动保留原 CFI，偏移从 17.5 重新计算为 120。
+- [浮动文字](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L1154)允许只含渐变的行内背景继续参与绕排。引入显式空间后，原先被忽略的背景会触发块流回退，176 × 100 的样例首屏原文末偏移从 88 降到 78，修复后回到 88。[左右浮动测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L742)核对同排基线、避让范围、两端颜色和原文命中。
+- 既有渐变也会改变绕排，[布局指纹](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)升至 v43。仓外以 32 组左浮动渐变标题和正文验证，上一开发包保存的末页 CFI 从页下标 18 恢复至 17，复用旧缓存和空缓存的结果一致。连续滚动保留原 CFI，偏移从 17.5 重新计算为 120。
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L615)比较整页和单独文字带。仓外 Android API 34 与 iOS 27 模拟器按 1、1.5、2、3、1 倍依次重排，分别核对 Oklab 线性渐变、线性光径向渐变和带角度提示的圆锥渐变。两端各 15 组，整页与分层输出一致，标准裁字与多看文字逐像素一致。与相同背景的字内样本比较，Android 共 43,387 点，通道最大差 1，iOS 共 41,850 点，最大差 0。Chrome 不执行多看私有属性，未对照多看客户端或真机。
 - iOS 首次运行仓外组合测试时，两端对齐段落的首字中心 `cfiAt` 返回空值，发生在渐变检查之前。当时并行执行构建，测试设有 30 秒总时限，日志不足以确认原因。同一可执行文件随后两次完整通过。发布前应在独占设备复测，区分会话失效与实际命中失败。
 
@@ -876,9 +878,9 @@ Android API 34 和 iOS 27 模拟器使用解压后的引擎，验证越界色标
 
 ### 重复读取排版结果与滚动窗口
 
-自建界面反复读取 [currentPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L58) 和 [slices](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubScrolling.kt#L22) 时，先前会重新创建视图以及整个滚动窗口内的所有切片。现在[章节交付结果](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L46)只记录最近一次访问的分页视图和当前滚动窗口。窗口创建时固定片段引用，按访问的下标创建切片。导航时释放窗口，替换章节时同时释放两类缓存。已访问的切片及其延迟读取的行、图片等数据会留到窗口替换，宿主长期持有旧列表会延长这些对象的生命期。
+自建界面反复读取 [currentPage](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt#L58) 和 [slices](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubScrolling.kt#L22) 时，先前会重新创建视图以及整个滚动窗口内的所有切片。现在[章节交付结果](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderChapterCache.kt#L46)只记录最近一次访问的分页视图和当前滚动窗口。窗口创建时固定片段引用，按访问的下标创建切片。导航时释放窗口，替换章节时同时释放两类缓存。已访问的切片及其延迟读取的行、图片等数据会留到窗口替换，宿主长期持有旧列表会延长这些对象的生命期。
 
-[位置暂存](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L844)合并了会话状态、导航代次、章节范围和片段查找，保留实际片段身份校验，避免已裁剪的旧末页覆盖新位置。[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/ReadingFeaturesTest.kt#L191)验证重取视图、导航前后首次访问旧列表、回位确认、切换模式与重排。对象复用属于实现细节。宿主仍以页面交付和自身绘制状态为准，见[连续滚动界面](API使用指南.md#自建连续滚动界面)。
+[位置暂存](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L844)合并了会话状态、导航代次、章节范围和片段查找，保留实际片段身份校验，避免已裁剪的旧末页覆盖新位置。[独立宿主测试](../integration/consumer/src/desktopTest/kotlin/ReadingFeaturesTest.kt#L191)验证重取视图、导航前后首次访问旧列表、回位确认、切换模式与重排。对象复用属于实现细节。宿主仍以页面交付和自身绘制状态为准，见[连续滚动界面](API使用指南.md#自建连续滚动界面)。
 
 桌面 JDK 17 使用相同的仓外宿主对照 `d70ff05` 与本轮隔离包。首章每段强制换页，另有一页邻章，正文 320 × 320 CSS 像素。各启动三个 JVM，每进程取 31 轮的中位数，再取三进程中位数。首次读取通过切换模式重建窗口，计时仅包含获取列表和中间切片首行，预热 2,000 次。其他读取预热 12 轮，每轮 160 或 500 次。字节为调用线程分配量，不代表常驻内存或整帧开销。
 
@@ -914,7 +916,7 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 
 按 [CSS Backgrounds 3 §6.1](https://www.w3.org/TR/css-backgrounds-3/#box-shadow) 绘制外阴影、盒背景和内阴影。同类阴影从后往前画，第一层在最上方。小圆角按规范的三次曲线扩张，内阴影按边框内沿裁剪。不透明背景下外阴影的裁剪边界向内避开一个设备像素，减少重复抗锯齿造成的白缝，参考 [Chromium 的边界裁剪](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/paint/box_painter_base.cc#L166-L197)。跨页拆开的片段沿用原有绘制限制。
 
-[文字阴影](https://www.w3.org/TR/css-text-decor-3/#propdef-text-shadow)默认继承。Chrome 159 中，父级字号为 10px、子级字号为 20px 时，继承的 `1em` 偏移仍为 10px。父级红色、子级蓝色时，省略颜色和写 `currentColor` 的两层均变蓝，显式的红色不变。[级联测试](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/TextShadowCssTest.kt#L74)还验证盒阴影显式继承和两种多看别名。多看写法属于引擎兼容处理，未与多看客户端对照。
+[文字阴影](https://www.w3.org/TR/css-text-decor-3/#propdef-text-shadow)默认继承。Chrome 159 中，父级字号为 10px、子级字号为 20px 时，继承的 `1em` 偏移仍为 10px。父级红色、子级蓝色时，省略颜色和写 `currentColor` 的两层均变蓝，显式的红色不变。[级联测试](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo/css/TextShadowCssTest.kt#L74)还验证盒阴影显式继承和两种多看别名。多看写法属于引擎兼容处理，未与多看客户端对照。
 
 桌面使用 Chrome 159.0.8154.108，强制 sRGB，按 1、2、3 倍密度比较每组 176 × 40 CSS 像素的完整背景。表中统计任一 RGB 通道差值超过 2 的像素。旧版为 `9979623`。
 
@@ -964,7 +966,7 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 
 以下记录对应 `c7d9df1` 之后的开发快照。核对已归档的候选包时请使用随包测试或 `c7d9df1` 的源码验收工程，最新源码增加了旧包未实现的绘制断言。
 
-[声明解析](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1054)依照 [CSS Images 4](https://www.w3.org/TR/css-images-4/#coloring-gradient-line) 处理插值方法。[色相方向](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/GradientHue.kt#L47)依照 [CSS Color 4](https://www.w3.org/TR/css-color-4/#hue-interpolation) 选择，保留半圈的方向和同色长弧。路径、色彩空间均参与渐变相等性与复制，见[级联测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L254)。仅在极坐标插值时额外检查区间两侧，防止中点恰落在直线上而漏掉色域边界的转折。过渡提示按 [Chromium 的色标展开方式](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/css/css_gradient_value.cc)处理，每个子区间重新选弧。见[像素测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L280)。
+[声明解析](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L1054)依照 [CSS Images 4](https://www.w3.org/TR/css-images-4/#coloring-gradient-line) 处理插值方法。[色相方向](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/GradientHue.kt#L47)依照 [CSS Color 4](https://www.w3.org/TR/css-color-4/#hue-interpolation) 选择，保留半圈的方向和同色长弧。路径、色彩空间均参与渐变相等性与复制，见[级联测试](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/GradientCssTest.kt#L254)。仅在极坐标插值时额外检查区间两侧，防止中点恰落在直线上而漏掉色域边界的转折。过渡提示按 [Chromium 的色标展开方式](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/css/css_gradient_value.cc)处理，每个子区间重新选弧。见[像素测试](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/GradientPaintTest.kt#L280)。
 
 仓外用 Chrome 159.0.8154.108 的 sRGB 截图和独立桌面宿主逐像素比较。每种背景 176 × 40 CSS 像素，分别用 1、2、3 倍密度绘制。差值取八位 RGB 三通道绝对差的最大值。
 
@@ -978,23 +980,23 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 - 灰阶端点先按 [Blink 的规则](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/graphics/gradient.cc)借用相邻色相，再估算转换至 [Skia](https://github.com/google/skia/blob/main/src/shaders/gradients/SkGradientBaseShader.cpp) 时的白点误差。计算使用 [sRGB 固定点矩阵](https://github.com/google/skia/blob/main/include/core/SkColorSpace.h)的行和、[Chromium D50](https://github.com/chromium/chromium/blob/main/ui/gfx/color_conversions.cc) 与 CSS D50 的白点。LCH 单位白的残余色度约 0.018804，换算到 CSS 白点时两个轴修正约为 −0.016537 和 0.000372。OKLCH 单位白的两个轴约为 0.000045495 和 0.000020078。接近零的色度对舍入敏感，白到红的 OKLCH 在 3 倍密度下仍有最大 29 的通道差。显式缺失通道与超出 sRGB 的端点也不能保证和浏览器一致。
 - 原有 64 组非极坐标插值的三种密度差异统计逐项不变。红蓝两端点分别按四种空间的短弧、长弧取样，生成 5 至 72 个色标。相对长度从 176 切至 264 复用同一列表。JDK 17 预热 15 万次后，线程分配计数器记录每组连续命中缓存 10 万次均分配 0 字节。仅测色标列表读取，不含首次取样或实际绘制。
 - [独立宿主测试](../integration/consumer/src/desktopTest/kotlin/HostRenderingTest.kt#L732)核对标准裁字和多看填色。Android API 34 和 iOS 模拟器按 1、1.5、2、3、1 倍密度重排，四种空间各验证五次。两端整页与分层输出一致，标准裁字与多看文字逐像素相同。字内与对应背景的比较在 Android 取 62,460 点，最大通道差 1，iOS 取 55,800 点，最大差 0。未与多看原客户端或真机对照。
-- 32 组左浮动文字使用 PNG 回退和带 `currentColor` 的 HSL 长弧渐变。开发快照从候选版的页下标 18 恢复到 17，原文 CFI 相同，有旧缓存和空缓存的结果一致。滚动按同一 CFI 恢复，偏移从 17.5 重新计算为 120。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)更新至 v45。
+- 32 组左浮动文字使用 PNG 回退和带 `currentColor` 的 HSL 长弧渐变。开发快照从候选版的页下标 18 恢复到 17，原文 CFI 相同，有旧缓存和空缓存的结果一致。滚动按同一 CFI 恢复，偏移从 17.5 重新计算为 120。[布局指纹](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)更新至 v45。
 - 公开签名检查通过。便携桌面回归通过 2,499 项，表格和脚注样书缺失跳过 4 项。iOS 原生通过 3 项。离线隔离快照的独立宿主分别通过 102 和 110 项。未改动两个归档版本。
 
 ## 多看全屏交互图
 
-- 开发快照识别 [多看全屏交互标记](多看扩展兼容性.md)。[整页判断](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FullPageImageDecision.kt#L67)对流式交互图仅接管可见单图，[保留图集](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/FullPageImageDecisionTest.kt#L383)和正文。布局指纹为 v46。公开签名检查通过，首版和候选版归档的 SHA-256 均未变化。
-- 宿主继续使用 [`mediaAt` 和 `readResource`](API使用指南.md#切换多看图集与读取媒体)。[资源查询](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt#L58)按当前页的书内键精确匹配，旋转、放大和翻页效果由宿主实现。候选归档跑 [5 项新用例](../integration/consumer/src/desktopTest/kotlin/MediaTest.kt#L134)时有 4 项未通过。隔离快照全部通过，包含变体选择、左右裁切、适窗留白、穿透、正文回退、带井号的资源名和跨章预览取消。
+- 开发快照识别 [多看全屏交互标记](多看扩展兼容性.md)。[整页判断](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FullPageImageDecision.kt#L67)对流式交互图仅接管可见单图，[保留图集](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/FullPageImageDecisionTest.kt#L383)和正文。布局指纹为 v46。公开签名检查通过，首版和候选版归档的 SHA-256 均未变化。
+- 宿主继续使用 [`mediaAt` 和 `readResource`](API使用指南.md#切换多看图集与读取媒体)。[资源查询](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubMedia.kt#L58)按当前页的书内键精确匹配，旋转、放大和翻页效果由宿主实现。候选归档跑 [5 项新用例](../integration/consumer/src/desktopTest/kotlin/MediaTest.kt#L134)时有 4 项未通过。隔离快照全部通过，包含变体选择、左右裁切、适窗留白、穿透、正文回退、带井号的资源名和跨章预览取消。
 - Android API 34 与 iOS 模拟器在独立纯引擎宿主内依次排版 360×240、240×360、360×240。每页在自建画布采样九点，依次为原图红色、变体蓝色、原图红色。核对每次重排后的资源读取、旧页失效、原文 CFI 及滚动切片点击。未验证多看原客户端和真机，`duokan-page-fullscreen-vertflow` 仍只保留标记。
 - 固定版单图只扫描可见内容，整页图片沿用已解析的来源和位图缓存，跳过正文尺寸计算。以 `482fc88` 快照为基线，用 JDK 17 在既有固定页测试的 `body > img` 树上单独调用 `decideFullPageImage`。两版各启动三个 JVM，每次预热 25 万次，再测七组各 25 万次。各进程单次耗时中位数由 53、53、56 纳秒降至 33、34、34 纳秒，线程分配量由每次 376 字节降至 216 字节。此项不含开书、解码、完整分页或绘制。
 - 便携桌面通过 2,500 项，缺样书跳过 4 项。iOS 原生通过 3 项。独立宿主纯引擎通过 107 项，含组件通过 115 项。Android 两个 AAR 共检查 1,376 个类，未发现低版本不兼容调用。
 
 ## 选择器列表和同类序号
 
-- [选择器列表](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L146)按 [Selectors 4 的宽容解析](https://www.w3.org/TR/selectors-4/#forgiving-selector)处理 `:is()` 和 `:where()`。无效项全部移除后仍是合法的空匹配，特异性为零。[首字回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssFirstLetterSelectorTest.kt#L54)区分了 `:not(p::first-letter)` 和 `:is(p::first-letter)`。按 [关系选择器规则](https://www.w3.org/TR/selectors-4/#relational)禁止嵌套 `:has()`，包括通过 `:not()` 和 `:nth-child(… of …)` 间接嵌套。宽容列表只移除无效分支。
+- [选择器列表](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L146)按 [Selectors 4 的宽容解析](https://www.w3.org/TR/selectors-4/#forgiving-selector)处理 `:is()` 和 `:where()`。无效项全部移除后仍是合法的空匹配，特异性为零。[首字回归](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssFirstLetterSelectorTest.kt#L54)区分了 `:not(p::first-letter)` 和 `:is(p::first-letter)`。按 [关系选择器规则](https://www.w3.org/TR/selectors-4/#relational)禁止嵌套 `:has()`，包括通过 `:not()` 和 `:nth-child(… of …)` 间接嵌套。宽容列表只移除无效分支。
 - 以 Chrome 159 的 `querySelectorAll` 为准，40 组规则比较语法有效性和有 ID 元素的匹配顺序。与 `9e4bf42` 相比，差异从 22 组降至 0 组。另以 4 种标签或类条件、19 种同类序号、6 种附加条件和 10 种组合方式生成 4,560 组选择器，匹配结果全部一致。见[列表和嵌套回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/SelectorParityTest.kt#L94)。
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L628)绘制 8 个 120 × 24 色块。Chrome 截图和桌面宿主各核对 23,040 个像素。Android API 34 和 iOS 模拟器在同一会话内按 1、2、3、1 倍重排并在自建画布绘制，每端核对 345,600 个像素。各色块均与浏览器计算颜色一致。仅验证这组纯色矩形，未验证真机。
-- [同类序号](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L80)在首次需要时按父节点扫描一次，正序、逆序和总数共享结果。忽略文本节点，取消时丢弃未完成的索引。索引只在本次样式准备期间有效。未用到同类序号规则或没有元素兄弟时无需分配该索引。
+- [同类序号](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L80)在首次需要时按父节点扫描一次，正序、逆序和总数共享结果。忽略文本节点，取消时丢弃未完成的索引。索引只在本次样式准备期间有效。未用到同类序号规则或没有元素兄弟时无需分配该索引。
 
 桌面 JDK 17 对同一份已解析的作者规则准备样式树。每五个元素含一个标题和四个段落，按正逆序、首末和唯一同类五种条件设置颜色。新旧各三个进程交替运行，每组预热 9 次，测量 15 次取中位数，再取三个进程的中位数。每组逐元素颜色校验值均相同。分配量按调用线程统计，不包含开书、分页和绘制。
 
@@ -1013,7 +1015,7 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 
 ## 独立宿主的日夜排版与脚注
 
-开发快照的 [`layoutForColorScheme`](API使用指南.md#按书内日夜样式排版) 让自绘宿主按 [Media Queries 5 的颜色偏好](https://www.w3.org/TR/mediaqueries-5/#prefers-color-scheme) 选择书内样式。此轮只覆盖媒体条件，元素级方案见[后续验证](#元素配色方案)。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)已区分日夜，沿用 v47。
+开发快照的 [`layoutForColorScheme`](API使用指南.md#按书内日夜样式排版) 让自绘宿主按 [Media Queries 5 的颜色偏好](https://www.w3.org/TR/mediaqueries-5/#prefers-color-scheme) 选择书内样式。此轮只覆盖媒体条件，元素级方案见[后续验证](#元素配色方案)。[布局指纹](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)已区分日夜，沿用 v47。
 
 - Chrome 159 在浅色和深色下计算得到背景色 `#36c` 和 `#fc0`，第二段的 `break-before` 分别为 `auto` 和 `page`。[独立宿主](../integration/consumer/src/desktopTest/kotlin/ReadingApiTest.kt#L130)使用相同规则，浅色两段同页，深色第二段移到预览页。回弹保留原文 CFI，提交后切回浅色仍定位第二段。浏览器只比对计算样式。
 - [直接脚注](../integration/consumer/src/desktopTest/kotlin/ReadingApiTest.kt#L104)原先漏用媒体条件，浅色只显示“灯塔”。现在生成内容按偏好显示“日间 灯塔”或“夜间 灯塔”，生成失败时回退文字也按当前规则转换。[导入规则计数](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ApplicationFontSessionTest.kt#L118)覆盖浅、深、浅三次排版及六次点击，同一份导入表总共读取两次。[滚动模式的多看跨章脚注](../integration/consumer/src/desktopTest/kotlin/ReadingApiTest.kt#L169)按目标章规则依次显示 `Light`、`LIGHT`、`Light`。
@@ -1026,13 +1028,13 @@ Android API 34 和 iOS 27 模拟器按 1、1.5、2、3、1 倍密度依次验证
 
 - [样式回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/css/ReadingMediaParityTest.kt#L173)覆盖继承、重置、变量、两侧类型校验、相对长度、嵌套颜色和图片地址。Chrome 159 在深色偏好下，默认方案及 `only light` 取浅色，`light dark` 与 `dark light` 均取深色。无效的未选分支仍使整条字面声明失效。
 - [独立宿主](../integration/consumer/src/desktopTest/kotlin/PageDataTest.kt#L658)原先将浅色背景画成透明。新快照检查背景、边框、多看渐变字及字形命中。多看私有声明按引擎扩展验证，未在多看客户端核对。
-- 32 组浮动文字先声明 PNG 背景，再声明 `light-dark(linear-gradient(red,blue),url(cover.png))`。旧版使用 PNG，浅色新版使用渐变，绕排因此改变。[布局指纹](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)由 v47 升到 v48。旧页下标 18 恢复为 17，旧缓存和空缓存的正文、首尾及目标 CFI 一致。滚动切片下标 1 恢复为 0，偏移从 17.5 重算为 120，原文 CFI 一致。
+- 32 组浮动文字先声明 PNG 背景，再声明 `light-dark(linear-gradient(red,blue),url(cover.png))`。旧版使用 PNG，浅色新版使用渐变，绕排因此改变。[布局指纹](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1711)由 v47 升到 v48。旧页下标 18 恢复为 17，旧缓存和空缓存的正文、首尾及目标 CFI 一致。滚动切片下标 1 恢复为 0，偏移从 17.5 重算为 120，原文 CFI 一致。
 - Chrome 159 与 Android API 34、iOS 27 模拟器均绘制两块 120 × 24 CSS 像素的矩形，包含 2 像素边框。上块跟随宿主，下块固定浅色。浏览器在 1、2、3 倍下各取浅色和深色截图，逐像素核对。移动端按浅、深、浅切换，每端 241,920 个像素与相应浏览器结果一致，多看渐变字命中预期色，分页回弹及滚动脚注通过。未验证真机。
 - 六份公开签名未变。旧候选版已编译宿主加载快照通过 109 项。新桌面宿主纯引擎通过 112 项，含组件通过 120 项。便携桌面通过 2,507 项，缺样书跳过 4 项，iOS 原生通过 3 项。两份 AAR 共检查 1,383 个类，未发现已知低版本不兼容调用。首版和候选包校验通过。
 
 ## 变量继承和引用环
 
-子元素复用父级已计算的变量。仅有一个局部引用时直接查询继承值，同名自引用会失效。多个本地变量按[实际引用顺序](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssVariables.kt#L34)求值，完成后复用结果。遇到环时移除环内定义，环外可以使用回退。普通声明读取已计算值。无局部定义时复用整张父表，有局部定义时仍需复制父表。[回归用例](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssVariablesTest.kt#L181)覆盖父子隔离、前向引用、自引用、循环、缺失值和长字符串。
+子元素复用父级已计算的变量。仅有一个局部引用时直接查询继承值，同名自引用会失效。多个本地变量按[实际引用顺序](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssVariables.kt#L34)求值，完成后复用结果。遇到环时移除环内定义，环外可以使用回退。普通声明读取已计算值。无局部定义时复用整张父表，有局部定义时仍需复制父表。[回归用例](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssVariablesTest.kt#L181)覆盖父子隔离、前向引用、自引用、循环、缺失值和长字符串。
 
 - 对照 Chrome 159 的 `getComputedStyle`。三个变量 `--a`、`--b`、`--c` 各自取以下九个值之一，逐组比较三个结果。共 729 组，`e62e08f` 有 517 组不同，开发快照差异为零。
   - `red`、`var(--a)`、`var(--b)`、`var(--c)`
@@ -1064,7 +1066,7 @@ Android API 34、iOS 27 模拟器在上一节日夜色块的基础上，为宽�
 
 ## 样式缓存的查询成本
 
-[缓存键](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderContentCache.kt#L35)原先按引用比较章节和作者规则，却按内容计算哈希。当前用章节下标、视口宽高和日夜偏好计算哈希，命中前仍核对章节及作者规则实例、宽高、日夜、字号、行高与阅读样式。相同哈希下的不同配置可以共存，不改变容量、淘汰或持久化格式。
+[缓存键](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderContentCache.kt#L35)原先按引用比较章节和作者规则，却按内容计算哈希。当前用章节下标、视口宽高和日夜偏好计算哈希，命中前仍核对章节及作者规则实例、宽高、日夜、字号、行高与阅读样式。相同哈希下的不同配置可以共存，不改变容量、淘汰或持久化格式。
 
 [缓存回归](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderPhaseThreeCacheTest.kt#L48)在包含 512 段文字的容器上记录读取次数。同一结果命中一次，再依次更换为内容相同的章节副本、作者规则副本、深色偏好。三次均未命中。四次查询合计读取容器子节点的次数从 2,560 降至 0。
 

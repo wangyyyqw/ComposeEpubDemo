@@ -33,7 +33,7 @@ class GalleryTest {
     @Test
     fun 切帧保持原页并同步绘制高亮与链接() = withFixture(firstBody = body) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 val gallery = page.data.galleries.single()
                 assertEquals(listOf("第一帧", "第二帧"), gallery.frames.map { it.sourceText.trim() })
@@ -69,7 +69,7 @@ class GalleryTest {
         firstBody = """<div style="width:180px;transform:translateX(100px)">$body</div>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val view = book.layout(320, 360).withGalleryFrame(0, 1)
                 val start = view.sourceText.indexOf("第二帧")
                 val rect = view.boundsForRange(start, start + 1).single()
@@ -86,7 +86,7 @@ class GalleryTest {
     @Test
     fun 滚动切片切帧后仍受原导航版本约束() = withFixture(firstBody = body) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 book.layout(320, 360)
                 book.scrolling.enabled = true
                 val slice = book.scrolling.slices.first { it.chapterIndex == 0 }
@@ -108,7 +108,7 @@ class GalleryTest {
         firstBody = """<style>.duokan-image-gallery{pointer-events:none}a{pointer-events:auto}</style>$body""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 val index = page.sourceText.indexOf("第一帧")
                 val point = page.boundsForRange(index, index + 1).single().center
@@ -134,7 +134,7 @@ class GalleryTest {
             <p class="duokan-image-maintitle">山海</p></div></div>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 val view = page.withGalleryFrame(0, 1)
                 assertFailsWith<IllegalArgumentException> { view.data.galleryPages(1) }
@@ -170,7 +170,7 @@ class GalleryTest {
             <p>上文</p><p style="break-before:page">下文</p></div></div></div>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 val parts = page.data.galleryPages(0)
                 assertEquals(listOf("上文", "下文"), parts.map { it.data.sourceText.trim() })
@@ -220,7 +220,7 @@ class GalleryTest {
         firstBody = "<p>封面</p>", secondBody = body,
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 var inspected = false
                 assertFalse(book.turnPageWithPreview(true) { target ->

@@ -155,7 +155,7 @@ compose.desktop {
 // 历史白盒回归跨越两个库。仅测试编译可访问内部实现，应用和库均按公开接口编译。
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     if (name == "compileTestKotlinDesktop" || name.endsWith("UnitTestKotlinAndroid")) {
-        val modules = listOf("epub-engine", "epub-compose").map { rootProject.file("$it/build") }
+        val modules = listOf("epubflux-engine", "epub-compose").map { rootProject.file("$it/build") }
         friendPaths.from(libraries.filter { file -> modules.any { file.startsWith(it) } })
     }
 }

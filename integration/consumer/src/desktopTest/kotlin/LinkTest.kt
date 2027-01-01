@@ -5,7 +5,7 @@ import dev.composeepub.engine.EpubLinks
 import dev.composeepub.engine.EpubPage
 import dev.composeepub.engine.EpubScrollPage
 import dev.composeepub.engine.EpubSession
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -48,7 +48,7 @@ private fun <T> withLinkBook(read: suspend (EpubSession) -> T): T {
     return withFixture(cover, chapter, notes) { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).withBook(file) { session ->
+                desktopEpubFlux(cache).withBook(file) { session ->
                     session.layout(360, 480)
                     read(session)
                 }

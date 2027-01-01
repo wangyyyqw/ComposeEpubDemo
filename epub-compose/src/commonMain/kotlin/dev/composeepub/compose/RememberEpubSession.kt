@@ -8,7 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubSession
 import kotlinx.coroutines.CancellationException
@@ -21,7 +21,7 @@ import okio.Path
  */
 @Composable
 fun rememberEpubSession(
-    engine: EpubEngine,
+    engine: EpubFlux,
     file: Path,
     initialPosition: EpubPosition? = null,
     contentRevision: String? = null,

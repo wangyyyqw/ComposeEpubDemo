@@ -1,5 +1,5 @@
 import dev.composeepub.engine.EpubReadingRequest
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import dev.composeepub.engine.read
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,7 +14,7 @@ class SourceRangeTest {
     fun 保存跨页范围后可重新开书分页面取框() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 val saved = engine.read(EpubReadingRequest(file)) { book ->
                     val start = assertNotNull(book.layout(280, 300).firstCfi)
                     assertTrue(book.turnPage(true))
@@ -40,7 +40,7 @@ class SourceRangeTest {
         firstBody = "<p>${"山海".repeat(24)}<b>e\u0301😀灯</b>塔${"归程".repeat(24)}</p>",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(216, 600)
                 val start = page.sourceText.indexOf('e')
                 assertTrue(start > 0)
@@ -64,7 +64,7 @@ class SourceRangeTest {
     fun 原文区间跨节点重排与滚动复用() = withFixture(firstBody = "<p>山😀<b>海</b>灯塔</p>") { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     val page = book.layout(320, 360)
                     val first = page.boundsForRange(0, 1).single().center
                     val last = page.boundsForRange(4, 5).single().center

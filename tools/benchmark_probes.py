@@ -25,8 +25,9 @@ def insert(source, marker, value):
     return replace_once(source, marker, value + marker)
 
 
-def instrument(project: Path):
-    root = project / "epub-engine/src/commonMain/kotlin/dev/composeepub/demo"
+def instrument(project: Path, engine="epubflux-engine"):
+    source_sets = project / engine / "src"
+    root = source_sets / "commonMain/kotlin/dev/composeepub/demo"
     session = root / "ui/ReaderSession.kt"
     code = session.read_text()
     code = insert(code, "    internal val cacheUsage:", '''
@@ -103,7 +104,7 @@ internal class BenchmarkFirstPage(private val index: Int) {
     fonts = root / "ui/BookFonts.kt"
     fonts.write_text(insert(fonts.read_text(), "    private val loaded = mutableMapOf<FontSourceKey, FontSource>()",
                             "    fun benchmarkBytes(): Long = loaded.values.sumOf { it.bytes }\n"))
-    instrument_text_measurements(project, root)
+    instrument_text_measurements(source_sets, root)
     paper = project / "epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt"
     paper.write_text(instrument_paper_layers(paper.read_text()))
 
@@ -204,7 +205,7 @@ def instrument_first_page_pipeline(code):
             + post_delivery + "    private suspend fun producePages(" + producer)
 
 
-def instrument_text_measurements(project, root):
+def instrument_text_measurements(source_sets, root):
     uses_text_style_cache = False
     for name in TEXT_MEASURE_FILES:
         path = root / "layout" / f"{name}.kt"
@@ -240,7 +241,6 @@ internal inline fun <T> withBenchmarkTextMeasurement(block: () -> T): T =
     withTextStyleCache { benchmarkTextMeasurement(block) }
 '''
     (root / "layout/BenchmarkTextMeasurement.kt").write_text(helper)
-    source_sets = project / "epub-engine/src"
     for target in ("androidMain", "desktopMain", "iosMain"):
         path = source_sets / target / f"kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.{target.removesuffix('Main')}.kt"
         path.parent.mkdir(parents=True, exist_ok=True)

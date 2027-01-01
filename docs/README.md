@@ -1,4 +1,4 @@
-# Compose EPUB 文档
+# EpubFlux 引擎与 Compose 阅读组件文档
 
 [项目首页](../README.md) · [版本记录](../CHANGELOG.md) · [贡献指南](../CONTRIBUTING.md)
 

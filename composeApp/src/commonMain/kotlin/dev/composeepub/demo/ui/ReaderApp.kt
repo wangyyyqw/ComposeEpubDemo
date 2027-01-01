@@ -47,7 +47,7 @@ import dev.composeepub.demo.library.txtBookTitle
 import dev.composeepub.demo.library.shelfGroupIds
 import dev.composeepub.demo.library.projectShelf
 import dev.composeepub.demo.position.ReaderPosition
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -889,7 +889,7 @@ internal class ReaderPicker(
     }
 
     private suspend fun read(entry: BookEntry, fontPlatform: ReaderFontPlatform) {
-        val engine = EpubEngine(fontPlatform, imageCacheDirectory, decodeImage, sampleImage, planImageDecode, sampleFullPage)
+        val engine = EpubFlux(fontPlatform, imageCacheDirectory, decodeImage, sampleImage, planImageDecode, sampleFullPage)
         var firstPosition = true
         var reader: ReaderSession? = null
         try {

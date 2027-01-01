@@ -24,7 +24,7 @@ internal fun pngBytes(): ByteArray = ByteArrayOutputStream().use { bytes ->
     bytes.toByteArray()
 }
 
-internal suspend fun EpubEngine.firstImageSize(file: Path): IntSize? =
+internal suspend fun EpubFlux.firstImageSize(file: Path): IntSize? =
     read(EpubReadingRequest(file)) { book ->
         val page = book.layout(320, 360, devicePixelRatio = 2f)
         page.data.images.singleOrNull()?.bitmap?.let { IntSize(it.width, it.height) }
@@ -36,7 +36,7 @@ class ImageApiTest {
         cover = pngBytes(), firstBody = inlineBody,
     ) { file, cache ->
         runBlocking {
-            val base = desktopEpubEngine(cache)
+            val base = desktopEpubFlux(cache)
             val decoder = EpubImageDecoder(
                 decode = { error("正文应走采样") },
                 sample = { bytes, width ->
@@ -56,7 +56,7 @@ class ImageApiTest {
         cover = pngBytes(), firstBody = inlineBody,
     ) { file, cache ->
         runBlocking {
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             var decodes = 0
             val decoder = EpubImageDecoder(decode = { error("拒绝计划后不能改走原图") }, plan = { _, width ->
                 EpubImageDecodePlan.forTarget(IntSize(80, 40), width) { _, size ->
@@ -92,7 +92,7 @@ class ImageApiTest {
         secondBody = """<img src="cover.png" style="width:100%;height:100%"/>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val (cover, missing) = book.layout(320, 360).data.images
                 val box = cover.contentRect
                 val paper = Rect(-10f, -20f, 330f, 380f)
@@ -119,7 +119,7 @@ class ImageApiTest {
                 decode = { ImageBitmap(80, 40) },
                 sampleFullPage = { _, width -> target = width; null },
             )
-            val engine = desktopEpubEngine(cache).withImages(EpubImageOptions(decoder))
+            val engine = desktopEpubFlux(cache).withImages(EpubImageOptions(decoder))
             assertEquals(IntSize(80, 40), engine.firstImageSize(file))
             assertEquals(640, target)
         }
@@ -132,7 +132,7 @@ class ImageApiTest {
         withFixture(cover = bytes, firstBody = """<p>图<img src="cover.png"/><img src="$uri"/></p>""") { file, cache ->
             runBlocking {
                 suspend fun loaded(sources: EpubImageSources): List<Boolean> {
-                    val engine = desktopEpubEngine(cache).withImages(EpubImageOptions(sources = sources))
+                    val engine = desktopEpubFlux(cache).withImages(EpubImageOptions(sources = sources))
                     return engine.read(EpubReadingRequest(file)) { book ->
                         book.layout(320, 360).data.images.map { it.bitmap != null }
                     }
@@ -156,7 +156,7 @@ class ImageApiTest {
                         ImageBitmap(size.width, size.height)
                     }
                 })
-                val engine = desktopEpubEngine(cache).withImages(EpubImageOptions(decoder))
+                val engine = desktopEpubFlux(cache).withImages(EpubImageOptions(decoder))
                 assertEquals(IntSize(40, 20), engine.firstImageSize(file))
                 assertEquals(listOf(null, 40), widths)
             }
@@ -173,7 +173,7 @@ class ImageApiTest {
                 var calls = 0
                 val decoder = EpubImageDecoder(decode = { calls++; ImageBitmap(13, 9) })
                 suspend fun width(options: EpubImageOptions): Int? =
-                    desktopEpubEngine(cache).withImages(options).read(EpubReadingRequest(file)) { book ->
+                    desktopEpubFlux(cache).withImages(options).read(EpubReadingRequest(file)) { book ->
                         val page = book.layout(320, 360)
                         val point = page.boundsForRange(0, 1).first().center
                         assertEquals(EpubLinkResult.Footnote, page.openLinkAt(point))

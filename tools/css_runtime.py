@@ -189,7 +189,7 @@ def summarize(records):
 
 
 def fingerprints():
-    engine = ROOT / "epub-engine/src"
+    engine = ROOT / "epubflux-engine/src"
     sources = [file for target in ("commonMain", "desktopMain") for file in (engine / target).rglob("*.kt")]
     probe = [engine / "desktopTest/kotlin/dev/composeepub/demo/css/CssRuntimeProbeTest.kt", Path(__file__).resolve()]
     return {"composeSourceSha256": source_digest(sources), "probeSha256": source_digest(probe)}
@@ -209,7 +209,7 @@ def capture(args):
         request, response = temporary / "request.tsv", temporary / "response.tsv"
         request.write_text("".join(job.request(index, args.checkpoints, args.events) for index, job in enumerate(jobs)), encoding="ascii")
         env = dict(os.environ, COMPOSE_EPUB_CSS_RUNTIME_INPUT=str(request), COMPOSE_EPUB_CSS_RUNTIME_OUTPUT=str(response))
-        subprocess.run([str(ROOT / "gradlew"), "--offline", "--console=plain", ":epub-engine:desktopTest", "--rerun", "--tests", TEST],
+        subprocess.run([str(ROOT / "gradlew"), "--offline", "--console=plain", ":epubflux-engine:desktopTest", "--rerun", "--tests", TEST],
                        cwd=ROOT, env=env, check=True, timeout=args.timeout)
         if fingerprints() != hashes:
             raise ValueError("探针运行期间源码发生变化")
@@ -234,7 +234,7 @@ def count_book_chapters(books, temporary, timeout):
                        encoding="ascii")
     env = dict(os.environ, COMPOSE_EPUB_CSS_CHAPTERS_INPUT=str(request),
                COMPOSE_EPUB_CSS_CHAPTERS_OUTPUT=str(response))
-    subprocess.run([str(ROOT / "gradlew"), "--offline", "--console=plain", ":epub-engine:desktopTest",
+    subprocess.run([str(ROOT / "gradlew"), "--offline", "--console=plain", ":epubflux-engine:desktopTest",
                     "--rerun", "--tests", TEST], cwd=ROOT, env=env, check=True, timeout=timeout)
     counts = {}
     for line in response.read_text(encoding="ascii").splitlines():

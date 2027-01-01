@@ -7,11 +7,11 @@ import dev.composeepub.demo.position.ReaderPosition
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.demo.epub.withEpubArchiveFile
 import dev.composeepub.demo.epub.syntheticTrueTypeFont
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubFont
 import dev.composeepub.engine.EpubImageOptions
 import dev.composeepub.engine.EpubPaginationCacheOptions
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -400,8 +400,8 @@ class ChapterPaginationResumeTest {
         } finally { removeDisplayBoxCache(directory) }
     }
 
-    private fun engine(directory: Path): EpubEngine =
-        desktopEpubEngine(directory / "images").withPaginationCache(EpubPaginationCacheOptions(directory))
+    private fun engine(directory: Path): EpubFlux =
+        desktopEpubFlux(directory / "images").withPaginationCache(EpubPaginationCacheOptions(directory))
             .withFonts(emptyList()).withImages(EpubImageOptions())
 
     private fun fact(page: ReaderPage): PageFact = PageFact(page.sourceText, page.firstOffset to page.endOffset,

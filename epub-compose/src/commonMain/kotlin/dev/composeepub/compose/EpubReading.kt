@@ -2,7 +2,7 @@ package dev.composeepub.compose
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubReadingRequest
 
@@ -12,7 +12,7 @@ import dev.composeepub.engine.EpubReadingRequest
  */
 @Composable
 fun EpubReader(
-    engine: EpubEngine,
+    engine: EpubFlux,
     request: EpubReadingRequest,
     modifier: Modifier = Modifier,
     onCfiChanged: (String) -> Unit = {},

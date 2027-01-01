@@ -26,7 +26,7 @@ import dev.composeepub.engine.EpubReadingRequest
 import dev.composeepub.engine.EpubRemoteMode
 import dev.composeepub.engine.EpubResumeRequest
 import dev.composeepub.engine.EpubSession
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,7 +42,7 @@ class ReaderTest {
     @Test
     fun 连续滚动禁用时滚轮不移动正文也不保存进度重新启用后恢复() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val enabled = mutableStateOf(false)
             val events = mutableListOf<EpubLocation>()
             var state: EpubReaderState? = null
@@ -92,14 +92,14 @@ class ReaderTest {
     @Test
     fun 连续滚动切换文件版本或引擎时末次位置只交给原会话() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val other = file.parent!! / "other.epub"
             file.toFile().copyTo(other.toFile())
             val requests = listOf(
                 engine to EpubResumeRequest(file, contentRevision = "v1"),
                 engine to EpubResumeRequest(other, contentRevision = "v1"),
                 engine to EpubResumeRequest(other, contentRevision = "v2"),
-                desktopEpubEngine(cache) to EpubResumeRequest(other, contentRevision = "v2"),
+                desktopEpubFlux(cache) to EpubResumeRequest(other, contentRevision = "v2"),
             )
             val selected = mutableStateOf(0)
             val events = mutableListOf<Pair<Int, EpubLocation>>()
@@ -133,7 +133,7 @@ class ReaderTest {
     @Test
     fun 同书更新回调不重开且换到缺失书时仍保存原书位置() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val selection = mutableStateOf(file)
             val generation = mutableStateOf(0)
             val events = mutableListOf<Triple<String, Int, String>>()
@@ -166,7 +166,7 @@ class ReaderTest {
     @Test
     fun 组件打开失败后换书绘制正文并在离开时关闭() = withFixture { file, cache ->
         runBlocking {
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val selection = mutableStateOf(cache / "missing.epub")
             val scene = CanvasLayersComposeScene(size = IntSize(360, 480), coroutineContext = coroutineContext)
             val surface = Surface.makeRasterN32Premul(360, 480)
@@ -195,7 +195,7 @@ class ReaderTest {
     @Test
     fun 按文件嵌入可处理加载错误并在换书后交付原文位置() = withFixture { file, cache ->
         runBlocking {
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val selection = mutableStateOf(cache / "missing.epub")
             val scene = CanvasLayersComposeScene(size = IntSize(360, 480), coroutineContext = coroutineContext)
             val surface = Surface.makeRasterN32Premul(360, 480)
@@ -220,7 +220,7 @@ class ReaderTest {
     @Test
     fun 组件目录搜索与切换滚动共用同一会话() = withFixture { file, cache ->
         runBlocking {
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val options = mutableStateOf(EpubReaderOptions(fontSize = 18f))
             val scene = CanvasLayersComposeScene(size = IntSize(360, 480), coroutineContext = coroutineContext)
             val surface = Surface.makeRasterN32Premul(360, 480)
@@ -252,7 +252,7 @@ class ReaderTest {
     @Test
     fun 完整位置回写与自定义翻页共用会话且离开组件后旧控制器失效() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val saved = mutableStateOf<EpubLocation?>(null)
             val shown = mutableStateOf(true)
             var controller: EpubPageTurnController? = null
@@ -283,7 +283,7 @@ class ReaderTest {
     @Test
     fun 导航完成后首帧前接收的翻页不被迟到的重置取消() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             var state: EpubReaderState? = null
             var controller: EpubPageTurnController? = null
             scene.setContent {
@@ -308,7 +308,7 @@ class ReaderTest {
     @Test
     fun 动画拖动支持回弹取消和切换滚动() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val scrolling = mutableStateOf(false)
             val enabled = mutableStateOf(true)
             var state: EpubReaderState? = null
@@ -347,7 +347,7 @@ class ReaderTest {
     @Test
     fun 覆盖拖动期间切换连续滚动会取消位移且切回后可继续翻页() = withFixture { file, cache ->
         withReaderScene { scene, surface ->
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             val scrolling = mutableStateOf(false)
             var controller: EpubPageTurnController? = null
             var state: EpubReaderState? = null
@@ -381,7 +381,7 @@ class ReaderTest {
         firstBody = """<p>正文<img width="20" height="10" src="https://images.invalid/p.png"/></p>""",
     ) { file, cache ->
         withReaderScene { scene, surface ->
-            val base = desktopEpubEngine(cache)
+            val base = desktopEpubFlux(cache)
             val options = EpubImageOptions(
                 decoder = EpubImageDecoder(decode = { ImageBitmap(20, 10) }),
                 sources = EpubImageSources(loadRemote = { byteArrayOf(1) }),

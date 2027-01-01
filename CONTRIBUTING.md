@@ -1,4 +1,4 @@
-# 参与 Compose EPUB 开发
+# 参与 EpubFlux 和 Compose 阅读组件开发
 
 先按[首页](README.md#从源码试读)运行轻量示例。修复引擎或组件时可直接[验证独立宿主](README.md#验证与复现)，无需准备完整 Demo 的字体和外部书库。
 
@@ -12,7 +12,7 @@
 
 | 修改范围 | 源码入口 | 建议验证 |
 | --- | --- | --- |
-| 解析、排版和会话 | [引擎 API](epub-engine/src/commonMain/kotlin/dev/composeepub/engine) · [内部实现](epub-engine/src/commonMain/kotlin/dev/composeepub/demo) | `./gradlew --offline :epub-engine:desktopTest` 和纯引擎宿主 |
+| 解析、排版和会话 | [引擎 API](epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine) · [内部实现](epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo) | `./gradlew --offline :epubflux-engine:desktopTest` 和纯引擎宿主 |
 | 阅读组件和翻页交互 | [阅读组件 API](epub-compose/src/commonMain/kotlin/dev/composeepub/compose) | 含 `-PwithReader` 的宿主测试 |
 | 样式适配 | [场景源文件](tools/epub_styles) | 按[样式回归说明](docs/EPUB样式回归.md#新增场景)补充场景，重新生成测试书并复查对应章节 |
 | 书架、偏好和平台接入 | [示例应用](composeApp/src) | 按改动选择下方桌面或移动端验证 |
@@ -26,7 +26,7 @@
 两个库共用 [SDK 版本号](sdk/version.txt)。日常构建自动加上 `-SNAPSHOT`。需要在其他工程验证 Maven 解析时，先执行以下命令。
 
 ```sh
-./gradlew --offline :epub-engine:publishToMavenLocal :epub-compose:publishToMavenLocal
+./gradlew --offline :epubflux-engine:publishToMavenLocal :epub-compose:publishToMavenLocal
 ```
 
 在宿主的 `dependencyResolutionManagement.repositories` 中保留 `google()`、`mavenCentral()`，添加以下配置。使用[源码接入](README.md#使用当前源码)中的快照坐标，并移除该库的 `includeBuild`，以便实际读取本地仓库。
@@ -49,7 +49,7 @@ exclusiveContent {
 
 第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、左右覆盖翻页、按钮与拖动、切换连续滚动和退出释放。
 
-验证 `0.2.0-rc.4` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.composeepub`。
+验证 `0.2.0-rc.5` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.composeepub`。
 
 ## 检查版本兼容性
 
@@ -74,10 +74,10 @@ git -C ../Spectacular archive 9da4dc26870cc849df83b3e770aa829e7a96ba65:apps/read
 
 ## 回归与对照采集
 
-- 日常回归运行 `./gradlew --offline -PportableDesktopTests=true :epub-engine:desktopTest :composeApp:desktopTest`。此模式排除依赖 macOS 系统字体、固定外部字体或 EPUB 样本的指定套件。测试范围见 [构建配置](composeApp/build.gradle.kts)。macOS 仍须配置示例应用字体。
+- 日常回归运行 `./gradlew --offline -PportableDesktopTests=true :epubflux-engine:desktopTest :composeApp:desktopTest`。此模式排除依赖 macOS 系统字体、固定外部字体或 EPUB 样本的指定套件。测试范围见 [构建配置](composeApp/build.gradle.kts)。macOS 仍须配置示例应用字体。
   - 可移植模式未设置 `COMPOSE_EPUB_CAPTURE_FONTS` 时，`DesktopFontStretchTest` 跳过固定思源宋体断言，其余字宽测试独立运行。设置后会检查目录中的 `SourceHanSerifSC-Regular.otf`。完整模式缺少该配置会报错。
-- 移动端运行 `./gradlew --offline --continue :epub-engine:testDebugUnitTest :composeApp:testDebugUnitTest :epub-engine:iosSimulatorArm64Test :composeApp:assembleDebug :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64`。iOS 编译需要 macOS 和 Xcode。
-- 完整桌面验收运行 `./gradlew --offline :epub-engine:desktopTest --rerun :composeApp:desktopTest --rerun`。默认保留所有测试，包括脚注上划线的原生绘制对照及跨后端像素断言。请在 macOS 上提供下列仓外输入。
+- 移动端运行 `./gradlew --offline --continue :epubflux-engine:testDebugUnitTest :composeApp:testDebugUnitTest :epubflux-engine:iosSimulatorArm64Test :composeApp:assembleDebug :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64`。iOS 编译需要 macOS 和 Xcode。
+- 完整桌面验收运行 `./gradlew --offline :epubflux-engine:desktopTest --rerun :composeApp:desktopTest --rerun`。默认保留所有测试，包括脚注上划线的原生绘制对照及跨后端像素断言。请在 macOS 上提供下列仓外输入。
   - `COMPOSE_EPUB_CAPTURE_FONTS` 指向四款思源字体目录，`COMPOSE_EPUB_C20_FONT` 指向其中的 `SourceHanSerifSC-Regular.otf`，`B24_FIXED_FONT` 指向字簇回归的 `synthetic.ttf`。
   - `COMPOSE_EPUB_CAPTURE_INPUTS` 为换行分隔的 EPUB 绝对路径，包含表格与竖排样本。另设 `COMPOSE_EPUB_CAPTURE_WIDTH`、`COMPOSE_EPUB_CAPTURE_HEIGHT`、`COMPOSE_EPUB_CAPTURE_FONT_SIZE`，每轮为 `COMPOSE_EPUB_CAPTURE_OUT` 新建空目录。
   - 竖排装饰、背景、混排字体及脚注回归另需各自的 `COMPOSE_EPUB_*_INPUT`。具体文件要求见[桌面测试源码](composeApp/src/desktopTest)。每轮输出使用新目录，保留旧证据。

@@ -1,6 +1,6 @@
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import java.io.File
 import java.util.Properties
 import okio.Path.Companion.toPath
@@ -8,7 +8,7 @@ import okio.Path.Companion.toPath
 fun main(args: Array<String>) {
     require(args.size == 1) { "请传入一本 EPUB 的绝对路径" }
     val book = File(args.single()).canonicalFile
-    val engine = desktopEpubEngine("build/epub-images".toPath())
+    val engine = desktopEpubFlux("build/epub-images".toPath())
     val progress = File("build/reading.properties")
     val positions = Properties()
     if (progress.exists()) progress.inputStream().use { positions.load(it) }

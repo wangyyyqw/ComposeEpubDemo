@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import shutil
 import subprocess
 from zipfile import ZipFile, ZipInfo
 
@@ -38,24 +37,34 @@ def create_books(directory):
                 book.writestr(ZipInfo(path), data)
 
 
-def prepare(project, revision):
+def extract_revision(project, revision):
     # 两次都从指定提交提取生产代码，统一使用本次采集器与合成书。
-    inputs = list(BUILD_INPUTS)
+    inputs = [*BUILD_INPUTS, *PRODUCTION]
     # 005503d 等早期基线在构建脚本内声明版本，不能从当前工作树补入版本文件。
     build_script = subprocess.check_output(["git", "show", f"{revision}:build.gradle.kts"], cwd=ROOT)
     if b"sdk/version.txt" not in build_script:
         inputs.remove("sdk/version.txt")
-    contents = subprocess.check_output(["git", "archive", "--format=zip", revision, "--",
-                                        *inputs, *PRODUCTION], cwd=ROOT)
+    # 改名前的基线保留原模块和类型，仅让采集器适配该提交。
+    engine = "epub-engine" if b'project(":epub-engine")' in build_script else "epubflux-engine"
+    inputs = [path.replace("epubflux-engine/", f"{engine}/") for path in inputs]
+    contents = subprocess.check_output(["git", "archive", "--format=zip", revision, "--", *inputs], cwd=ROOT)
     with ZipFile(io.BytesIO(contents)) as archive:
         archive.extractall(project)
     (project / "gradlew").chmod(0o755)
-    instrument(project)
+    return engine
+
+
+def prepare(project, revision):
+    engine = extract_revision(project, revision)
+    instrument(project, engine)
     module = project / "composeApp"
     src = module / "src/androidMain"
     probes = list((ROOT / "tools/android_benchmark").glob("*.kt"))
     for path in probes:
-        shutil.copyfile(path, src / "kotlin" / path.name)
+        code = path.read_text()
+        if engine == "epub-engine":
+            code = code.replace("EpubFlux", "EpubEngine")
+        (src / "kotlin" / path.name).write_text(code)
     manifest = src / "AndroidManifest.xml"
     text = manifest.read_text().replace("demo.MainActivity", "demo.BenchmarkActivity")
     manifest.write_text(text.replace("@string/app_name", "EPUB 性能采集"))

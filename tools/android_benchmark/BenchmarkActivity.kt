@@ -22,7 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.composeepub.compose.EpubReader
 import dev.composeepub.demo.ui.*
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubSession
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -117,7 +117,7 @@ class BenchmarkActivity : ComponentActivity() {
             val reader = session
             if (reader == null) Text(status) else EpubReader(reader, Modifier.fillMaxSize(), options, checkNotNull(turn))
             LaunchedEffect(Unit) {
-                val engine = EpubEngine(fonts, cacheDir.absolutePath.toPath() / "images", { bytes ->
+                val engine = EpubFlux(fonts, cacheDir.absolutePath.toPath() / "images", { bytes ->
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                 }, ::decodeReaderImageAtWidth, ::planReaderImageDecode)
                 collect(engine)
@@ -137,7 +137,7 @@ class BenchmarkActivity : ComponentActivity() {
         frameThread.quitSafely()
     }
 
-    private suspend fun collect(engine: EpubEngine) = coroutineScope {
+    private suspend fun collect(engine: EpubFlux) = coroutineScope {
         val report = JSONObject(assets.open("benchmark/identity.json").bufferedReader().use { it.readText() })
         report.put("model", android.os.Build.MODEL).put("hz", display?.refreshRate)
             .put("os", android.os.Build.FINGERPRINT).put("viewport", windowManager.currentWindowMetrics.bounds.toShortString())
@@ -200,7 +200,7 @@ class BenchmarkActivity : ComponentActivity() {
         status = "采集完成 $name " + report.optString("error")
     }
 
-    private suspend fun open(engine: EpubEngine, file: File, gestures: Boolean) {
+    private suspend fun open(engine: EpubFlux, file: File, gestures: Boolean) {
         options = ReaderPreferences(fontSizePx = 18f)
         val started = start("open")
         engine.withBook(file.absolutePath.toPath()) { reader ->

@@ -37,7 +37,7 @@ class ObjectPositionTest {
         } + "</div>",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(160, 720)
                 assertEquals(cases.size, page.data.images.size)
                 val bitmap = ImageBitmap(160, 720)
@@ -69,7 +69,7 @@ class ObjectPositionTest {
             <video class="duokan-video" poster="cover.png"></video><img src="cover.png"/></p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val page = book.layout(320, 360)
                 assertEquals(3, page.data.images.size)
                 for (image in page.data.images) {
@@ -91,7 +91,7 @@ class ObjectPositionTest {
         secondBody = """<img src="cover.png" style="display:block;width:200px;height:300px;object-fit:cover;object-position:right bottom"/>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val image = book.layout(200, 300).data.images.single()
                 assertFalse(image.fullPage)
                 assertEquals(image.contentRect.translate(12f, 0f), image.bitmapDestination())
@@ -111,7 +111,7 @@ class ObjectPositionTest {
         secondBody = """<img src="cover.png"/>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val image = book.layout(200, 300).data.images.single()
                 assertFalse(image.fullPage)
                 assertEquals(Rect(0f, 0f, 200f, 300f), image.bitmapDestination())
@@ -130,7 +130,7 @@ class ObjectPositionTest {
         secondBody = """<img src="cover.png" style="display:block;width:100%;height:100%;object-fit:cover;object-position:right bottom"/>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val first = book.layout(200, 300).data.images.single()
                 assertTrue(book.turnPage(true))
                 val second = assertNotNull(book.currentPage).data.images.single()
@@ -150,7 +150,7 @@ class ObjectPositionTest {
             <p><span style="display:inline-block"><img src="cover.png"/></span></p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 val images = book.layout(320, 360).data.images
                 assertEquals(2, images.size)
                 assertEquals(images.map { it.contentRect.translate(6f, 0f) }, images.map { it.bitmapDestination() })
@@ -173,7 +173,7 @@ class ObjectPositionTest {
                         ImageBitmap(size.width, size.height)
                     }
                 })
-                val engine = desktopEpubEngine(cache).withImages(EpubImageOptions(decoder))
+                val engine = desktopEpubFlux(cache).withImages(EpubImageOptions(decoder))
                 engine.read(EpubReadingRequest(file)) { book ->
                     val page = book.layout(320, 360)
                     val (image, crop) = page.data.images

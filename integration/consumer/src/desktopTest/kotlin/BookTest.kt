@@ -1,4 +1,4 @@
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -72,7 +72,7 @@ class BookTest {
     fun 自建界面分页搜索重排和跨章恢复() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 val saved = engine.withBook(file) { book ->
                     assertEquals("山海行记", book.title)
                     assertTrue(book.layout(360, 480).lines.isNotEmpty())

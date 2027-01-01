@@ -4,7 +4,7 @@ import dev.composeepub.demo.position.ChapterCfiIndex
 import dev.composeepub.demo.position.progressBookEntries
 import dev.composeepub.engine.EpubReadability
 import dev.composeepub.engine.inspectEpub
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import dev.composeepub.demo.ui.displayBoxCacheDirectory
 import dev.composeepub.demo.ui.removeDisplayBoxCache
 import java.io.RandomAccessFile
@@ -49,7 +49,7 @@ class EpubInspectionTest {
             try {
                 runBlocking {
                     withTimeout(5000) {
-                        desktopEpubEngine(cache).withBook(path) { reader ->
+                        desktopEpubFlux(cache).withBook(path) { reader ->
                             assertEquals(1, reader.layout(300, 480).spineIndex)
                         }
                     }

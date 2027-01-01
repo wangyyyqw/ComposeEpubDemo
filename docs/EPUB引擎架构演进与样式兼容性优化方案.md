@@ -37,7 +37,7 @@
 ### 2.1 正式路径
 
 ~~~text
-EpubEngine.withBook → EpubBook.open → 按需读取章节和样式表
+EpubFlux.withBook → EpubBook.open → 按需读取章节和样式表
     ↓
 ReaderSession.prepareChapterResources
     ├─ EpubChapter / ChapterDocumentIndex → DOM 路径、原文链接与 CFI 来源
@@ -54,18 +54,18 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
     └─ PageGeometry / PagePosition → 点击、选区、导航与进度
 ~~~
 
-[公开阅读接口](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt)、[阅读会话](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1818)和[阅读组件](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt)共用排版结果。`epub-engine` 下的 `demo` 包含正式实现。`epub-compose` 负责阅读界面、滚动和翻页，`composeApp` 管理示例宿主并承载大量集成测试。保持这些边界，避免在示例界面增加只对某本书生效的样式补丁。
+[公开阅读接口](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubReading.kt)、[阅读会话](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1818)和[阅读组件](../epub-compose/src/commonMain/kotlin/dev/composeepub/compose/EpubReader.kt)共用排版结果。`epubflux-engine` 下的 `demo` 包含正式实现。`epub-compose` 负责阅读界面、滚动和翻页，`composeApp` 管理示例宿主并承载大量集成测试。保持这些边界，避免在示例界面增加只对某本书生效的样式补丁。
 
 ### 2.2 改造落点
 
 | 现有实现 | 已核实的行为 | 计划改造 |
 | --- | --- | --- |
-| [EpubDocument](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubDocument.kt#L399)、[CssStyleSheet](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssStyleSheet.kt#L94) | 有样式资源缺失记录、媒体条件与导入处理。规则块分派处理普通规则、`@media` 和 `@font-face`，其他块缺少逐项解释 | 将资源、语法和条件判断串起来，分别报告未读到、主动跳过、无法解析 |
-| [CssSelector](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L143)、[CssDeclarations](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L51) | 普通选择器列表可能整组失效，部分函数伪类另有宽容解析。未生成声明的原因难以从最终样式还原 | 保留各自语义，在实际解析分支采集原因。禁止为提高命中数直接拆开全部逗号列表 |
-| [CssCascade](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssCascade.kt#L144)、[StyleChapter](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyleChapter.kt#L341)、[CssReaderStyle](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssReaderStyle.kt#L25) | 读取胜出声明时可能按阅读比例换值，构树时设置字号基准，构树后还处理行高及段距 | 从原始胜出声明追踪到有效值。按属性族迁移策略，先锁定现有结果 |
-| [CssBox](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBox.kt#L59)、[ChapterLayout](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L258)、[PreparedChapterFlow](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PreparedChapterFlow.kt) | 已有宽度求解、流式事件、特殊容器与回退路径 | 复用已有对象，明确父约束、测量结果及可分页位置由哪一层产生 |
-| [PageComposer](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L2163)、[ReaderPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L42) | 封页保存行、文字切片、表格来源、图片、组合层和原文范围 | 以封页几何为各消费者共同输入。保留 `ReaderPage` 与 `EpubPageView` 对外语义 |
-| [ReaderPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt#L344)、[PaperPage](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt#L19)、[PageGeometry](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PageGeometry.kt) | 纸面执行平移和密度缩放，正文已有变换和逆向命中，翻页复用图层 | 同一组坐标样本覆盖引擎直绘、整纸绘制、预览、滚动、命中与高亮 |
+| [EpubDocument](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubDocument.kt#L399)、[CssStyleSheet](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssStyleSheet.kt#L94) | 有样式资源缺失记录、媒体条件与导入处理。规则块分派处理普通规则、`@media` 和 `@font-face`，其他块缺少逐项解释 | 将资源、语法和条件判断串起来，分别报告未读到、主动跳过、无法解析 |
+| [CssSelector](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssSelector.kt#L143)、[CssDeclarations](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssDeclarations.kt#L51) | 普通选择器列表可能整组失效，部分函数伪类另有宽容解析。未生成声明的原因难以从最终样式还原 | 保留各自语义，在实际解析分支采集原因。禁止为提高命中数直接拆开全部逗号列表 |
+| [CssCascade](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssCascade.kt#L144)、[StyleChapter](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyleChapter.kt#L341)、[CssReaderStyle](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssReaderStyle.kt#L25) | 读取胜出声明时可能按阅读比例换值，构树时设置字号基准，构树后还处理行高及段距 | 从原始胜出声明追踪到有效值。按属性族迁移策略，先锁定现有结果 |
+| [CssBox](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssBox.kt#L59)、[ChapterLayout](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L258)、[PreparedChapterFlow](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PreparedChapterFlow.kt) | 已有宽度求解、流式事件、特殊容器与回退路径 | 复用已有对象，明确父约束、测量结果及可分页位置由哪一层产生 |
+| [PageComposer](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PageComposer.kt#L2163)、[ReaderPage](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L42) | 封页保存行、文字切片、表格来源、图片、组合层和原文范围 | 以封页几何为各消费者共同输入。保留 `ReaderPage` 与 `EpubPageView` 对外语义 |
+| [ReaderPaper](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt#L344)、[PaperPage](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/PaperPage.kt#L19)、[PageGeometry](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PageGeometry.kt) | 纸面执行平移和密度缩放，正文已有变换和逆向命中，翻页复用图层 | 同一组坐标样本覆盖引擎直绘、整纸绘制、预览、滚动、命中与高亮 |
 
 ### 2.3 全程保持的行为
 
@@ -107,7 +107,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 | 字体与设置 | 字体文件摘要、请求族及可观察的回退、语言、字号、行高、段距、对齐、深浅媒体条件、绘制配色、滚动或分页 |
 | 运行状态 | 冷开、同进程复用、重启回放、目标 CFI、图片状态、是否触发降级、应跑和实际执行的测试 |
 
-使用 `EpubReadingSession.layout(width, height, fontSize = null)` 取得无阅读样式输入的基线。同纸面或深色场景可用 `layoutForColorScheme` 传 `style = null`。这两条路径仍有引擎默认样式。传入空的 [EpubTextStyle](../epub-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextStyle.kt) 会带入默认字体、行高和对齐选项。示例组件另取[阅读偏好](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPreferences.kt#L56)，默认 20px、1.6 倍行高、10px 段距。三者分栏记录。
+使用 `EpubReadingSession.layout(width, height, fontSize = null)` 取得无阅读样式输入的基线。同纸面或深色场景可用 `layoutForColorScheme` 传 `style = null`。这两条路径仍有引擎默认样式。传入空的 [EpubTextStyle](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/engine/EpubTextStyle.kt) 会带入默认字体、行高和对齐选项。示例组件另取[阅读偏好](../epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPreferences.kt#L56)，默认 20px、1.6 倍行高、10px 段距。三者分栏记录。
 
 按改动选测时核对 [Windows 工作流](../.github/workflows/windows.yml)、[宿主测试过滤器](../composeApp/build.gradle.kts#L64)与实际 JUnit XML。分类只说明计划执行范围。单独列出未选中、明确排除、运行时跳过、超时、缺输入和执行失败。
 
@@ -124,7 +124,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 
 | 采集处 | 最小记录内容 | 能回答的问题 |
 | --- | --- | --- |
-| [样式表装入](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubDocument.kt#L399)与 [导入](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssStyleSheet.kt#L57) | 基准路径、实际路径、导入父项、媒体条件、读取结果、预算或循环限制 | 是路径不存在、条件不适用，还是解析阶段根本没有拿到输入 |
+| [样式表装入](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/epub/EpubDocument.kt#L399)与 [导入](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssStyleSheet.kt#L57) | 基准路径、实际路径、导入父项、媒体条件、读取结果、预算或循环限制 | 是路径不存在、条件不适用，还是解析阶段根本没有拿到输入 |
 | 选择器与声明 | 规则顺序、源文件偏移、选择器组、原属性名及别名、原值、结果和拒绝原因 | 哪个选择器或属性值导致丢弃，后面的合法规则是否继续生效 |
 | 级联与样式计算 | 节点及伪元素、来源、重要性、优先级、继承节点、变量结果、胜出值、阅读策略及兼容规则 | 作者设置何时变化，变化依据是什么 |
 | 布局与分页 | 包含块、可用宽度、最终字号、内容宽和外框、行宽、基线、换行点、切片范围、回退理由 | 首次偏差来自约束、文字测量还是分页 |
@@ -164,10 +164,10 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 
 | 层次 | 输入和输出 | 迁移约束 |
 | --- | --- | --- |
-| EPUB 与 CSS 输入 | 原始路径、媒体条件和语法 → 有来源的声明 | 用 [CssPropertyAliases](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssPropertyAliases.kt)归一别名，同时可追溯原名。保留导入链各自的 URL 基准 |
+| EPUB 与 CSS 输入 | 原始路径、媒体条件和语法 → 有来源的声明 | 用 [CssPropertyAliases](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssPropertyAliases.kt)归一别名，同时可追溯原名。保留导入链各自的 URL 基准 |
 | 作者样式 | 匹配声明、层叠、变量、继承和默认值 → 原始胜出项及其计算依赖 | 先旁路读取 `CssCascade` 的候选信息。已有 `winner()` 在有阅读缩放时可能已换值，不能把它直接标成作者原值 |
 | 阅读策略 | 用户设置、节点角色、明确的兼容规则 → 有效字号、间距、约束基准及决策原因 | 先提取 `forReading` 的尺度选择，再处理 `finishReaderStyle` 的行高和段距。每步保持旧结果，保留首行、首字、伪元素和脚注路径 |
-| 尺寸求解 | 有效字号、包含块、可用尺寸、内在尺寸 → 实际外框和内容框 | 复用 [CssCalculation](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssCalculation.kt) 和 `CssBox`。测量各层传递已解析的依赖，不重新猜测原始单位 |
+| 尺寸求解 | 有效字号、包含块、可用尺寸、内在尺寸 → 实际外框和内容框 | 复用 [CssCalculation](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/CssCalculation.kt) 和 `CssBox`。测量各层传递已解析的依赖，不重新猜测原始单位 |
 | 纸面呈现 | 页面几何、配色、设备密度和裁剪 → 可见像素与交互区域 | 物理像素取整留在输出端，禁止回写为下次布局输入 |
 
 按依赖先解字号，再解相对长度。字号中的 `em` 以父字号为基准，普通宽度中的 `em` 用本元素有效字号，`rem` 取根字号。百分比等到对应包含块约束可用时求值。对 `calc()` 保留混合单位各自的基准。先解盒尺寸及最小、最大约束，再分配自动外边距。无单位行高保留倍率，已求出的固定长度按长度继承。分别测试 `normal`、显式继承、变量和子元素变字号。
@@ -176,7 +176,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 
 ### 5.2 样章 A · 字号、相对宽度、自动边距和换行
 
-先复用 [CssReaderFontSizeTest](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderFontSizeTest.kt#L253)、[CssCalculationTest](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssCalculationTest.kt) 和 [CssReaderParagraphSpacingTest](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderParagraphSpacingTest.kt) 的行为。再用同一段 XHTML 和 CSS 生成浏览器输入及最小 EPUB，前后各保留一个普通段落用于检查连锁位移。
+先复用 [CssReaderFontSizeTest](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderFontSizeTest.kt#L253)、[CssCalculationTest](../composeApp/src/commonTest/kotlin/dev/composeepub/demo/css/CssCalculationTest.kt) 和 [CssReaderParagraphSpacingTest](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderParagraphSpacingTest.kt) 的行为。再用同一段 XHTML 和 CSS 生成浏览器输入及最小 EPUB，前后各保留一个普通段落用于检查连锁位移。
 
 ~~~html
 <div class="panel">
@@ -204,7 +204,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 | 无覆盖与往返 | 无覆盖 → 18 → 24 → 18 → 无覆盖 | 相同配置的盒、行、页界和 CFI 恢复一致，前后段保留相同原文 |
 | 继承与显式字号 | 改为继承、`1.15em`、`1.15rem`，分别改变父字号和根字号 | 只有具备对应依赖的尺寸跟随变化。区分文字缩放和装饰框保护 |
 | 混合宽度 | 改为 `calc(100% - 2em)`。父内容宽 200px，元素有效字号 18px | 无额外约束时内容宽 164px，父宽增 80px 后为 244px。再加 `border-box`、内边距和最大宽度逐项求解 |
-| 固定框反例 | 沿用[固定宽高用例](../epub-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderFontSizeTest.kt#L55)，设阅读字号 20px | 原有 80px 宽保持，280px 高变为 350px，负上边距 −225px 变为 −281.25px。保护这一特定组合，不能推广到所有固定框 |
+| 固定框反例 | 沿用[固定宽高用例](../epubflux-engine/src/commonTest/kotlin/dev/composeepub/demo/css/CssReaderFontSizeTest.kt#L55)，设阅读字号 20px | 原有 80px 宽保持，280px 高变为 350px，负上边距 −225px 变为 −281.25px。保护这一特定组合，不能推广到所有固定框 |
 | 角色边界 | 39、40、41 字，居中与左对齐，有无边框，单段与多段 | 复用 [ComplexContainerPaintTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/layout/ComplexContainerPaintTest.kt#L30) 验证段距与分页。分别查标点和行尾补齐使用的短文本条件 |
 
 参考规划中 `12px × 10em = 120px` 的卡片是另一套阅读策略的约定。Compose 应另建卡片样本和外观相近的普通段落，获取当前结果后再决定是否新增保护条件。不能只凭 `width:10em` 或文本长度判断用途。
@@ -214,7 +214,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 合成两行文字，第一行有明显下伸笔画，第二行开头放带浅色背景、底边和下划线的链接。缩小行高使两行绘制范围相交，再增加前置段落，把第二行推到下一页。保留正常行高、无背景、非链接三种反例。用同一份原文分别在普通纸色、深色纸面与带作者背景的页面上验证。
 
 1. **样式和布局。** 记录链接的实际样式跨度、行矩形、基线、来源路径和 `ReaderTextSlice` 的原点及裁剪带。确认行与切片能通过来源关联，避免假定一行只对应一个切片。
-2. **绘制。** 核对 [ReaderPaintPlan](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L653) 中同组普通行内装饰的顺序为“上一行文字 → 本行底色与底边 → 本行文字”。在底色内部、边框、交叠区和裁剪外采点，避开未固定字体的抗锯齿边界。检查[文字装饰准备](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L108)是否重复绘制或遗漏下划线。
+2. **绘制。** 核对 [ReaderPaintPlan](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPage.kt#L653) 中同组普通行内装饰的顺序为“上一行文字 → 本行底色与底边 → 本行文字”。在底色内部、边框、交叠区和裁剪外采点，避开未固定字体的抗锯齿边界。检查[文字装饰准备](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ReaderPagePaint.kt#L108)是否重复绘制或遗漏下划线。
 3. **交互。** 在可见链接中心和裁剪外分别点击。前者返回正确链接及原文位置，后者不得命中被裁去的链接。再给父级增加平移或裁剪，核对选区矩形、搜索高亮和滚动时的同一原文位置。
 4. **隔离变量。** 先只改变绘制配色，再用会改变几何的深色媒体规则复测。前者保留断行和页界，后者按新样式重排。翻页预览回弹后，当前页、阅读进度和图层资源与预览前相符。
 
@@ -222,7 +222,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 
 ### 6.1 逐步统一布局输入
 
-从 [ChapterFlow.block](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L456) 的普通块开始，沿用 `FlowBox`、`PreparedBox` 和 [PreparedChapterFlow](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PreparedChapterFlow.kt)。布局树表示父子约束与来源关系，可先保存活动父盒链。只有确实需要回看兄弟、对子项共同分配宽度或保留续排状态的容器才延长局部数据寿命。
+从 [ChapterFlow.block](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ChapterLayout.kt#L456) 的普通块开始，沿用 `FlowBox`、`PreparedBox` 和 [PreparedChapterFlow](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PreparedChapterFlow.kt)。布局树表示父子约束与来源关系，可先保存活动父盒链。只有确实需要回看兄弟、对子项共同分配宽度或保留续排状态的容器才延长局部数据寿命。
 
 | 边界 | 负责决定 | 不应重复的工作 |
 | --- | --- | --- |
@@ -241,13 +241,13 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 | 机制与入口 | 首批组合及风险 | 验收证据 |
 | --- | --- | --- |
 | 样式输入与条件规则 | 外链相对 URL、嵌套 `@import`、禁用或备用样式表、媒体切换、变量指向图片。单独统计 `@supports`、`@layer`、`@page` | 区分无效、未支持、条件不匹配。扩展时分别验证条件求值、层叠顺序与页盒语义，不将未知块无条件展开 |
-| [文字测量](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L558) | 中西文间距、标点挤压、网址与右引号、RTL 续行、字簇、注号、缺字回退 | 字簇与原文范围连续，逐行核对断点、行尾、基线和命中。对不能合法换行的长串保留对照 |
-| [浮动](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FloatLayout.kt)与[图片绑定](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderDisplayBoxImages.kt) | 内外浮动、窄缝、`clear`、末行图注、页首高图、缺图及整页图后的空标题 | 图注无漏字，显示框与采样尺寸分开。检查页尾裁切和作者强制留白，区分资源缺失与布局错误 |
-| [表格](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TableLayout.kt)、[网格](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TableGrid.kt) | 跨行跨列、重复表头、长格、格内图片与链接、极窄自动表格 | 列来源正确，续格不侵占旁格，重复表头不重复计入原文，表格内链接可点 |
-| [Flex](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FlexLayout.kt)与[多栏](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolLayout.kt) | 窄屏信息栏、格内 Flex、双栏合并格、长短卡片跨页 | 按最终栏宽测量。记录回退原因，检查每栏首尾、跨页续排和短栏是否重复 |
-| [定位](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PositionedLayout.kt)、[竖排](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/VerticalParagraphLayout.kt) | 相对定位、变换、裁剪、竖排 Ruby 与强调符、不同书写方向嵌套 | 逐轴检查包含块、可见边、命中逆变换和选区 |
+| [文字测量](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayout.kt#L558) | 中西文间距、标点挤压、网址与右引号、RTL 续行、字簇、注号、缺字回退 | 字簇与原文范围连续，逐行核对断点、行尾、基线和命中。对不能合法换行的长串保留对照 |
+| [浮动](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FloatLayout.kt)与[图片绑定](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderDisplayBoxImages.kt) | 内外浮动、窄缝、`clear`、末行图注、页首高图、缺图及整页图后的空标题 | 图注无漏字，显示框与采样尺寸分开。检查页尾裁切和作者强制留白，区分资源缺失与布局错误 |
+| [表格](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TableLayout.kt)、[网格](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/TableGrid.kt) | 跨行跨列、重复表头、长格、格内图片与链接、极窄自动表格 | 列来源正确，续格不侵占旁格，重复表头不重复计入原文，表格内链接可点 |
+| [Flex](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/FlexLayout.kt)与[多栏](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/MulticolLayout.kt) | 窄屏信息栏、格内 Flex、双栏合并格、长短卡片跨页 | 按最终栏宽测量。记录回退原因，检查每栏首尾、跨页续排和短栏是否重复 |
+| [定位](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/PositionedLayout.kt)、[竖排](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/VerticalParagraphLayout.kt) | 相对定位、变换、裁剪、竖排 Ruby 与强调符、不同书写方向嵌套 | 逐轴检查包含块、可见边、命中逆变换和选区 |
 | 背景、装饰和私有扩展 | 渐变、背景图、作者整页底色、圆角、边框延续、多看别名、脚注和画廊换帧 | 核对样式来源、画序、合成结果和新旧帧命中。私有扩展用项目约定和样书判断 |
-| 新布局能力 | 当前 [CssDisplay](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyledNode.kt#L243) 没有 Grid 类型。先收集使用该布局的书及现有回退画面 | 若内容重叠或顺序丢失且覆盖面足够，再单独评审轨道、放置、内在尺寸、跨页和降级范围。只识别属性名不能标为布局支持 |
+| 新布局能力 | 当前 [CssDisplay](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/StyledNode.kt#L243) 没有 Grid 类型。先收集使用该布局的书及现有回退画面 | 若内容重叠或顺序丢失且覆盖面足够，再单独评审轨道、放置、内在尺寸、跨页和降级范围。只识别属性名不能标为布局支持 |
 
 ### 6.3 用跨页表格检验职责
 
@@ -259,10 +259,10 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 
 ### 7.1 按同一条原文验证全链路
 
-取一段跨页链接，记录它的 DOM 路径、CFI、各页可见区间与边界。布局输出正文坐标系中的 CSS 像素。画布应用纸面偏移、密度和组变换。点击按相反顺序换回局部坐标，复用 [PageGeometry](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PageGeometry.kt) 与 [PagePosition](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PagePosition.kt#L26) 的契约。
+取一段跨页链接，记录它的 DOM 路径、CFI、各页可见区间与边界。布局输出正文坐标系中的 CSS 像素。画布应用纸面偏移、密度和组变换。点击按相反顺序换回局部坐标，复用 [PageGeometry](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PageGeometry.kt) 与 [PagePosition](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/position/PagePosition.kt#L26) 的契约。
 
 - 在首行、中间行、最后一行分别取点，验证可见点能定位到目标原文，裁剪外和被遮挡区域按实际交互规则命中。检查 `pointer-events`、变换、出血、文字与图片重叠和画廊切帧。
-- 分页与 [连续滚动](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ScrollChapterLayout.kt) 比较相同原文片段。允许页间留白压缩，检查落点、图片位置、选区和上下页接缝。不能用元素所在物理页号替代原文身份。
+- 分页与 [连续滚动](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ScrollChapterLayout.kt) 比较相同原文片段。允许页间留白压缩，检查落点、图片位置、选区和上下页接缝。不能用元素所在物理页号替代原文身份。
 - 对照 `drawEpubPage` 正文直绘与 `drawPaperPage` 整纸绘制时先统一原点和比例。作者整纸背景与出血单独裁决。现有[适配探针的限制](EPUB真机适配流程.md#L135)包括未分组画序和滚动定位精度，涉及嵌套变换时另采组树、裁剪与实际点击证据。
 
 ### 7.2 为每一层定义何时可以复用
@@ -275,9 +275,9 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 | 内容版本或排版算法变化 | 经验证仍适用的原文位置 | 失效对应章节、样式、段落和索引。内容版本不同不能沿用旧页码提示 |
 | 连续改字号、跳章、关书 | 仍有消费者的有效共享资源 | 在异步恢复、发布页面、写缓存、保存进度前核验代次。旧任务退出后释放租约 |
 
-[作者规则缓存](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/css/AuthorStyleCache.kt)跨会话共享要求同路径和非空版本。[章节缓存](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderContentCache.kt#L35)按章节和作者规则实例、视口、深浅及阅读设置等判等。[段落缓存](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayoutCache.kt#L24)只复用适用的普通横排测量，来源需重新绑定。不要将一次测量命中计为整章复用。
+[作者规则缓存](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/css/AuthorStyleCache.kt)跨会话共享要求同路径和非空版本。[章节缓存](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderContentCache.kt#L35)按章节和作者规则实例、视口、深浅及阅读设置等判等。[段落缓存](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/layout/ParagraphLayoutCache.kt#L24)只复用适用的普通横排测量，来源需重新绑定。不要将一次测量命中计为整章复用。
 
-[磁盘分页索引](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ChapterPaginationStore.kt)需显式启用并提供稳定内容版本。若新策略改变断行或页界，同步审查 [layoutFingerprint](../epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1784) 的版本与依赖。新增配置应进入所有受影响的缓存键。算法版本与磁盘记录格式分开处理，旧记录不可用时正常分页重建。
+[磁盘分页索引](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ChapterPaginationStore.kt)需显式启用并提供稳定内容版本。若新策略改变断行或页界，同步审查 [layoutFingerprint](../epubflux-engine/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderSession.kt#L1784) 的版本与依赖。新增配置应进入所有受影响的缓存键。算法版本与磁盘记录格式分开处理，旧记录不可用时正常分页重建。
 
 用同一输入对照完整顺排、稳定前缀、同进程复用、跨进程回放和损坏索引重建。补测中段恢复后的前缀回填、预排被前台接管、快速往返和取消。已有 [ReaderStablePagesTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ReaderStablePagesTest.kt)、[PaginationCacheTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/PaginationCacheTest.kt)、[ChapterPaginationResumeTest](../composeApp/src/desktopTest/kotlin/dev/composeepub/demo/ui/ChapterPaginationResumeTest.kt) 可作为起点。
 
@@ -325,7 +325,7 @@ ReaderPage 草稿批次 → 按显示尺寸绑定图片 → 发布稳定页及�
 
 ~~~sh
 ./gradlew --offline -PportableDesktopTests=true \
-  :epub-engine:desktopTest --rerun \
+  :epubflux-engine:desktopTest --rerun \
   :composeApp:desktopTest --rerun \
   --tests '*CssCalculationTest' --tests '*CssStructuralSelectorTest' \
   --tests '*ComplexContainerPaintTest' --tests '*ReaderPagePaintTest' \
@@ -343,7 +343,7 @@ python3 -m unittest discover -s tools -p 'test_capture_tools.py'
 ### 9.2 后续按改动扩大验证
 
 ~~~sh
-./gradlew --offline -PportableDesktopTests=true :epub-engine:desktopTest :composeApp:desktopTest
+./gradlew --offline -PportableDesktopTests=true :epubflux-engine:desktopTest :composeApp:desktopTest
 ./gradlew --offline checkPublicApi
 python3 tools/capture_compose.py --help
 python3 tools/compare_layout.py --help

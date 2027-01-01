@@ -41,16 +41,16 @@ public final class dev/composeepub/compose/EpubReaderState {
 
 public final class dev/composeepub/compose/EpubReaderStateKt {
 	public static final fun EpubReader (Ldev/composeepub/compose/EpubReaderState;Landroidx/compose/ui/Modifier;Ldev/composeepub/compose/EpubReaderOptions;ZLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
-	public static final fun rememberEpubReaderState (Ldev/composeepub/engine/EpubEngine;Ldev/composeepub/engine/EpubReadingRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
-	public static final fun rememberEpubReaderStateWithLocation (Ldev/composeepub/engine/EpubEngine;Ldev/composeepub/engine/EpubResumeRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
+	public static final fun rememberEpubReaderState (Ldev/composeepub/engine/EpubFlux;Ldev/composeepub/engine/EpubReadingRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
+	public static final fun rememberEpubReaderStateWithLocation (Ldev/composeepub/engine/EpubFlux;Ldev/composeepub/engine/EpubResumeRequest;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
 }
 
 public final class dev/composeepub/compose/EpubReadingKt {
-	public static final fun EpubReader (Ldev/composeepub/engine/EpubEngine;Ldev/composeepub/engine/EpubReadingRequest;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V
+	public static final fun EpubReader (Ldev/composeepub/engine/EpubFlux;Ldev/composeepub/engine/EpubReadingRequest;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V
 }
 
 public final class dev/composeepub/compose/RememberEpubSessionKt {
-	public static final fun rememberEpubSession (Ldev/composeepub/engine/EpubEngine;Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
+	public static final fun rememberEpubSession (Ldev/composeepub/engine/EpubFlux;Lokio/Path;Ldev/composeepub/demo/position/ReaderPosition;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;II)Lkotlin/Result;
 }
 
 public final class dev/composeepub/demo/ui/ComposableSingletons$ReaderFootnotePopupKt {

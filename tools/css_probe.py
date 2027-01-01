@@ -164,7 +164,7 @@ def supplement(rows):
 
 
 def source_fingerprints():
-    engine = ROOT / "epub-engine/src"
+    engine = ROOT / "epubflux-engine/src"
     tools = ROOT / "tools"
     production = [path for target in ("commonMain", "desktopMain") for path in (engine / target).rglob("*.kt")]
     probe = [engine / "desktopTest/kotlin/dev/composeepub/demo/css/CssParsingProbeTest.kt",
@@ -189,7 +189,7 @@ def run_probe(args):
         write_requests(requests, rows)
         gradle = [str(ROOT / "gradlew"), "--console=plain", *([] if args.online else ["--offline"])]
         env = dict(os.environ, COMPOSE_EPUB_CSS_PROBE_INPUT=str(requests), COMPOSE_EPUB_CSS_PROBE_OUTPUT=str(responses))
-        subprocess.run([*gradle, ":epub-engine:desktopTest", "--rerun", "--tests", TEST], cwd=ROOT, env=env, check=True)
+        subprocess.run([*gradle, ":epubflux-engine:desktopTest", "--rerun", "--tests", TEST], cwd=ROOT, env=env, check=True)
         if source_fingerprints() != fingerprints:
             raise ValueError("探针运行期间引擎或采集源码发生变化")
         results = read_results(responses, rows)

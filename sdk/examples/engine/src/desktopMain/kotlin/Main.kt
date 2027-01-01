@@ -1,5 +1,5 @@
 import androidx.compose.ui.graphics.ImageBitmap
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
@@ -9,7 +9,7 @@ import okio.Path.Companion.toPath
 
 fun main(args: Array<String>) {
     require(args.size in 1..2) { "请传入 EPUB 绝对路径，可选第二个参数为待新建的帧输出目录" }
-    val engine = desktopEpubEngine("build/epub-images".toPath())
+    val engine = desktopEpubFlux("build/epub-images".toPath())
     val output = args.getOrNull(1)?.let { Files.createDirectory(File(it).toPath()).toFile() }
     runBlocking {
         val path = args.first().toPath()

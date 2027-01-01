@@ -158,7 +158,7 @@ class DesktopCaptureSourcesTest(unittest.TestCase):
     def test_desktop_backend_changes_are_part_of_production_digest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            desktop = root / "epub-engine/src/desktopMain/kotlin/DesktopBookFonts.kt"
+            desktop = root / "epubflux-engine/src/desktopMain/kotlin/DesktopBookFonts.kt"
             common = root / "epub-compose/src/commonMain/kotlin/ReaderPaper.kt"
             capture = root / "composeApp/src/desktopTest/kotlin/dev/composeepub/demo/capture/Capture.kt"
             script = root / "tools/capture_compose.py"

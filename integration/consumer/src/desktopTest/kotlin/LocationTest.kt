@@ -2,7 +2,7 @@ import dev.composeepub.engine.EpubLocation
 import dev.composeepub.engine.EpubPageHint
 import dev.composeepub.engine.EpubPosition
 import dev.composeepub.engine.EpubResumeRequest
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import dev.composeepub.engine.readWithLocation
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,7 +18,7 @@ class LocationTest {
     fun 旧会话与新入口双向复用完整滚动记录() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 val original = engine.withBook(file, contentRevision = "v1") { old ->
                     old.reading.scrolling.enabled = true
                     old.reading.layout(320, 360)
@@ -55,7 +55,7 @@ class LocationTest {
     fun 分页保存版本与页号且无版本时只按原文恢复() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 var saved: EpubLocation? = null
                 engine.readWithLocation(EpubResumeRequest(file, contentRevision = "v1"), { saved = it }) { book ->
                     assertNull(book.currentLocation)
@@ -80,7 +80,7 @@ class LocationTest {
     fun 滚动退出提交精确偏移且版本或指纹变化时回退原文() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 var saved: EpubLocation? = null
                 engine.readWithLocation(EpubResumeRequest(file, contentRevision = "v1"), { saved = it }) { book ->
                     book.scrolling.enabled = true

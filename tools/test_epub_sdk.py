@@ -19,7 +19,7 @@ class SdkVersionTest(unittest.TestCase):
     def test_接入坐标与版本文件一致(self):
         for guide in ("README.md", "sdk/README.md", "docs/快速接入.md"):
             text = (ROOT / guide).read_text(encoding="utf-8")
-            for library in ("epub-engine", "epub-compose"):
+            for library in ("epubflux-engine", "epub-compose"):
                 versions = re.findall(fr'dev\.composeepub:{library}:([^"]+)"', text)
                 expected = [VERSION, VERSION + "-SNAPSHOT"] if guide == "README.md" else [VERSION]
                 self.assertEqual(expected, versions, guide)
@@ -28,7 +28,7 @@ class SdkVersionTest(unittest.TestCase):
         self.assertIn(f"## {VERSION}（", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
 
     def test_随包项目选择对应库和解压仓库(self):
-        for name, lib in (("engine", "epub-engine"), ("compose-reader", "epub-compose")):
+        for name, lib in (("engine", "epubflux-engine"), ("compose-reader", "epub-compose")):
             props = ROOT / "sdk/examples" / name / "gradle.properties"
             self.assertIn(f"epubLibrary={lib}", props.read_text().splitlines())
         props = ROOT / "sdk/consumer/gradle.properties"
@@ -68,11 +68,11 @@ class SdkDeliveryTest(unittest.TestCase):
 
     def test_接入包和各平台引擎源码附有完整表情数据许可(self):
         name = "licenses/Unicode-3.0.txt"
-        original = (ROOT / "epub-engine/src/commonMain/resources" / name).read_bytes()
+        original = (ROOT / "epubflux-engine/src/commonMain/resources" / name).read_bytes()
         with ZipFile(ARCHIVE) as sdk:
             self.assertEqual(original, sdk.read(name))
             for suffix in ("", "-android", "-desktop", "-iosarm64", "-iossimulatorarm64"):
-                module = "epub-engine" + suffix
+                module = "epubflux-engine" + suffix
                 path = f"repository/dev/composeepub/{module}/{VERSION}/{module}-{VERSION}-sources.jar"
                 with self.subTest(module=module), ZipFile(BytesIO(sdk.read(path))) as sources:
                     self.assertEqual(original, sources.read(name))
@@ -86,7 +86,7 @@ class SdkDeliveryTest(unittest.TestCase):
         self.replace_entry("version.txt", b"0.0.0")
         self.package("version.txt 与发布版本")
         self.assertFalse(self.output.exists())
-        module = "epub-engine-desktop"
+        module = "epubflux-engine-desktop"
         self.replace_entry(f"repository/dev/composeepub/{module}/{VERSION}/{module}-{VERSION}.jar", b"bad")
         self.package("摘要不匹配")
         self.assertFalse(self.output.exists())

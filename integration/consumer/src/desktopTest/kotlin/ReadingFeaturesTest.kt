@@ -7,7 +7,7 @@ import dev.composeepub.engine.EpubScrollSlice
 import dev.composeepub.engine.EpubScrolling
 import dev.composeepub.engine.EpubSearchUpdate
 import dev.composeepub.engine.EpubTextStyle
-import dev.composeepub.engine.desktopEpubEngine
+import dev.composeepub.engine.desktopEpubFlux
 import dev.composeepub.engine.read
 import dev.composeepub.engine.readEpubMetadata
 import kotlin.test.Test
@@ -39,7 +39,7 @@ class ReadingFeaturesTest {
                 assertNull(group.chapterIndex)
                 val target = group.children.last()
                 assertEquals("end", target.fragment)
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     book.layout(300, 420)
                     val start = book.currentCfi
                     assertNull(book.goToContents(group))
@@ -56,7 +56,7 @@ class ReadingFeaturesTest {
     fun 搜索逐章累计并重验命中和会话() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 val request = EpubReadingRequest(file)
                 val match = engine.read(request) { book ->
                     book.layout(300, 420)
@@ -89,7 +89,7 @@ class ReadingFeaturesTest {
     ) { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     book.layout(300, 420)
                     val original = assertNotNull(book.currentCfi)
                     val match = book.search.scan("隐藏航线").single()
@@ -105,7 +105,7 @@ class ReadingFeaturesTest {
     fun 样式重排保留原文位置() = withFixture<Unit> { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     book.layout(300, 420)
                     assertTrue(book.turnPage(true))
                     val original = assertNotNull(book.currentPage)
@@ -126,7 +126,7 @@ class ReadingFeaturesTest {
         runBlocking {
             withTimeout(30_000) {
                 var saved: String? = null
-                desktopEpubEngine(cache).read(EpubReadingRequest(file), { saved = it }) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file), { saved = it }) { book ->
                     book.layout(300, 320)
                     val scroll = book.scrolling
                     scroll.enabled = true
@@ -163,7 +163,7 @@ class ReadingFeaturesTest {
     fun 退出会话保存最后一次用户滚动并按原文恢复() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                val engine = desktopEpubEngine(cache)
+                val engine = desktopEpubFlux(cache)
                 var saved: String? = null
                 val last = engine.read(EpubReadingRequest(file), { saved = it }) { book ->
                     book.layout(300, 320)
@@ -192,7 +192,7 @@ class ReadingFeaturesTest {
     fun 重取排版结果时复用已访问的切片且导航后旧窗口不能参与命中() = withFixture { file, cache ->
         runBlocking {
             withTimeout(30_000) {
-                desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                     val scroll = book.scrolling
                     scroll.enabled = true
                     book.layout(300, 320)
@@ -236,7 +236,7 @@ class ReadingFeaturesTest {
             </style><p>港口</p><p id="night">夜间航线</p><p id="day">白天航线</p>""",
     ) { file, cache ->
         runBlocking {
-            desktopEpubEngine(cache).read(EpubReadingRequest(file)) { book ->
+            desktopEpubFlux(cache).read(EpubReadingRequest(file)) { book ->
                 book.layout(320, 360)
                 val night = book.search.scan("夜间航线").single()
                 val day = book.search.scan("白天航线").single()

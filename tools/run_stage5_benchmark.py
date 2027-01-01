@@ -22,7 +22,7 @@ SCENARIOS = (
 
 
 def source_identity():
-    modules = ("epub-engine", "epub-compose", "composeApp")
+    modules = ("epubflux-engine", "epub-compose", "composeApp")
     paths = [p for module in modules for p in (ROOT / module / "src").rglob("*") if p.is_file()]
     paths += [ROOT / module / "build.gradle.kts" for module in modules]
     paths += [ROOT / name for name in (

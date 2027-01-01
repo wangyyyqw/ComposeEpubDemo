@@ -12,7 +12,8 @@ from capture_android import ROOT, copy_project
 from compare_android_benchmark import ACTIONS, BOOKS, compare, frame_stats, memory_diagnostic_stats, pss_stats, summarize
 
 PAPER = Path("epub-compose/src/commonMain/kotlin/dev/composeepub/demo/ui/ReaderPaper.kt")
-UI = Path("epub-engine/src/commonMain/kotlin/dev/composeepub/demo/ui")
+UI_PATH = Path("src/commonMain/kotlin/dev/composeepub/demo/ui")
+UI = "epubflux-engine" / UI_PATH
 
 
 def report(duration):
@@ -143,10 +144,13 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn("layerObserver", paper)
             self.assertEqual(1, paper.count('"paperPrepare"'))
             self.assertEqual(1, paper.count('"paperRecord"'))
-            code = (project / UI / "ReaderSession.kt").read_text()
+            activity = (project / "composeApp/src/androidMain/kotlin/BenchmarkActivity.kt").read_text()
+            self.assertIn("import dev.composeepub.engine.EpubEngine", activity)
+            ui = project / "epub-engine" / UI_PATH
+            code = (ui / "ReaderSession.kt").read_text()
             self.assertLess(code.index('timer.sample("cascade")'), code.index("val coordinates = reusable?.coordinates"))
             self.assertIn("if (!firstPageMeasured && added.isNotEmpty())", code)
-            layout = project / UI.parent / "layout"
+            layout = ui.parent / "layout"
             self.assertIn("benchmarkTextMeasurement { measurer.measure(", (layout / "ParagraphLayout.kt").read_text())
             self.assertNotIn("withTextStyleCache", (layout / "BenchmarkTextMeasurement.kt").read_text())
 
@@ -175,10 +179,10 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn('if (cached != null) timer.sample("cascade")', code)
             self.assertIn("fun benchmarkBytes()", (ui / "BookFonts.kt").read_text())
             self.assertIn("withBenchmarkTextMeasurement { measurer.measure(", (layout / "ParagraphLayout.kt").read_text())
-            self.assertIn("ThreadLocal<BenchmarkFirstPage?>()", (project / "epub-engine/src/androidMain/kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.android.kt").read_text())
+            self.assertIn("ThreadLocal<BenchmarkFirstPage?>()", (project / "epubflux-engine/src/androidMain/kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.android.kt").read_text())
             path = "kotlin/dev/composeepub/demo/layout/BenchmarkTextMeasurement.kt"
-            self.assertTrue((project / "epub-engine/src/commonMain" / path).is_file())
-            self.assertFalse((project / "epub-engine/src/androidMain" / path).exists())
+            self.assertTrue((project / "epubflux-engine/src/commonMain" / path).is_file())
+            self.assertFalse((project / "epubflux-engine/src/androidMain" / path).exists())
 
     def test_first_nonempty_batch_is_measured_before_delivery(self):
         source = (ROOT / UI / "ReaderSession.kt").read_text()

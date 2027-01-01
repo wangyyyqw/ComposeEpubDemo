@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubPageData
 import dev.composeepub.engine.EpubPalette
 import dev.composeepub.engine.EpubReadingRequest
@@ -17,7 +17,7 @@ import dev.composeepub.engine.read
 import okio.Path
 
 /** 当前页还会用于合成中间帧，回调只读取位图。 */
-suspend fun readPages(engine: EpubEngine, path: Path, onFrame: ((String, ImageBitmap) -> Unit)? = null) {
+suspend fun readPages(engine: EpubFlux, path: Path, onFrame: ((String, ImageBitmap) -> Unit)? = null) {
     engine.read(EpubReadingRequest(path)) { book ->
         val first = book.layout(360, 480, fontSize = 18f)
         println("《${book.title}》  ${book.chapterTitle}")

@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ComposeEpubDemo"
-include(":epub-engine", ":epub-compose", ":composeApp")
+include(":epubflux-engine", ":epub-compose", ":composeApp")

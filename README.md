@@ -1,6 +1,6 @@
-# Compose EPUB
+# EpubFlux
 
-用 Kotlin Multiplatform 构建 EPUB 阅读器。可以直接嵌入 Compose 阅读区域，也可以取得分页结果，在自己的画布上绘制正文、标注和翻页动画。
+EpubFlux 是基于 Kotlin Multiplatform 的 EPUB 排版与渲染引擎。可以直接取得分页结果，在自己的画布上绘制正文、标注和翻页动画，也可以嵌入配套的 Compose 阅读组件。
 
 支持 Android API 24+、桌面 JVM 17 和 iOS arm64 真机及模拟器。排版使用 Compose UI。当前提供源码和本地构建方式，尚未发布到公共 Maven 仓库。
 
@@ -11,7 +11,7 @@
 | 想做什么 | 模块 | 示例 |
 | --- | --- | --- |
 | 嵌入阅读界面，支持左右覆盖翻页、连续滚动和脚注交互 | [epub-compose](epub-compose)，已传递依赖引擎 | [阅读组件](sdk/examples/compose-reader/src/commonMain/kotlin/Reader.kt) |
-| 自行管理分页、搜索、目录、命中测试、原文位置和绘制 | [epub-engine](epub-engine) | [离屏绘制与翻页预览](sdk/examples/engine/src/commonMain/kotlin/Read.kt) |
+| 自行管理分页、搜索、目录、命中测试、原文位置和绘制 | [epubflux-engine](epubflux-engine) | [离屏绘制与翻页预览](sdk/examples/engine/src/commonMain/kotlin/Read.kt) |
 | 参考文件导入、书架、偏好、书签和进度存储的实现 | [composeApp](composeApp) | [完整阅读器 Demo](#运行阅读器-demo) |
 
 引擎主要处理可重排 EPUB。固定版支持单图等场景，复杂固定版仍有限制。音视频播放由宿主处理。详见[多看扩展兼容性](docs/多看扩展兼容性.md)和[样式回归场景](docs/EPUB样式回归.md#场景索引)。
@@ -33,7 +33,7 @@ book="/绝对路径/书籍.epub"
 ```sh
 out="$(mktemp -d)"
 python3 tools/build_style_epub.py --out "$out/样式回归.epub"
-./gradlew --offline -p sdk/examples -PepubLibrary=epub-engine run \
+./gradlew --offline -p sdk/examples -PepubLibrary=epubflux-engine run \
     --args="\"$out/样式回归.epub\" \"$out/帧输出\""
 ```
 
@@ -43,18 +43,18 @@ python3 tools/build_style_epub.py --out "$out/样式回归.epub"
 
 ### 已有候选包
 
-仅适用于已取得 `0.2.0-rc.4` 的项目。先[校验并解压](docs/快速接入.md#先运行示例)到 `libs/compose-epub-0.2.0-rc.4/`。从旧候选包升级请先核对[二进制兼容性与重新编译要求](docs/快速接入.md#从旧候选版升级)。首版用户另请阅读[迁移说明](docs/快速接入.md#从首版迁移)。
+仅适用于已取得 `0.2.0-rc.5` 的项目。先[校验并解压](docs/快速接入.md#先运行示例)到 `libs/compose-epub-0.2.0-rc.5/`。从旧候选包升级请先核对[引擎改名与重新编译要求](docs/快速接入.md#从旧候选版升级)。首版用户另请阅读[迁移说明](docs/快速接入.md#从首版迁移)。
 
 ```kotlin
 // settings.gradle.kts 的 dependencyResolutionManagement.repositories
 exclusiveContent {
-    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.4/repository") } }
+    forRepository { maven { url = uri("libs/compose-epub-0.2.0-rc.5/repository") } }
     filter { includeGroup("dev.composeepub") }
 }
 
 // build.gradle.kts 的 commonMain.dependencies，二选一
-implementation("dev.composeepub:epub-compose:0.2.0-rc.4")
-// implementation("dev.composeepub:epub-engine:0.2.0-rc.4")
+implementation("dev.composeepub:epub-compose:0.2.0-rc.5")
+// implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5")
 ```
 
 ### 使用当前源码
@@ -66,24 +66,24 @@ implementation("dev.composeepub:epub-compose:0.2.0-rc.4")
 includeBuild("../ComposeEpubDemo")
 
 // build.gradle.kts 的 commonMain.dependencies，二选一
-implementation("dev.composeepub:epub-compose:0.2.0-rc.4-SNAPSHOT")
-// implementation("dev.composeepub:epub-engine:0.2.0-rc.4-SNAPSHOT")
+implementation("dev.composeepub:epub-compose:0.2.0-rc.5-SNAPSHOT")
+// implementation("dev.composeepub:epubflux-engine:0.2.0-rc.5-SNAPSHOT")
 ```
 
 ### 显示阅读区域
 
-用 [平台工厂](docs/快速接入.md#创建引擎和选择文件) 创建并复用 `EpubEngine`，传入可持续读取的本地文件路径。宿主按书保存 CFI 原文位置，组件退出时释放会话。引擎默认允许加载远程图片，仅阅读本地内容时可[关闭远程加载](docs/API使用指南.md#控制图片来源远程加载和缓存)。
+用 [平台工厂](docs/快速接入.md#创建引擎和选择文件) 创建并复用 `EpubFlux`，传入可持续读取的本地文件路径。宿主按书保存 CFI 原文位置，组件退出时释放会话。引擎默认允许加载远程图片，仅阅读本地内容时可[关闭远程加载](docs/API使用指南.md#控制图片来源远程加载和缓存)。
 
 ```kotlin
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import dev.composeepub.compose.EpubReader
-import dev.composeepub.engine.EpubEngine
+import dev.composeepub.engine.EpubFlux
 import dev.composeepub.engine.EpubReadingRequest
 import okio.Path
 
 @Composable
-fun Reader(engine: EpubEngine, file: Path, saved: String?, save: (String) -> Unit) {
+fun Reader(engine: EpubFlux, file: Path, saved: String?, save: (String) -> Unit) {
     EpubReader(
         engine = engine,
         request = EpubReadingRequest(file, saved),
@@ -116,7 +116,7 @@ fun Reader(engine: EpubEngine, file: Path, saved: String?, save: (String) -> Uni
 ## 验证与复现
 
 ```sh
-./gradlew --offline :epub-engine:desktopTest
+./gradlew --offline :epubflux-engine:desktopTest
 ./gradlew --offline -p integration/consumer --include-build "$PWD" desktopTest
 ./gradlew --offline -p integration/consumer --include-build "$PWD" -PwithReader desktopTest
 ```
@@ -125,4 +125,4 @@ fun Reader(engine: EpubEngine, file: Path, saved: String?, save: (String) -> Uni
 
 ## 许可
 
-[Apache License 2.0](LICENSE) · [第三方声明与授权范围](THIRD_PARTY_NOTICES.md) · [Unicode 数据许可](epub-engine/src/commonMain/resources/licenses/Unicode-3.0.txt) · [英文断词数据许可](epub-engine/src/commonMain/resources/hyphenation/LICENSE.txt)
+[Apache License 2.0](LICENSE) · [第三方声明与授权范围](THIRD_PARTY_NOTICES.md) · [Unicode 数据许可](epubflux-engine/src/commonMain/resources/licenses/Unicode-3.0.txt) · [英文断词数据许可](epubflux-engine/src/commonMain/resources/hyphenation/LICENSE.txt)

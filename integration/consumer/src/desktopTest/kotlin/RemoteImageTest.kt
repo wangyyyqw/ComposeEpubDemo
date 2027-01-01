@@ -42,7 +42,7 @@ class RemoteImageTest {
             val body = remoteBody.replace(url, "http://127.0.0.1:${server.address.port}/redirect")
             withFixture(firstBody = body) { file, cache ->
                 runBlocking {
-                    val base = desktopEpubEngine(cache)
+                    val base = desktopEpubFlux(cache)
                     suspend fun request(sources: EpubImageSources, redirects: Int = 0) =
                         base.withImages(EpubImageOptions(EpubImageDecoder(decode = { ImageBitmap(20, 10) }),
                             EpubImageCache(maxBytes = 0), EpubImageLimits(maxRedirects = redirects), sources))
@@ -74,7 +74,7 @@ class RemoteImageTest {
                     cache = disk,
                     sources = EpubImageSources(loadRemote = { byteArrayOf(1, 2) }),
                 )
-                desktopEpubEngine(cache).withImages(options).read(EpubReadingRequest(file)) { book ->
+                desktopEpubFlux(cache).withImages(options).read(EpubReadingRequest(file)) { book ->
                     assertTrue(book.layout(320, 360).data.images.single().bitmap != null)
                     assertTrue(book.goToChapter(1).data.images.single().bitmap != null)
                 }
@@ -103,7 +103,7 @@ class RemoteImageTest {
                 }),
             )
             suspend fun open(mode: EpubRemoteMode): IntSize? {
-                val engine = desktopEpubEngine(cache).withImages(options.copy(sources = options.sources.copy(remote = mode)))
+                val engine = desktopEpubFlux(cache).withImages(options.copy(sources = options.sources.copy(remote = mode)))
                 return engine.firstImageSize(file)
             }
             assertNull(open(EpubRemoteMode.CacheOnly))
@@ -126,7 +126,7 @@ class RemoteImageTest {
                 decoder = EpubImageDecoder(decode = { bytes -> ImageBitmap(bytes.first().toInt(), 10) }),
                 sources = EpubImageSources(loadRemote = { byteArrayOf((++calls).toByte()) }),
             )
-            val engine = desktopEpubEngine(cache)
+            val engine = desktopEpubFlux(cache)
             assertEquals(IntSize(1, 10), engine.withImages(options).firstImageSize(file))
             val disabled = options.copy(cache = EpubImageCache(maxEntries = 0))
             assertEquals(IntSize(2, 10), engine.withImages(disabled).firstImageSize(file))
@@ -146,7 +146,7 @@ class RemoteImageTest {
                 )
                 suspend fun attempt(load: suspend (EpubRemoteImageRequest) -> ByteArray?) {
                     val sources = EpubImageSources(loadRemote = load)
-                    assertNull(desktopEpubEngine(cache).withImages(options.copy(sources = sources)).firstImageSize(file))
+                    assertNull(desktopEpubFlux(cache).withImages(options.copy(sources = sources)).firstImageSize(file))
                 }
                 attempt { byteArrayOf(1, 2, 3, 4) }
                 attempt { null }
@@ -168,7 +168,7 @@ class RemoteImageTest {
                     started.complete(Unit)
                     try { awaitCancellation() } finally { stopped.complete(Unit) }
                 })
-                val engine = desktopEpubEngine(cache).withImages(EpubImageOptions(sources = sources))
+                val engine = desktopEpubFlux(cache).withImages(EpubImageOptions(sources = sources))
                 val load = async { engine.firstImageSize(file) }
                 started.await()
                 load.cancelAndJoin()
