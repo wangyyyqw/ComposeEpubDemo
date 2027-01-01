@@ -6,7 +6,7 @@
 
 引擎基于 Kotlin Multiplatform，使用 Compose UI 排版，支持 Android API 24+、桌面 JVM 17 和 iOS arm64 真机及模拟器。
 
-[项目主页与复杂排版实拍](https://wangyyyqw.github.io/EpubFlux/) · [下载 SDK 0.2.0-rc.5](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5) · [真机截图与 APK](#示例阅读器真机截图) · [运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
+[项目主页与复杂排版实拍](https://wangyyyqw.github.io/EpubFlux/) · [下载 SDK 0.2.0-rc.6](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.6) · [真机截图与 APK](#示例阅读器真机截图) · [运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
 
 ## 引擎能做什么
 
@@ -35,9 +35,9 @@
 | :---: | :---: | :---: |
 | [![《西游记》的朱红首字下沉和地支上方的拼音](site/images/preview/journey.webp)](site/images/journey.webp) | [![《红楼梦脂评汇校本》正文中穿插不同颜色和字号的夹批](site/images/preview/honglou.webp)](site/images/honglou.webp) | [![《EPub指南——从入门到放弃》的两级表头、省线表和三线表](site/images/preview/tables.webp)](site/images/tables.webp) |
 
-[下载 Android 调试版 APK](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk) · [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk.sha256)
+[下载 Android 调试版 APK](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.6/EpubFlux-reader-android-0.2.0-rc.6-debug.apk) · [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.6/EpubFlux-reader-android-0.2.0-rc.6-debug.apk.sha256)
 
-Android 示例阅读器与 SDK 的版本均为 `0.2.0-rc.5`。APK 包含新版书架，支持 Android API 24 及以上。截图中的书籍需自行导入。
+Android 示例阅读器与 SDK 的版本均为 `0.2.0-rc.6`。书架按需加载封面，升级后无需重新导入已有书籍。APK 支持 Android API 24 及以上，截图中的书籍需自行导入。
 
 ## 从源码试读
 
@@ -63,20 +63,20 @@ python3 tools/build_style_epub.py --out "$out/样式回归.epub"
 可以使用 GitHub 预发布版随附的本地 Maven 仓库，也可以直接接入源码。以下示例使用 Kotlin 2.2.21 和 Compose Multiplatform 1.9.3。
 
 <details>
-<summary>使用 0.2.0-rc.5 SDK 中的 Maven 仓库</summary>
+<summary>使用 0.2.0-rc.6 SDK 中的 Maven 仓库</summary>
 
-下载 [SDK 压缩包](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-0.2.0-rc.5.zip)和 [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-0.2.0-rc.5.zip.sha256)，[校验并解压](docs/快速接入.md#先运行示例)到 `libs/EpubFlux-0.2.0-rc.5/`。从旧版升级请先核对[改名与重新编译要求](docs/快速接入.md#从旧候选版升级)。
+下载 [SDK 压缩包](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.6/EpubFlux-0.2.0-rc.6.zip)和 [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.6/EpubFlux-0.2.0-rc.6.zip.sha256)，[校验并解压](docs/快速接入.md#先运行示例)到 `libs/EpubFlux-0.2.0-rc.6/`。从旧版升级请先核对[升级说明](docs/快速接入.md#从旧候选版升级)。
 
 ```kotlin
 // settings.gradle.kts 的 dependencyResolutionManagement.repositories
 exclusiveContent {
-    forRepository { maven { url = uri("libs/EpubFlux-0.2.0-rc.5/repository") } }
+    forRepository { maven { url = uri("libs/EpubFlux-0.2.0-rc.6/repository") } }
     filter { includeGroup("dev.epubflux") }
 }
 
 // build.gradle.kts 的 commonMain.dependencies，二选一
-implementation("dev.epubflux:epubflux-engine:0.2.0-rc.5")
-// implementation("dev.epubflux:epub-compose:0.2.0-rc.5")
+implementation("dev.epubflux:epubflux-engine:0.2.0-rc.6")
+// implementation("dev.epubflux:epub-compose:0.2.0-rc.6")
 ```
 
 </details>
@@ -90,9 +90,9 @@ implementation("dev.epubflux:epubflux-engine:0.2.0-rc.5")
 includeBuild("../EpubFlux")
 
 // build.gradle.kts 的 commonMain.dependencies
-implementation("dev.epubflux:epubflux-engine:0.2.0-rc.5-SNAPSHOT")
+implementation("dev.epubflux:epubflux-engine:0.2.0-rc.6-SNAPSHOT")
 // 如需直接嵌入阅读组件，用下一行替换上一行，组件已包含引擎依赖
-// implementation("dev.epubflux:epub-compose:0.2.0-rc.5-SNAPSHOT")
+// implementation("dev.epubflux:epub-compose:0.2.0-rc.6-SNAPSHOT")
 ```
 
 桌面端还需提供 Skia 运行时，配置见[示例工程](sdk/examples/build.gradle.kts)。使用阅读组件时请启用 Compose Multiplatform 和 Kotlin Compose 编译插件。

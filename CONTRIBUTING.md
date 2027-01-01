@@ -53,7 +53,7 @@ exclusiveContent {
 
 第一条验证图片解码、采样与预算、离线及缓存策略、取消加载、行框与来源、竖排列、表格与图片、配色绘制、宿主字体回退、完整位置互通、跨页高亮、目录、搜索、重排、滚动、书内链接、图文脚注及会话释放。第二条还验证组件换书、正文绘制、左右覆盖翻页、按钮与拖动、切换连续滚动和退出释放。
 
-验证 `0.2.0-rc.5` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.epubflux`。
+验证 `0.2.0-rc.6` 请直接在[解压包内运行验收](docs/快速接入.md#验证解压包)。旧版 `0.2.0-rc.1` 缺少 `layoutForColorScheme`，请用其自带的测试。使用与解压包匹配的源码时，可在上述两条命令中追加 `-PepubSdk=/解压目录的绝对路径`，按包内的 `version.txt` 选取版本，只从该目录的 `repository/` 解析 `dev.epubflux`。
 
 ## 检查版本兼容性
 
@@ -75,7 +75,7 @@ Android 和 iOS 的应用标识为 `dev.epubflux`。三端使用独立的新书�
 | Windows | `%LOCALAPPDATA%\EpubFlux\library` |
 | Linux | `$XDG_DATA_HOME/EpubFlux/library`，未设置时为 `~/.local/share/EpubFlux/library` |
 
-Android 阅读器的 `versionName` 直接读取 [sdk/version.txt](sdk/version.txt)。发布新版本时只需在该文件更新版本号。`versionCode` 由主版本、两位次版本、两位补丁号和三位候选序号组成。候选序号范围为 1 至 998，正式版使用 999。例如 `0.2.0-rc.5` 对应 `200005`，`0.2.0` 对应 `200999`。
+Android 阅读器的 `versionName` 直接读取 [sdk/version.txt](sdk/version.txt)。发布新版本时只需在该文件更新版本号。`versionCode` 由主版本、两位次版本、两位补丁号和三位候选序号组成。候选序号范围为 1 至 998，正式版使用 999。例如 `0.2.0-rc.6` 对应 `200006`，`0.2.0` 对应 `200999`。
 
 Android 和 macOS 的示例阅读器需要 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`，这些文件未随仓库分发。将三个文件放在仓外同一目录，用 `EPUB_READER_FONTS_DIR` 或优先级更高的 `-PreaderFontsDir=/绝对路径/字体目录` 指定。构建时按[字体清单](composeApp/reader-fonts.tsv)校验文件长度和 SHA-256。
 
