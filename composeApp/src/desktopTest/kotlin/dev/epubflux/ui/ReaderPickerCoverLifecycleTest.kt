@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.IntSize
 import dev.epubflux.library.BookEntry
 import dev.epubflux.library.LibraryStore
+import dev.epubflux.library.ShelfStack
 import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
@@ -36,6 +37,43 @@ import kotlin.test.assertTrue
 
 /** 真实书库与 Picker 入口，假 common 计划只测试生命周期，不证明 Android 物理内存。 */
 class ReaderPickerCoverLifecycleTest {
+    @Test
+    fun `两百本书先展示目录再加载可见和邻近封面且往返淘汰最久未用项`() =
+        withPickerCovers(PickerCoverOptions(maxSize = IntSize(320, 480), pixelLimit = 64L * 1024 * 1024)) { f ->
+            repeat(200) { f.library.importBook(f.writeBook("第${it}本")) }
+            f.load()
+            assertEquals(0, f.decodes.get())
+            val books = f.picker.shelf.books
+            val stacks = books.map { ShelfStack(listOf(it)) }
+            suspend fun scroll(first: Int) {
+                val range = first..minOf(first + 8, books.lastIndex)
+                f.picker.showCovers(shelfCoverWindow(stacks, range, grid = true))
+                assertTrue(range.all { books[it].id in f.picker.shelf.covers })
+                assertTrue(f.pool.usage.bitmapCount <= 48)
+            }
+            scroll(0)
+            assertEquals(12, f.decodes.get())
+            val first = assertNotNull(f.picker.shelf.covers[books[0].id])
+            for (start in 9..36 step 9) scroll(start)
+            f.picker.showCovers(books.take(1))
+            scroll(45)
+            assertSame(first, f.picker.shelf.covers[books[0].id])
+            assertNull(f.picker.shelf.covers[books[1].id])
+            for (start in 54..199 step 9) scroll(start)
+            assertNull(f.picker.shelf.covers[books[0].id])
+            scroll(0)
+            assertEquals(48, f.pool.usage.bitmapCount)
+            assertEquals(48L * 320 * 480 * 4, f.pool.usage.estimatedBitmapBytes)
+        }
+
+    @Test
+    fun `优先请求可见书籍并按网格和列表限制堆叠预览且去重`() {
+        val books = (1..9).map { BookEntry("$it", "书$it", "", true) }
+        val stacks = listOf(ShelfStack(books.take(2)), ShelfStack(books.drop(1)), ShelfStack(books.takeLast(1)))
+        assertEquals(listOf("2", "3", "4", "5", "9", "1"), shelfCoverWindow(stacks, 1..1, true).map { it.id })
+        assertEquals(listOf("2", "3", "4", "9", "1"), shelfCoverWindow(stacks, 1..1, false).map { it.id })
+    }
+
     @Test
     fun `正式载入重载metadata开关书导入移除均保留真实封面消费者数据`() = withPickerCovers { f ->
         val first = f.library.importBook(f.writeBook("甲"))
@@ -289,6 +327,7 @@ class ReaderPickerCoverLifecycleTest {
 private data class PickerCoverOptions(
     val plannerPresent: Boolean = true,
     val useManagedCovers: Boolean = plannerPresent,
+    val maxSize: IntSize = IntSize(60, 40),
     val pixelLimit: Long = 57_600,
     val files: FileSystem = FileSystem.SYSTEM,
     val decode: (IntSize, Int) -> ImageBitmap? = { size, _ -> ImageBitmap(size.width, size.height) },
@@ -303,7 +342,7 @@ private class PickerCoverFixture(val root: Path, val parent: Job, scope: Corouti
     private val planner: (ByteArray, Int?) -> ReaderImageDecodePlan? = { bytes, width ->
         assertContentEquals(pickerCoverBytes, bytes)
         // 合法 PNG 仍走真实书库；假几何只服务 common 生命周期测试。
-        val request = readerImageDecodeRequest(IntSize(120, 80), width)
+        val request = readerImageDecodeRequest(options.maxSize * 2, width)
         request?.let {
             object : ReaderImageDecodePlan {
                 override val sourceSize = it.expectedSourceSize
@@ -313,7 +352,7 @@ private class PickerCoverFixture(val root: Path, val parent: Job, scope: Corouti
             }
         }
     }
-    val pool = BookshelfCoverResources(planner, BookshelfCoverPolicy(IntSize(60, 40), options.pixelLimit))
+    val pool = BookshelfCoverResources(planner, BookshelfCoverPolicy(options.maxSize, options.pixelLimit))
     private val newPicker: (LibraryStore, Path) -> ReaderPicker = { store, directory ->
         ReaderPicker(scope, store, { options.legacyDecode(legacyCalls.incrementAndGet()) }, directory / "images",
             ReaderPreferencesStore(directory), planImageDecode = planner.takeIf { options.plannerPresent },

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
@@ -43,9 +44,10 @@ import androidx.compose.ui.unit.sp
 import dev.epubflux.library.BookEntry
 
 @Composable
-internal fun ShelfGrid(content: LazyGridScope.() -> Unit) {
+internal fun ShelfGrid(state: LazyGridState, content: LazyGridScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
+            state = state,
             columns = GridCells.Fixed((maxWidth / 116.dp).toInt().coerceAtLeast(3)),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),

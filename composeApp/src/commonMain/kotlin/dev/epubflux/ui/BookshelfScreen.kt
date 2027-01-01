@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -36,11 +38,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -60,6 +65,7 @@ import dev.epubflux.library.ShelfTag
 import dev.epubflux.library.TxtChapterPreview
 import dev.epubflux.library.TxtChapterRule
 import dev.epubflux.library.projectShelf
+import kotlinx.coroutines.flow.collectLatest
 
 internal data class BookExportMessage(val bookId: String, val text: String)
 
@@ -94,6 +100,7 @@ internal class BookshelfActions(
     val onImport: () -> Unit,
     val onExport: (BookEntry) -> Unit,
     val onOpen: (BookEntry) -> Unit,
+    val onCovers: suspend (List<BookEntry>) -> Unit,
     val onUpdateMetadata: (String, String, String, (BookEntry?, String?) -> Unit) -> Unit,
     val onRetry: () -> Unit,
     val onCancel: () -> Unit,
@@ -233,38 +240,79 @@ private fun ShelfBooks(
     onBackFromStack: () -> Unit,
     onClear: () -> Unit,
 ) {
-    val expandedStack = expandedTagId?.let { id -> stacks.firstOrNull { it.tag?.id == id } }
-    when {
-        expandedStack != null -> Column(Modifier.fillMaxSize()) {
-            ShelfStackPageHeader(expandedStack, state.loading == null, onBackFromStack)
-            if (state.preferences.grid) ShelfGrid {
-                items(expandedStack.books, key = { it.id }) { BookCard(it, state, actions, onDetails) }
-            }
-            else LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) { items(expandedStack.books, key = { it.id }) { BookRow(it, state, actions, onGroup, onDetails) } }
-        }
-        state.ready && state.books.isEmpty() && state.groups.isEmpty() -> EmptyBookshelf(actions.onImport, state.loading == null)
-        visible.isEmpty() && state.ready -> NoMatchingBooks(state.query, onClear)
-        state.preferences.grid -> ShelfGrid {
-            items(stacks, key = { it.tag?.let { tag -> "tag:${tag.id}" } ?: "book:${it.books.single().id}" }) { stack ->
-                if (stack.tag == null) BookCard(stack.books.single(), state, actions, onDetails)
-                else ShelfStackCard(stack, state, onOpenStack)
-            }
-        }
-        else -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(stacks, key = { it.tag?.let { tag -> "tag:${tag.id}" } ?: "book:${it.books.single().id}" }) { stack ->
-                if (stack.tag == null) BookRow(stack.books.single(), state, actions, onGroup, onDetails)
-                else ShelfStackRow(stack, state, onOpenStack)
+    if (state.ready && state.books.isEmpty() && state.groups.isEmpty()) {
+        EmptyBookshelf(actions.onImport, state.loading == null)
+        return
+    }
+    if (visible.isEmpty() && state.ready) {
+        NoMatchingBooks(state.query, onClear)
+        return
+    }
+    val expanded = expandedTagId?.let { id -> stacks.firstOrNull { it.tag?.id == id } }
+    val entries = remember(stacks, expanded) { expanded?.books?.map { ShelfStack(listOf(it)) } ?: stacks }
+    key(expanded?.tag?.id) {
+        Column(Modifier.fillMaxSize()) {
+            if (expanded != null) ShelfStackPageHeader(expanded, state.loading == null, onBackFromStack)
+            ShelfItems(entries, state, actions, onOpenStack) { book ->
+                if (state.preferences.grid) BookCard(book, state, actions, onDetails)
+                else BookRow(book, state, actions, onGroup, onDetails)
             }
         }
     }
+}
+
+@Composable
+private fun ShelfItems(
+    entries: List<ShelfStack>, state: BookshelfState, actions: BookshelfActions,
+    onOpenStack: (String) -> Unit, book: @Composable (BookEntry) -> Unit,
+) {
+    val itemKey = { stack: ShelfStack -> stack.tag?.let { "tag:${it.id}" } ?: "book:${stack.books.single().id}" }
+    val load = actions.onCovers.takeIf { state.ready && state.loading == null }
+    if (state.preferences.grid) {
+        val grid = rememberLazyGridState()
+        if (load != null) LaunchedEffect(entries, load) {
+            snapshotFlow {
+                val items = grid.layoutInfo.visibleItemsInfo
+                if (items.isEmpty()) IntRange.EMPTY else items.first().index..items.last().index
+            }.collectLatest { load(shelfCoverWindow(entries, it, grid = true)) }
+        }
+        ShelfGrid(grid) {
+            items(entries, key = itemKey) { stack ->
+                if (stack.tag == null) book(stack.books.single()) else ShelfStackCard(stack, state, onOpenStack)
+            }
+        }
+    } else {
+        val list = rememberLazyListState()
+        if (load != null) LaunchedEffect(entries, load) {
+            snapshotFlow {
+                val items = list.layoutInfo.visibleItemsInfo
+                if (items.isEmpty()) IntRange.EMPTY else items.first().index..items.last().index
+            }.collectLatest { load(shelfCoverWindow(entries, it, grid = false)) }
+        }
+        LazyColumn(
+            state = list, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(entries, key = itemKey) { stack ->
+                if (stack.tag == null) book(stack.books.single()) else ShelfStackRow(stack, state, onOpenStack)
+            }
+        }
+    }
+}
+
+/** 先加载可见卡片，再向两侧各预取约三分之一屏。标签堆只取实际展示的封面。 */
+internal fun shelfCoverWindow(entries: List<ShelfStack>, visible: IntRange, grid: Boolean): List<BookEntry> {
+    if (visible.isEmpty()) return emptyList()
+    val ahead = ((visible.last - visible.first + 1) / 3).coerceAtLeast(1)
+    val count = if (grid) 4 else 3
+    return buildList {
+        for (index in visible) entries.getOrNull(index)?.let { addAll(it.books.take(count)) }
+        for (distance in 1..ahead) {
+            entries.getOrNull(visible.last + distance)?.let { addAll(it.books.take(count)) }
+            entries.getOrNull(visible.first - distance)?.let { addAll(it.books.take(count)) }
+        }
+    }.distinctBy { it.id }
 }
 
 @Composable

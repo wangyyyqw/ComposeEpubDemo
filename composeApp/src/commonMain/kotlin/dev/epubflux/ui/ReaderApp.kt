@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
 import dev.epubflux.epub.EpubBook
 import dev.epubflux.library.BookEntry
 import dev.epubflux.library.BookMetadataException
@@ -126,7 +127,9 @@ fun ReaderApp(
     planCoverDecode: ((ByteArray, Int?) -> ReaderImageDecodePlan?)? = planImageDecode,
 ) {
     val scope = rememberCoroutineScope()
-    val coverResources = remember(planCoverDecode) { planCoverDecode?.let { BookshelfCoverResources(it) } }
+    val coverResources = remember(planCoverDecode) {
+        planCoverDecode?.let { BookshelfCoverResources(it, BookshelfCoverPolicy(maxSize = IntSize(320, 480))) }
+    }
     DisposableEffect(coverResources) { onDispose { coverResources?.close() } }
     val picker = remember(libraryDirectory, coverResources) {
         ReaderPicker(
@@ -162,6 +165,7 @@ fun ReaderApp(
                         },
                         onExport = picker::exportBook,
                         onOpen = { picker.open(it, fontPlatform) },
+                        onCovers = picker::showCovers,
                         onUpdateMetadata = picker::updateBookMetadata,
                         onRetry = picker::loadLibrary,
                         onCancel = picker::leave,
@@ -221,6 +225,7 @@ internal class ReaderPicker(
     private var txtRuleJob: Job? = null
     private var txtPreviewDecision: CompletableDeferred<Boolean>? = null
     private var closed = false
+    private var recentCovers = emptyList<BookEntry>()
     private val coverOwner = coverResources?.takeIf { useManagedCovers }
         ?.openLibrary { !closed && operation?.isCancelled != true }
 
@@ -822,6 +827,7 @@ internal class ReaderPicker(
     fun close() {
         if (closed) return
         closed = true
+        recentCovers = emptyList()
         shelf = shelf.copy(covers = emptyMap())
         coverOwner?.close()
         txtRuleJob?.cancel()
@@ -846,22 +852,43 @@ internal class ReaderPicker(
     private suspend fun refresh() {
         val snapshot = library.snapshot()
         val books = snapshot.books.filter { it.removedAt == null }
-        val previousCovers = shelf.covers
-        val currentBookIds = books.mapTo(mutableSetOf()) { it.id }
         if (closed) return
-        val publish = { covers: Map<String, ImageBitmap> ->
+        // 只有一行的小书架可直接交付。其余先发布目录，等界面给出实际排序和可见范围。
+        val current = books.associateBy { it.id }
+        val retained = if (books.size <= 3) books else recentCovers.mapNotNull { current[it.id] }
+        loadCovers(retained) { covers ->
+            val groupIds = shelfGroupIds(books, snapshot.groups, snapshot.preferences.groupOrder)
+            val active = shelf.activeGroupId.takeIf { it in groupIds } ?: groupIds.firstOrNull()
+            shelf = shelf.copy(books = books, covers = covers, preferences = snapshot.preferences, groups = snapshot.groups,
+                tags = snapshot.tags, activeGroupId = active, selection = shelf.selection.retain(books), pendingRemovalCount = library.pendingRemovalIds.size)
+        }
+    }
+
+    suspend fun showCovers(window: List<BookEntry>) {
+        if (closed || window.isEmpty() || shelf.loading != null) return
+        // 最近使用的排在前面。48 张 320×480 的缩略图最多占 28.125 MiB，换屏交付时仍有解码余量。
+        val requested = window.filter { it.hasCover || it.needsCoverCheck }
+        val books = (requested + recentCovers).distinctBy { it.id }.take(maxOf(48, requested.size))
+        if (books.all { it.id in shelf.covers } && books.size == shelf.covers.size) {
+            recentCovers = books
+            return
+        }
+        loadCovers(books) { covers -> shelf = shelf.copy(covers = covers) }
+    }
+
+    private suspend fun loadCovers(books: List<BookEntry>, publish: (Map<String, ImageBitmap>) -> Unit) {
+        val deliver = { covers: Map<String, ImageBitmap> ->
             if (!closed) {
-                val groupIds = shelfGroupIds(books, snapshot.groups, snapshot.preferences.groupOrder)
-                val active = shelf.activeGroupId.takeIf { it in groupIds } ?: groupIds.firstOrNull()
-                shelf = shelf.copy(books = books, covers = covers, preferences = snapshot.preferences, groups = snapshot.groups,
-                    tags = snapshot.tags, activeGroupId = active, selection = shelf.selection.retain(books), pendingRemovalCount = library.pendingRemovalIds.size)
+                recentCovers = books.filter { it.id in covers }
+                publish(covers)
             }
         }
         val owner = coverOwner
         if (owner != null) {
-            checkNotNull(coverResources).refresh(owner, books, library::cover, publish)
+            checkNotNull(coverResources).refresh(owner, books, library::cover, deliver)
             return
         }
+        val previousCovers = shelf.covers
         val covers = withContext(Dispatchers.IO) {
             buildMap {
                 for (book in books) {
@@ -877,7 +904,7 @@ internal class ReaderPicker(
                 }
             }
         }
-        publish(if (operation?.isCancelled == true) previousCovers.filterKeys { it in currentBookIds } else covers)
+        deliver(if (operation?.isCancelled == true) previousCovers.filterKeys { id -> books.any { it.id == id } } else covers)
     }
 
     private fun savePosition(entry: BookEntry, position: ReaderPosition, markRead: Boolean) {
