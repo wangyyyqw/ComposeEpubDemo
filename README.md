@@ -31,7 +31,7 @@
 
 [下载 Android 调试版 APK](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk) · [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk.sha256)
 
-此 APK 来自提交 [638e3ca2](https://github.com/wangyyyqw/EpubFlux/tree/638e3ca2881abf5db0f59970242c7dc80729a90a/composeApp)，包含新版书架。阅读器的应用版本为 `0.1.0`，配套 SDK 版本为 `0.2.0-rc.5`。截图中的书籍需自行导入。
+Android 示例阅读器与 SDK 的版本均为 `0.2.0-rc.5`。APK 包含新版书架，支持 Android API 24 及以上。截图中的书籍需自行导入。
 
 ## 从源码试读
 

@@ -125,6 +125,20 @@ tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(prepareReaderFontAssets)
 }
 
+val readerVersion = rootProject.file("sdk/version.txt").readText().trim()
+
+// 次版本和补丁各占两位，末三位留给候选序号，正式版排在同版本所有候选版之后。
+fun androidVersionCode(version: String): Int {
+    val parts = requireNotNull(Regex("""(\d{1,3})\.(\d{1,2})\.(\d{1,2})(?:-rc\.([1-9]\d{0,2}))?""").matchEntire(version)) {
+        "Android 阅读器需要 x.y.z 或 x.y.z-rc.n 格式的 SDK 版本号，当前为 $version"
+    }
+    val (major, minor, patch, rc) = parts.destructured
+    val build = if (rc.isEmpty()) 999 else rc.toInt().also { require(it < 999) { "候选版序号应为 1 至 998" } }
+    val code = ((major.toLong() * 100 + minor.toInt()) * 100 + patch.toInt()) * 1000 + build
+    require(code <= 2_100_000_000) { "SDK 版本号 $version 超出 Android 构建号范围" }
+    return code.toInt()
+}
+
 android {
     namespace = "dev.epubflux"
     compileSdk = 36
@@ -132,8 +146,8 @@ android {
         applicationId = "dev.epubflux"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = androidVersionCode(readerVersion)
+        versionName = readerVersion
     }
     sourceSets.getByName("main").assets.srcDir(prepareReaderFontAssets)
     compileOptions {

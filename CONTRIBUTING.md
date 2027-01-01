@@ -71,6 +71,8 @@ Android 和 iOS 的应用标识为 `dev.epubflux`。三端使用独立的新书�
 | Windows | `%LOCALAPPDATA%\EpubFlux\library` |
 | Linux | `$XDG_DATA_HOME/EpubFlux/library`，未设置时为 `~/.local/share/EpubFlux/library` |
 
+Android 阅读器的 `versionName` 直接读取 [sdk/version.txt](sdk/version.txt)。发布新版本时只需在该文件更新版本号。`versionCode` 由主版本、两位次版本、两位补丁号和三位候选序号组成。候选序号范围为 1 至 998，正式版使用 999。例如 `0.2.0-rc.5` 对应 `200005`，`0.2.0` 对应 `200999`。
+
 Android 和 macOS 的示例阅读器需要 `MoyuSerif-Regular.otf`、`MoyuSerif-Bold.otf` 和原始 `LICENSE.txt`，这些文件未随仓库分发。将三个文件放在仓外同一目录，用 `EPUB_READER_FONTS_DIR` 或优先级更高的 `-PreaderFontsDir=/绝对路径/字体目录` 指定。构建时按[字体清单](composeApp/reader-fonts.tsv)校验文件长度和 SHA-256。
 
 已有获准使用的 Spectacular 本地仓库时，可从固定提交提取文件。以下示例假设两个仓库位于同一父目录，从 EpubFlux 仓库根目录执行。
