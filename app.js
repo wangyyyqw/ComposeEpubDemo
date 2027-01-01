@@ -5,6 +5,7 @@ for (let i = 0; i < 32; i++) {
   lines.append(line)
 }
 
+const gallery = document.querySelector("#gallery")
 const spread = document.querySelector(".spread")
 const samples = Array.from(spread.children)
 const shelf = document.querySelector(".reader .phone")
@@ -26,7 +27,10 @@ function display(shot, index) {
     ? "书架"
     : `${index + 1} / ${samples.length}　${shot.querySelector("span").textContent}`
   previous.hidden = next.hidden = shot === shelf
-  if (!dialog.open) dialog.showModal()
+  if (!dialog.open) {
+    dialog.showModal()
+    scheduleSlide()
+  }
 }
 
 function moveViewer(direction) {
@@ -64,6 +68,30 @@ function onSwipe(element, move) {
 const mobile = matchMedia("(max-width: 760px)")
 const position = document.querySelector("#position")
 let center = 2
+let timer
+let hovering = false
+
+function scheduleSlide() {
+  clearTimeout(timer)
+  const paused = hovering || document.hidden || dialog.open
+  position.setAttribute("aria-live", paused ? "polite" : "off")
+  if (!paused) timer = setTimeout(() => moveSpread(1), 3000)
+}
+
+gallery.onpointerenter = () => {
+  hovering = true
+  scheduleSlide()
+}
+gallery.onpointerleave = () => {
+  hovering = false
+  scheduleSlide()
+}
+gallery.addEventListener("focusin", event => {
+  if (event.target.matches(":focus-visible")) clearTimeout(timer)
+})
+gallery.addEventListener("focusout", scheduleSlide)
+document.addEventListener("visibilitychange", scheduleSlide)
+dialog.addEventListener("close", scheduleSlide)
 
 function renderSpread() {
   const count = samples.length
@@ -84,12 +112,13 @@ function moveSpread(direction) {
   center = (center + direction + samples.length) % samples.length
   spread.classList.add("sliding")
   renderSpread()
+  scheduleSlide()
 }
 
 document.querySelector(".back").onclick = () => moveSpread(-1)
 document.querySelector(".forward").onclick = () => moveSpread(1)
 document.querySelector(".enlarge").onclick = () => samples[center].click()
-document.querySelector("#gallery").onkeydown = event => {
+gallery.onkeydown = event => {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
   moveSpread(event.key === "ArrowLeft" ? -1 : 1)
   if (spread.contains(event.target)) samples[center].focus({ preventScroll: true })
@@ -98,6 +127,7 @@ onSwipe(spread, moveSpread)
 onSwipe(full, moveViewer)
 mobile.addEventListener("change", renderSpread)
 renderSpread()
+scheduleSlide()
 
 const copy = document.querySelector("#copy")
 copy.onclick = async () => {
