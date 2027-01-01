@@ -31,6 +31,8 @@ import okio.use
 internal fun epubFluxLibraryDirectory(base: Path): Path = base / "EpubFlux" / "library"
 
 private const val MAX_LIBRARY_INDEX_BYTES = 4 * 1024 * 1024
+// 旧版的 true 只表示检查过清单和正文图，新增封面来源后按需再查一次。
+private const val COVER_CHECK_VERSION = "2"
 
 /** 单个应用实例串行维护版本化 XML 索引；原书先验证，再以目录和索引原子替换发布。 */
 @OptIn(ExperimentalTime::class)
@@ -562,7 +564,7 @@ private fun parseBook(element: Element, ids: MutableSet<String>, version: Int): 
         groupId = if (version >= 3) element.attr("group").takeIf(String::isNotEmpty) else null,
         removedAt = if (version >= 4) element.optionalTime("removedAt") else null,
         tagIds = parseBookTagIds(element, version),
-        needsCoverCheck = !hasCover && element.attr("coverChecked") != "true",
+        needsCoverCheck = !hasCover && element.attr("coverChecked") != COVER_CHECK_VERSION,
         pageHint = element.children().firstOrNull { it.normalName() == "cfi" }?.let { cfi ->
             val page = cfi.attr("pageIndex").toIntOrNull()?.takeIf { it >= 0 }
             val revision = cfi.attr("contentRevision").takeIf { it == id }
@@ -633,7 +635,7 @@ private fun libraryIndex(snapshot: LibrarySnapshot): String = buildString {
 
 private fun StringBuilder.appendBook(book: BookEntry) {
     append("<book id=\"").append(book.id).append("\" cover=\"").append(book.hasCover).append('"')
-    if (!book.hasCover && !book.needsCoverCheck) append(" coverChecked=\"true\"")
+    if (!book.hasCover && !book.needsCoverCheck) append(" coverChecked=\"$COVER_CHECK_VERSION\"")
     book.addedAt?.let { append(" addedAt=\"").append(it).append('"') }
     book.lastReadAt?.let { append(" lastReadAt=\"").append(it).append('"') }
     book.groupId?.let { append(" group=\"").append(it).append('"') }

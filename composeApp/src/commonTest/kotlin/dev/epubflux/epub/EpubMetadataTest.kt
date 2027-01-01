@@ -5,10 +5,10 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-private val explicitCoverPng = pngBytes(
+private val explicitCoverPng = imageBytes(
     "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc0000003010100c9fe92ef0000000049454e44ae426082",
 )
-private val fallbackSpinePng = pngBytes(
+private val fallbackSpinePng = imageBytes(
     "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c6360f8cf0000020201007b0981780000000049454e44ae426082",
 )
 
@@ -118,6 +118,78 @@ class EpubMetadataTest {
         assertEquals("OPS/Images/cover.png", book.coverPath)
     }
 
+    @Test
+    fun resolvesCoverPageBackgroundRelativeToItsStylesheet() = withEpubBook(metadataEntries(
+        "", "<item id='front' href='Text/cover.xhtml' media-type='application/xhtml+xml'/>",
+        chapter = "<html><body><img src='Images/icon.png'/></body></html>",
+        spine = "<itemref idref='front'/><itemref idref='chapter'/>",
+        extraEntries = mapOf(
+            "OPS/Text/cover.xhtml" to """
+                <html><head><link rel="stylesheet" href="../Styles/front.css"/></head>
+                <body class="cover"><p>&#160;</p></body></html>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/Styles/front.css" to """
+                .other { background-image: url("../Images/icon.png"); }
+                .cover { background-image: url("art/jacket.png"); }
+            """.trimIndent().encodeToByteArray(),
+            "OPS/Styles/art/jacket.png" to explicitCoverPng,
+            "OPS/Images/icon.png" to fallbackSpinePng,
+        ),
+    )) { book ->
+        assertEquals("OPS/Styles/art/jacket.png", book.coverPath)
+    }
+
+    @Test
+    fun readsUnlistedRootWebpWhenCoverIdIsMissing() {
+        val webp = imageBytes("524946461a000000574542505650384c0d0000002f00000010071011118888fe0700")
+        withEpubBook(metadataEntries(
+            "<meta name='cover' content='cover-image'/>", "",
+            extraEntries = mapOf("cover.webp" to webp),
+        ) - "OPS/Images/cover.png") { book ->
+            assertEquals("cover.webp", book.coverPath)
+            assertContentEquals(webp, book.readResource(book.coverPath!!))
+        }
+    }
+
+    @Test
+    fun followsEpub2CoverIdPointingToAPageInsteadOfAnImage() = withEpubBook(metadataEntries(
+        "<meta name='cover' content='chapter'/>", "",
+        chapter = "<html><body style='background: url(Images/jacket.png) no-repeat'>封面</body></html>",
+        extraEntries = mapOf("OPS/Images/jacket.png" to explicitCoverPng),
+    )) { book ->
+        assertEquals("OPS/Images/jacket.png", book.coverPath)
+    }
+
+    @Test
+    fun followsGuideToCoverOutsideLinearSpine() {
+        val entries = metadataEntries(
+            "", "<item id='front' href='Text/front.xhtml' media-type='application/xhtml+xml'/>",
+            chapter = "<html><body><img src='Images/icon.png'/></body></html>",
+            extraEntries = mapOf(
+                "OPS/Text/front.xhtml" to "<html><body><img src='../Images/jacket.png'/></body></html>".encodeToByteArray(),
+                "OPS/Images/jacket.png" to explicitCoverPng,
+                "OPS/Images/icon.png" to fallbackSpinePng,
+            ),
+        ).toMutableMap()
+        val guide = "<guide><reference type='cover' href='Text/front.xhtml#start'/></guide>"
+        entries["OPS/book.opf"] = entries.getValue("OPS/book.opf").decodeToString()
+            .replace("</package>", "$guide</package>").encodeToByteArray()
+        withEpubBook(entries) { book -> assertEquals("OPS/Images/jacket.png", book.coverPath) }
+    }
+
+    @Test
+    fun ignoresUnrelatedImagesAndExternalCoverBackgrounds() = withEpubBook(metadataEntries(
+        "", "<item id='cover' href='Text/front.xhtml' media-type='application/xhtml+xml'/>",
+        extraEntries = mapOf(
+            "OPS/Text/front.xhtml" to """
+                <html><body style="background-image: url(//example.org/poster.png)">标题</body></html>
+            """.trimIndent().encodeToByteArray(),
+            "OPS/Images/poster.png" to explicitCoverPng,
+        ),
+    )) { book ->
+        assertNull(book.coverPath)
+    }
+
     private fun metadataEntries(
         metadata: String,
         cover: String,
@@ -139,5 +211,5 @@ class EpubMetadataTest {
     }
 }
 
-private fun pngBytes(hex: String): ByteArray =
+private fun imageBytes(hex: String): ByteArray =
     hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()

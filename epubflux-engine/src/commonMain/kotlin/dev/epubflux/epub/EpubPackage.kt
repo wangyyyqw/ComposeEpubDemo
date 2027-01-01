@@ -2,6 +2,8 @@ package dev.epubflux.epub
 
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.parser.Parser
+import dev.epubflux.css.authorPageBackgroundRoot
+import dev.epubflux.css.styleChapter
 import dev.epubflux.position.BookProgressIndex
 import dev.epubflux.engine.EpubReadability
 import okio.FileSystem
@@ -179,7 +181,14 @@ private fun parsePackage(
     val resourceAliases = resourceRepairs.aliases
     val metadata = opf.childNamed("metadata")
     val bookMetadata = readBookMetadata(zip, metadata, manifest, path, resourceAliases)
-    val cover = bookMetadata.declaredCoverPath ?: if (includeSpineCoverFallback) readSpineCover(zip, spine, manifest) else null
+    val declaredCover = bookMetadata.declaredCoverPath?.takeUnless { it.isCoverDocument() }
+    val cover = declaredCover ?: if (includeSpineCoverFallback) {
+        val guide = opf.childNamed("guide")?.children()?.firstOrNull {
+            it.localName() == "reference" && it.hasToken("type", "cover")
+        }?.attr("href")?.let { resolveCoverReference(path, it) }
+        val references = listOfNotNull(bookMetadata.declaredCoverPath, guide)
+        readShelfCover(zip, references, archiveEntryNames, manifest, spine)
+    } else null
     val extension = readEpubLayoutExtension(zip)
     val fixed = metadata?.children()?.any { meta ->
         meta.localName() == "meta" && meta.attr("property").trim() == "rendition:layout" &&
@@ -231,7 +240,7 @@ private fun parsePackage(
         readEpubFonts(zip, fontRefs, identifier, resourceAliases),
         documents, bookMetadata.author, cover, progress, layoutExtension, resourceAliases,
         resourceRepairs.count, opfPath = path, language = metadata?.childNamed("language")?.wholeText()?.trim().orEmpty(),
-        declaredCoverPath = bookMetadata.declaredCoverPath,
+        declaredCoverPath = declaredCover,
         pageProgressionRtl = when (spineElement?.attr("page-progression-direction")?.trim()?.lowercase()) {
             "rtl" -> true
             "ltr" -> false
@@ -505,9 +514,61 @@ private fun readBookMetadata(
                 ?.takeIf { !item.href.trim().startsWith("//") }
                 ?.let { existingCoverPath(zip, it, manifest, knownImage = true) }
         }
-        byId ?: resolveCoverReference(opfPath, reference)?.let { existingCoverPath(zip, it, manifest) }
+        byId ?: resolveCoverReference(opfPath, reference)?.let {
+            if (it.isCoverDocument()) it else existingCoverPath(zip, it, manifest)
+        }
     }
     return BookMetadata(title, author, epub3Cover ?: epub2Cover)
+}
+
+private val coverNames = setOf("cover", "cover-image", "coverimage", "frontcover", "front-cover", "封面")
+
+private fun String.isCoverDocument(): Boolean = substringAfterLast('.').lowercase() in coverChapterExtensions
+
+private fun readShelfCover(
+    zip: FileSystem,
+    references: List<String>,
+    archiveEntryNames: List<String>,
+    manifest: Map<String, ManifestItem>,
+    spine: List<EpubSpineItem>,
+): String? {
+    val entries = archiveEntryNames.ifEmpty {
+        zip.listRecursively("/".toPath()).map { it.toString().removePrefix("/") }.toList()
+    }
+    val images = entries.asSequence().filter { it.substringAfterLast('.').lowercase() in coverImageExtensions }
+    // 纯文字书可能有数百章。没有可供引用的包内图片时，避免逐章解压扫描。
+    if (images.none() && manifest.values.none { it.mediaType.startsWith("image/") }) return null
+    val namedPage = manifest.entries.firstNotNullOfOrNull { (id, item) ->
+        item.path?.takeIf { it.isCoverDocument() && (id.lowercase() == "cover" || resourceStem(it) in coverNames) }
+    }
+    for (path in (references + listOfNotNull(namedPage)).distinct()) {
+        if (path.isCoverDocument()) readCoverPage(zip, entries, path, manifest)?.let { return it }
+        else existingCoverPath(zip, path, manifest)?.let { return it }
+    }
+    // 清单外仅采信封面名称明确、文件头确为图片且唯一的条目，避免误取孤立插图。
+    return images.filter {
+        !it.startsWith("META-INF/", ignoreCase = true) && resourceStem(it) in coverNames && sniffType(zip, it) == "image"
+    }.singleOrNull() ?: readSpineCover(zip, spine, manifest)
+}
+
+private fun readCoverPage(
+    zip: FileSystem, entries: List<String>, path: String, manifest: Map<String, ManifestItem>,
+): String? {
+    val text = zip.readOptionalEpubEntry(path, MAX_EPUB_CHAPTER_BYTES)?.decodeEpubText() ?: return null
+    firstLocalImage(zip, path, text, manifest)?.let { return it }
+    val item = EpubSpineItem(0, path, inferEpubManifestMediaType(path))
+    val chapter = try {
+        readEpubChapterContent(zip, item, text, EpubResourcePaths(entries)) {}
+    } catch (_: IOException) {
+        return null
+    }
+    // 仅解析封面页实际生效的背景。按样式表路径解析 URL，避免越界引用按文件名回退。
+    val root = styleChapter(chapter.copy(resourcePaths = null)) { key ->
+        zip.readOptionalEpubEntry(key, MAX_EPUB_METADATA_BYTES)
+    }
+    return root.authorPageBackgroundRoot {}?.style?.backgroundLayers?.firstNotNullOfOrNull { layer ->
+        layer.url?.let { resolveCoverReference("", it) }?.let { existingCoverPath(zip, it, manifest) }
+    }
 }
 
 private fun readSpineCover(
@@ -519,9 +580,7 @@ private fun readSpineCover(
     .mapNotNull { item ->
         val chapter = zip.readOptionalEpubEntry(item.path, MAX_EPUB_CHAPTER_BYTES)?.decodeEpubText()
             ?: return@mapNotNull null
-        val href = firstImageHref(chapter) ?: return@mapNotNull null
-        val imagePath = resolveCoverReference(item.path, href) ?: return@mapNotNull null
-        existingCoverPath(zip, imagePath, manifest)
+        firstLocalImage(zip, item.path, chapter, manifest)
     }
     .firstOrNull()
 
@@ -554,8 +613,11 @@ private fun EpubSpineItem.isXhtmlForCoverFallback(): Boolean = when (mediaType) 
     else -> false
 }
 
-private fun firstImageHref(xhtml: String): String? = firstImageHrefPattern.find(xhtml)
+private fun firstLocalImage(
+    zip: FileSystem, path: String, xhtml: String, manifest: Map<String, ManifestItem>,
+): String? = firstImageHrefPattern.find(xhtml)
     ?.groupValues?.getOrNull(1)?.trim()?.takeIf(String::isNotEmpty)
+    ?.let { resolveCoverReference(path, it) }?.let { existingCoverPath(zip, it, manifest) }
 
 private val firstImageHrefPattern = Regex(
     """<(?:img|image)\b[^>]*?\b(?:xlink:)?(?:src|href)\s*=\s*["']([^"']+)["']""",

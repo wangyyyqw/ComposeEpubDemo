@@ -61,11 +61,12 @@ class LibraryStoreTest {
         assertFalse(entry.needsCoverCheck)
         val index = directory / "index.xml"
         val xml = FileSystem.SYSTEM.read(index) { readUtf8() }
-        FileSystem.SYSTEM.write(index) { writeUtf8(xml.replace(" coverChecked=\"true\"", "")) }
+        FileSystem.SYSTEM.write(index) { writeUtf8(xml.replace("coverChecked=\"2\"", "coverChecked=\"true\"")) }
         val store = LibraryStore(directory)
         val old = store.books().single()
         assertTrue(old.needsCoverCheck)
         assertNull(store.cover(old))
+        assertTrue(FileSystem.SYSTEM.read(index) { "coverChecked=\"2\"" in readUtf8() })
         assertEquals(entry, LibraryStore(directory).books().single())
     }
 
