@@ -6,7 +6,7 @@
 
 引擎基于 Kotlin Multiplatform，使用 Compose UI 排版，支持 Android API 24+、桌面 JVM 17 和 iOS arm64 真机及模拟器。
 
-[下载 SDK 0.2.0-rc.5](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5) · [运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
+[下载 SDK 0.2.0-rc.5](https://github.com/wangyyyqw/EpubFlux/releases/tag/0.2.0-rc.5) · [真机截图与 APK](#示例阅读器真机截图) · [运行引擎示例](#从源码试读) · [源码接入](#使用当前源码) · [API 使用指南](docs/API使用指南.md) · [文档索引](docs/README.md)
 
 ## 引擎能做什么
 
@@ -18,6 +18,20 @@
 | 阅读进度 | 用 EPUB CFI 记录[原文位置](docs/API使用指南.md#保存和恢复完整阅读位置)。换字号或改变窗口大小后，按原文恢复阅读。 |
 
 引擎主要面向可重排 EPUB。固定版支持单图等场景，复杂固定版仍有限制。音视频播放由应用处理。具体效果可对照[样式回归场景](docs/EPUB样式回归.md#场景索引)和[多看扩展兼容性](docs/多看扩展兼容性.md)。
+
+## 示例阅读器真机截图
+
+在魅族 20（Android 16）上导入 12 本 EPUB 后，书架按三列展示封面。打开《长安的荔枝》第一章，可以看到章首插图与正文的排版效果。
+
+<p align="center">
+  <img src="docs/images/bookshelf.png" alt="EpubFlux 书架，三列封面和书名，上方可搜索、导入和切换视图" width="36%">
+  &nbsp;&nbsp;
+  <img src="docs/images/reading.png" alt="《长安的荔枝》第一章，显示章首插图、正文和阅读进度" width="36%">
+</p>
+
+[下载 Android 调试版 APK](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk) · [SHA-256 校验文件](https://github.com/wangyyyqw/EpubFlux/releases/download/0.2.0-rc.5/EpubFlux-reader-android-0.2.0-rc.5-debug.apk.sha256)
+
+此 APK 来自提交 [638e3ca2](https://github.com/wangyyyqw/EpubFlux/tree/638e3ca2881abf5db0f59970242c7dc80729a90a/composeApp)，包含新版书架。阅读器的应用版本为 `0.1.0`，配套 SDK 版本为 `0.2.0-rc.5`。截图中的书籍需自行导入。
 
 ## 从源码试读
 
